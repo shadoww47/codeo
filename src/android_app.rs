@@ -1,51 +1,78 @@
-//! Discord-style egui UI. All heavy work runs on worker threads (std::thread + mpsc).
+//! Terminal-style chat (Claude-Code-like) with a slide-out file drawer.
+//! Every message goes to the AI agent; slash commands run the Rust engines instantly.
+//! All work happens on worker threads; the UI only appends lines.
 
-use crate::{ai_bridge, config::{self, Config}, deobf, embedded_src, legal, lua_crypto, lua_inspector, termux, tools, util};
-use egui::{Color32, RichText, Rounding, Stroke};
-use std::path::PathBuf;
+use crate::{ai_bridge, binfo, cli, config::{self, Config}, legal, tools};
+use egui::{Color32, FontId, RichText, Rounding};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-#[derive(PartialEq, Clone, Copy)]
-enum Tab { Analyzer, Files, Ai, Lua, Diff, Search, Source, Termux, Legal, Settings }
+const BG: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0C);
+const PANEL: Color32 = Color32::from_rgb(0x16, 0x16, 0x15);
+const ACCENT: Color32 = Color32::from_rgb(0xEF, 0x5C, 0x2C);
+const GOLD: Color32 = Color32::from_rgb(0xFF, 0xD0, 0x6B);
+const CREAM: Color32 = Color32::from_rgb(0xF8, 0xF8, 0xEC);
+const DIM: Color32 = Color32::from_rgb(0x8E, 0x8E, 0x84);
+const RED: Color32 = Color32::from_rgb(0xF0, 0x47, 0x47);
+const GREEN: Color32 = Color32::from_rgb(0x3D, 0xDC, 0x84);
 
-const RAIL: &[(Tab, &str, &str)] = &[
-    (Tab::Analyzer, "🛡", "Analyzer"), (Tab::Files, "📁", "Files"), (Tab::Ai, "AI", "AI Engine"),
-    (Tab::Lua, "🌙", "Lua & Deobf Lab"), (Tab::Diff, "Δ", "Diff"), (Tab::Search, "🔎", "Regex Search"),
-    (Tab::Source, "RS", "Built-in Source"), (Tab::Termux, "💻", "Termux Bridge"), (Tab::Legal, "§", "Privacy / Terms"),
-    (Tab::Settings, "⚙", "Custom UI"),
-];
-/// (name, implemented in this Lua-focused build)
-const CHANNELS: &[(&str, bool)] = &[
-    ("overview", true), ("attack-surface", false), ("manifest", false), ("dex-api", false), ("native-elf", false),
-    ("masvs-audit", false), ("yara-secrets", true), ("embedded-lua", true), ("hex-peek", true),
-    ("archive-explorer", true), ("frida-hooks", false), ("apk-repacker", false),
-];
+const HELP: &str = "Just type to talk to the AI agent - it reads the attached file, runs tools and answers.\n\
+Files:    /open <path|last>   /files (drawer)   /new (forget chat)   /clear\n\
+Analyse:  /inspect  /deobf  /decrypt [xor|rc4|xor-b64|rc4-b64 KEY]  /encrypt <xor|rc4> KEY\n\
+          /strings [min]  /hex [offset len]  /elf  /apk\n\
+Output:   /save [name]   /copy\n\
+AI:       /provider nvidia|groq|openrouter|openai|custom   /model <id>   /endpoint <url>\n\
+          /key <api key>   /install on|off\n\
+Screen:   /zoom 1.2   /kb <points> (lift prompt above keyboard)   /safe <top> <bottom>\n\
+Other:    /status  /privacy  /help";
 
-#[derive(Clone, Copy)]
-struct Theme { rail: Color32, side: Color32, main: Color32, card: Color32, accent: Color32, text: Color32 }
+const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("Help", "/help")];
 
-fn theme(name: &str) -> Theme {
-    let c = |r, g, b| Color32::from_rgb(r, g, b);
-    match name {
-        "Discord Dark" => Theme { rail: c(0x1E, 0x1F, 0x22), side: c(0x2B, 0x2D, 0x31), main: c(0x31, 0x33, 0x38), card: c(0x23, 0x25, 0x29), accent: c(0x58, 0x65, 0xF2), text: c(0xDB, 0xDE, 0xE1) },
-        "Neon Cyber" => Theme { rail: c(0x0B, 0x0B, 0x1A), side: c(0x12, 0x12, 0x2B), main: c(0x0F, 0x0F, 0x24), card: c(0x18, 0x18, 0x38), accent: c(0x00, 0xF0, 0xFF), text: c(0xE0, 0xF7, 0xFF) },
-        "Matrix Green" => Theme { rail: c(0x00, 0x0A, 0x00), side: c(0x03, 0x14, 0x03), main: c(0x00, 0x10, 0x00), card: c(0x04, 0x1C, 0x04), accent: c(0x00, 0xFF, 0x41), text: c(0xB6, 0xFF, 0xC4) },
-        _ => Theme { rail: c(0x0D, 0x0D, 0x0C), side: c(0x16, 0x16, 0x15), main: c(0x1B, 0x1B, 0x1A), card: c(0x22, 0x22, 0x20), accent: c(0xF4, 0x23, 0x28), text: c(0xF8, 0xF8, 0xEC) },
-    }
-}
-const THEMES: [&str; 4] = ["Discord Dark", "Kryptx OLED", "Neon Cyber", "Matrix Green"];
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { User, Text, Tool, Result, Out, Info, Error, Banner }
 
-struct Card { icon: &'static str, title: String, color: Color32, body: String }
-enum Msg { Card(Card), Ai(String), Status(String), Decoded(Vec<u8>) }
+struct Line { kind: Kind, text: String }
+
+enum Msg { Chunk(String), Local(String), Done(Option<String>) }
 
 pub struct KryptxApp {
-    cfg: Config, tab: Tab, channel: usize, drawer: bool,
-    file: Option<PathBuf>, data: Vec<u8>, feed: Vec<Card>, recent: Vec<PathBuf>,
-    tx: Sender<Msg>, rx: Receiver<Msg>, busy: bool, status: String, filter: String,
-    dir: PathBuf, fsearch: String,
-    ai_prompt: String, ai_out: String, ai_agent: bool,
-    lua_in: String, lua_out: String, method: String, key: String,
-    pattern: String, diff_a: String, diff_b: String, src_idx: usize,
+    cfg: Config,
+    lines: Vec<Line>,
+    partial: String,
+    input: String,
+    busy: bool,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    file: Option<PathBuf>,
+    transcript: String,
+    last_written: Option<PathBuf>,
+    // drawer
+    drawer: bool,
+    dir: PathBuf,
+    path_edit: String,
+    fsearch: String,
+    only_interesting: bool,
+    all_files: bool,
+    input_focused: bool,
+}
+
+fn classify(l: &str) -> Kind {
+    if l.starts_with("● ") {
+        Kind::Tool
+    } else if l.starts_with("  └") || l.starts_with("    ") {
+        Kind::Result
+    } else if l.starts_with("! ") {
+        Kind::Error
+    } else {
+        Kind::Text
+    }
+}
+
+fn parse_num(s: &str) -> Option<usize> {
+    match s.strip_prefix("0x") {
+        Some(h) => usize::from_str_radix(h, 16).ok(),
+        None => s.parse().ok(),
+    }
 }
 
 impl KryptxApp {
@@ -53,145 +80,380 @@ impl KryptxApp {
         let cfg = Config::load();
         cc.egui_ctx.set_zoom_factor(cfg.zoom);
         let (tx, rx) = channel();
-        let start = if cfg!(target_os = "android") { PathBuf::from("/sdcard") } else { PathBuf::from(".") };
-        Self {
-            cfg, tab: Tab::Analyzer, channel: 0, drawer: false, file: None, data: vec![], feed: vec![], recent: vec![],
-            tx, rx, busy: false, status: "Drop or open a file".into(), filter: String::new(), dir: start, fsearch: String::new(),
-            ai_prompt: String::new(), ai_out: String::new(), ai_agent: true, lua_in: String::new(), lua_out: String::new(),
-            method: "xor".into(), key: String::new(), pattern: String::new(), diff_a: String::new(), diff_b: String::new(), src_idx: 0,
+        let start = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download") } else { PathBuf::from(".") };
+        let mut app = Self {
+            cfg, lines: vec![], partial: String::new(), input: String::new(), busy: false, tx, rx, file: None,
+            transcript: String::new(), last_written: None, drawer: false, path_edit: start.display().to_string(), dir: start,
+            fsearch: String::new(), only_interesting: true, all_files: crate::android_perm::has_all_files_access(), input_focused: false,
+        };
+        app.banner();
+        app
+    }
+
+    fn banner(&mut self) {
+        self.push(Kind::Banner, "{ ||| }  Kryptx v1.0");
+        self.push(Kind::Info, "AI terminal for Lua deobfuscation & reverse engineering (Lua, APK, DEX, ELF, any file)");
+        self.push(Kind::Info, "Tap Files to attach a file, then just ask. /help lists commands.");
+        if self.cfg.api_key.is_empty() && self.cfg.provider != "custom" {
+            self.push(Kind::Error, "! No API key yet. Run: /key <your key>   (provider: /provider nvidia|groq|openrouter|openai)");
         }
     }
 
-    fn spawn<F: FnOnce() -> Msg + Send + 'static>(&mut self, ctx: &egui::Context, label: &str, f: F) {
-        self.busy = true;
-        self.status = format!("{label}…");
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let m = f();
-            let _ = tx.send(m);
-            ctx.request_repaint();
-        });
-    }
-
-    fn open(&mut self, ctx: &egui::Context, p: PathBuf) {
-        match std::fs::read(&p) {
-            Ok(d) => {
-                self.status = format!("{} · {} bytes", p.display(), d.len());
-                self.recent.retain(|r| r != &p);
-                self.recent.insert(0, p.clone());
-                self.recent.truncate(8);
-                if d.len() < 4_000_000 && util::printable_ratio(&d) > 0.9 {
-                    self.lua_in = String::from_utf8_lossy(&d).into_owned();
-                }
-                self.data = d;
-                self.file = Some(p);
-                self.tab = Tab::Analyzer;
-                self.run_channel(ctx);
-            }
-            Err(e) => self.status = format!("open failed: {e}"),
+    fn push(&mut self, kind: Kind, text: &str) {
+        self.lines.push(Line { kind, text: text.to_string() });
+        if self.lines.len() > 4000 {
+            self.lines.drain(..1000);
         }
-    }
-
-    fn run_channel(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.file.clone() else { return };
-        let data = self.data.clone();
-        let name = CHANNELS[self.channel].0;
-        let (title, color, icon): (String, Color32, &'static str) = (format!("#{name}"), theme(&self.cfg.theme).accent, "🛡");
-        let is_zip = data.starts_with(b"PK");
-        match name {
-            "overview" | "embedded-lua" => self.spawn(ctx, "Scanning", move || {
-                let mut body = String::new();
-                if is_zip {
-                    match lua_inspector::scan_zip_for_lua(&path) {
-                        Ok(l) if !l.is_empty() => {
-                            body += &format!("{} embedded Lua file(s)\n", l.len());
-                            for (n, d) in l.iter().take(40) {
-                                let i = lua_inspector::inspect(d);
-                                body += &format!("\n▸ {n}  [{} · risk {}]\n", i.kind, i.risk);
-                            }
-                        }
-                        Ok(_) => body += "No .lua/.luac files inside this archive.\n",
-                        Err(e) => body += &format!("zip error: {e}\n"),
-                    }
-                } else {
-                    body = tools::lua_lab_report(&data).0;
-                }
-                Msg::Card(Card { icon: "🌙", title, color, body })
-            }),
-            "hex-peek" => {
-                let body = hexdump(&data[..data.len().min(512)]);
-                self.feed.push(Card { icon: "🔎", title, color, body });
-            }
-            "archive-explorer" => {
-                let body = zip_listing(&path).unwrap_or_else(|e| e);
-                self.feed.push(Card { icon: "📁", title, color, body });
-            }
-            "yara-secrets" => self.spawn(ctx, "Scanning secrets", move || {
-                let pat = r#"(?i)(api[_-]?key|secret|token|passwd|password)\s*[=:]\s*['"][^'"]{6,}['"]|AKIA[0-9A-Z]{16}|https?://[^\s'"]+"#;
-                let body = tools::regex_search(pat, &path).unwrap_or_else(|e| e);
-                Msg::Card(Card { icon, title, color, body })
-            }),
-            other => self.feed.push(Card { icon: "⏳", title: format!("#{other}"), color: Color32::GRAY, body: "Not part of the Lua-focused v1.0 build (APK static modules are planned for a later phase).".into() }),
-        }
-        let _ = icon;
     }
 
     fn pump(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.rx.try_recv() {
-            self.busy = false;
             match m {
-                Msg::Card(c) => { self.feed.push(c); self.status = "Done".into(); }
-                Msg::Ai(s) => { self.ai_out = s; self.status = "AI finished".into(); }
-                Msg::Status(s) => self.status = s,
-                Msg::Decoded(b) => { self.lua_out = String::from_utf8_lossy(&b).into_owned(); self.status = "Done".into(); }
+                Msg::Chunk(s) => {
+                    self.transcript.push_str(&s);
+                    self.partial.push_str(&s);
+                    while let Some(i) = self.partial.find('\n') {
+                        let line: String = self.partial.drain(..=i).collect();
+                        let line = line.trim_end_matches(['\n', '\r']).to_string();
+                        let k = classify(&line);
+                        self.push(k, &line);
+                    }
+                }
+                Msg::Local(s) => {
+                    for l in s.lines() {
+                        let k = if l.starts_with("! ") { Kind::Error } else { Kind::Out };
+                        self.push(k, l);
+                        if let Some(p) = l.strip_prefix("wrote ") {
+                            let p = p.split(" (").next().unwrap_or(p).trim();
+                            self.last_written = Some(PathBuf::from(p));
+                        }
+                    }
+                    self.transcript = s;
+                    self.busy = false;
+                    if self.last_written.is_some() {
+                        self.push(Kind::Info, "tip: /open last  to load the output file");
+                    }
+                }
+                Msg::Done(err) => {
+                    if !self.partial.is_empty() {
+                        let p = std::mem::take(&mut self.partial);
+                        let k = classify(&p);
+                        self.push(k, p.trim_end());
+                    }
+                    if let Some(e) = err {
+                        self.push(Kind::Error, &format!("! {e}"));
+                    }
+                    self.busy = false;
+                }
             }
             ctx.request_repaint();
         }
     }
-}
 
-fn hexdump(d: &[u8]) -> String {
-    d.chunks(16).enumerate().map(|(i, c)| {
-        let h: String = c.iter().map(|b| format!("{b:02x} ")).collect();
-        let a: String = c.iter().map(|&b| if (32..127).contains(&b) { b as char } else { '.' }).collect();
-        format!("{:06x}  {:<48} {a}\n", i * 16, h)
-    }).collect()
-}
-
-fn zip_listing(p: &std::path::Path) -> Result<String, String> {
-    let mut z = zip::ZipArchive::new(std::fs::File::open(p).map_err(|e| e.to_string())?).map_err(|e| format!("not a zip/apk: {e}"))?;
-    let mut s = format!("{} entries\n", z.len());
-    for i in 0..z.len().min(400) {
-        if let Ok(e) = z.by_index(i) { s += &format!("{:>9}  {}\n", e.size(), e.name()); }
+    fn open_file(&mut self, p: PathBuf) {
+        if p.is_dir() {
+            self.path_edit = p.display().to_string();
+            self.dir = p;
+            self.drawer = true;
+            return;
+        }
+        match std::fs::File::open(&p).and_then(|mut f| {
+            use std::io::Read;
+            let size = f.metadata()?.len();
+            let mut head = vec![0u8; 4096];
+            let n = f.read(&mut head)?;
+            head.truncate(n);
+            Ok((size, head))
+        }) {
+            Ok((size, head)) => {
+                let kind = binfo::sniff(&head);
+                self.push(Kind::Info, &format!("attached {}  ({}, {} bytes)", p.display(), binfo::describe(kind), size));
+                let hint = match kind {
+                    "zip" => "try /apk or ask: \"what does this app do?\"",
+                    "elf" => "try /elf",
+                    "text" | "lua-bytecode" | "luajit-bytecode" => "try /deobf or ask: \"decrypt this\"",
+                    _ => "try /inspect or /hex",
+                };
+                self.push(Kind::Info, hint);
+                self.file = Some(p);
+            }
+            Err(e) => self.push(Kind::Error, &format!("! cannot open {}: {e}", p.display())),
+        }
     }
-    Ok(s)
-}
 
-fn copy_btn(ui: &mut egui::Ui, text: &str) {
-    if ui.small_button("⧉ copy").clicked() { ui.ctx().copy_text(text.to_string()); }
+    fn run_local(&mut self, ctx: &egui::Context, args: Vec<String>) {
+        self.busy = true;
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Local(cli::exec_args(&args)));
+            ctx.request_repaint();
+        });
+    }
+
+    fn ask_ai(&mut self, ctx: &egui::Context, prompt: String) {
+        if self.cfg.api_key.is_empty() && self.cfg.provider != "custom" {
+            self.push(Kind::Error, "! No API key. Run /key <your key> first (or /provider custom for a local server).");
+            return;
+        }
+        self.busy = true;
+        self.transcript.clear();
+        let (cfg, file, tx, ctx) = (self.cfg.clone(), self.file.clone(), self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let (t2, c2) = (tx.clone(), ctx.clone());
+            let r = ai_bridge::run_agent(&cfg, &prompt, file.as_deref(), move |chunk| {
+                let _ = t2.send(Msg::Chunk(chunk));
+                c2.request_repaint();
+            });
+            let _ = tx.send(Msg::Done(r.err()));
+            ctx.request_repaint();
+        });
+    }
+
+    fn submit(&mut self, ctx: &egui::Context) {
+        let text = self.input.trim().to_string();
+        if text.is_empty() || self.busy {
+            return;
+        }
+        self.input.clear();
+        self.push(Kind::User, &text);
+        match text.strip_prefix('/') {
+            Some(cmd) => self.slash(ctx, cmd),
+            None => self.ask_ai(ctx, text),
+        }
+    }
+
+    fn need_file(&mut self) -> Option<String> {
+        match &self.file {
+            Some(f) => Some(f.display().to_string()),
+            None => {
+                self.push(Kind::Error, "! No file attached. Use /open <path> or the Files button.");
+                None
+            }
+        }
+    }
+
+    fn slash(&mut self, ctx: &egui::Context, cmd: &str) {
+        let parts: Vec<&str> = cmd.split_whitespace().collect();
+        let name = parts.first().copied().unwrap_or("");
+        let rest = &parts[1.min(parts.len())..];
+        let s = |x: &str| x.to_string();
+        match name {
+            "help" | "h" | "?" => self.push(Kind::Out, HELP),
+            "files" | "f" => self.drawer = !self.drawer,
+            "clear" => { self.lines.clear(); self.banner(); }
+            "new" => { ai_bridge::reset_session(); self.push(Kind::Info, "conversation reset (sandbox files kept)"); }
+            "privacy" => self.push(Kind::Out, legal::CONSENT),
+            "open" | "o" => match rest.first() {
+                Some(&"last") => match self.last_written.clone() {
+                    Some(p) => self.open_file(p),
+                    None => self.push(Kind::Error, "! nothing written yet"),
+                },
+                Some(p) => {
+                    let mut pb = PathBuf::from(rest.join(" ").trim().to_string());
+                    if !pb.is_absolute() { pb = self.dir.join(&pb); }
+                    let _ = p;
+                    self.open_file(pb);
+                }
+                None => self.push(Kind::Error, "! usage: /open <path>"),
+            },
+            "inspect" | "i" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("inspect"), f]) },
+            "deobf" | "d" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("deobf"), f]) },
+            "elf" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("elf"), f]) },
+            "apk" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("apk"), f]) },
+            "decrypt" => if let Some(f) = self.need_file() {
+                let a = if rest.len() >= 2 { vec![s("decrypt"), f, s("--method"), s(rest[0]), s("--key"), rest[1..].join(" ")] } else { vec![s("decrypt"), f, s("--auto")] };
+                self.run_local(ctx, a);
+            },
+            "encrypt" => if rest.len() < 2 { self.push(Kind::Error, "! usage: /encrypt <xor|rc4> KEY") } else if let Some(f) = self.need_file() {
+                self.run_local(ctx, vec![s("encrypt"), f, s("--method"), s(rest[0]), s("--key"), rest[1..].join(" ")]);
+            },
+            "strings" => if let Some(f) = self.need_file() {
+                let mut a = vec![s("strings"), f];
+                if let Some(m) = rest.first().and_then(|x| parse_num(x)) { a.extend([s("--min"), m.to_string()]); }
+                self.run_local(ctx, a);
+            },
+            "hex" => if let Some(f) = self.need_file() {
+                let mut a = vec![s("hex"), f];
+                if let Some(o) = rest.first().and_then(|x| parse_num(x)) { a.extend([s("--offset"), o.to_string()]); }
+                if let Some(l) = rest.get(1).and_then(|x| parse_num(x)) { a.extend([s("--len"), l.to_string()]); }
+                self.run_local(ctx, a);
+            },
+            "save" => {
+                let n = rest.first().copied().unwrap_or("kryptx_output.txt");
+                let p = config::export_dir().join(Path::new(n).file_name().unwrap_or_default());
+                match std::fs::write(&p, &self.transcript) {
+                    Ok(_) => self.push(Kind::Info, &format!("saved {}", p.display())),
+                    Err(e) => self.push(Kind::Error, &format!("! {e}")),
+                }
+            }
+            "copy" => { ctx.copy_text(self.transcript.clone()); self.push(Kind::Info, "copied last output"); }
+            "provider" => match rest.first() {
+                Some(p) => {
+                    let (e, m) = config::preset(p);
+                    self.cfg.provider = p.to_string();
+                    self.cfg.endpoint = e.into();
+                    self.cfg.model = m.into();
+                    self.cfg.save();
+                    self.push(Kind::Info, &format!("provider {p} · model {m}"));
+                }
+                None => self.push(Kind::Error, "! usage: /provider nvidia|groq|openrouter|openai|custom"),
+            },
+            "model" => if let Some(m) = rest.first() { self.cfg.model = m.to_string(); self.cfg.save(); self.push(Kind::Info, &format!("model {m}")); },
+            "endpoint" => if let Some(e) = rest.first() { self.cfg.endpoint = e.to_string(); self.cfg.save(); self.push(Kind::Info, "endpoint saved"); },
+            "key" => if let Some(k) = rest.first() { self.cfg.api_key = k.to_string(); self.cfg.save(); self.push(Kind::Info, "API key saved (hidden)"); },
+            "install" => {
+                self.cfg.allow_install = rest.first() == Some(&"on");
+                self.cfg.save();
+                self.push(Kind::Info, &format!("AI package installs {}", if self.cfg.allow_install { "ALLOWED" } else { "blocked" }));
+            }
+            "zoom" => if let Some(z) = rest.first().and_then(|x| x.parse::<f32>().ok()) {
+                self.cfg.zoom = z.clamp(0.6, 2.0);
+                ctx.set_zoom_factor(self.cfg.zoom);
+                self.cfg.save();
+            },
+            "kb" => if let Some(v) = rest.first().and_then(|x| x.parse::<f32>().ok()) { self.cfg.kb_lift = v.clamp(0.0, 600.0); self.cfg.save(); self.push(Kind::Info, "keyboard lift saved"); },
+            "safe" => {
+                if let (Some(t), Some(b)) = (rest.first().and_then(|x| x.parse::<f32>().ok()), rest.get(1).and_then(|x| x.parse::<f32>().ok())) {
+                    self.cfg.safe_top = t.clamp(0.0, 120.0);
+                    self.cfg.safe_bottom = b.clamp(0.0, 120.0);
+                    self.cfg.save();
+                }
+            }
+            "status" => {
+                let k = if self.cfg.api_key.is_empty() { "not set" } else { "set" };
+                let st = format!(
+                    "provider {} · model {}\nendpoint {}\napi key {k} · installs {}\nruntime: {}\nfile: {}\nsandbox: {}\noutput: {}\nall-files access: {}",
+                    self.cfg.provider, self.cfg.model, self.cfg.endpoint, if self.cfg.allow_install { "allowed" } else { "blocked" },
+                    ai_bridge::runtime_name(), self.file.as_ref().map_or("none".into(), |f| f.display().to_string()),
+                    config::sandbox_dir().display(), config::export_dir().display(), self.all_files
+                );
+                self.push(Kind::Out, &st);
+            }
+            other => self.push(Kind::Error, &format!("! unknown command /{other}  (try /help)")),
+        }
+    }
+
+    fn render_line(ui: &mut egui::Ui, l: &Line) {
+        let (txt, col) = match l.kind {
+            Kind::User => (format!("> {}", l.text), ACCENT),
+            Kind::Text => (l.text.clone(), CREAM),
+            Kind::Tool => (l.text.clone(), GOLD),
+            Kind::Result => (l.text.clone(), DIM),
+            Kind::Out => (l.text.clone(), CREAM),
+            Kind::Info => (l.text.clone(), DIM),
+            Kind::Error => (l.text.clone(), RED),
+            Kind::Banner => (l.text.clone(), ACCENT),
+        };
+        if l.kind == Kind::User {
+            ui.add_space(8.0);
+        }
+        let mut rt = RichText::new(txt).monospace().size(13.0).color(col);
+        if matches!(l.kind, Kind::User | Kind::Banner) {
+            rt = rt.strong();
+        }
+        if l.kind == Kind::Banner {
+            rt = rt.size(18.0);
+        }
+        ui.add(egui::Label::new(rt).wrap());
+    }
+
+    fn drawer_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Files").strong().color(ACCENT));
+            if ui.small_button("close").clicked() {
+                self.drawer = false;
+            }
+        });
+        if !self.all_files {
+            ui.label(RichText::new("All files access is OFF - Android hides /sdcard, so .apk/.lua files will not show.").color(GOLD).small());
+            ui.horizontal_wrapped(|ui| {
+                if ui.add(egui::Button::new("Grant access").fill(ACCENT)).clicked() {
+                    let ok = crate::android_perm::request_all_files_access();
+                    self.push(Kind::Info, if ok { "enable 'Allow access to manage all files' for Kryptx, then return" } else { "open Settings > Apps > Kryptx > Permissions > Files > All files" });
+                }
+                if ui.small_button("I granted it").clicked() {
+                    self.all_files = crate::android_perm::has_all_files_access();
+                }
+            });
+        }
+        let private = config::data_dir().display().to_string();
+        let sandbox = config::sandbox_dir().display().to_string();
+        let output = config::export_dir().display().to_string();
+        ui.horizontal_wrapped(|ui| {
+            for (label, p) in [("Download", "/sdcard/Download"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())] {
+                if ui.small_button(label).clicked() {
+                    self.dir = PathBuf::from(p);
+                    self.path_edit = p.to_string();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button("..").clicked() {
+                if let Some(p) = self.dir.parent() {
+                    self.dir = p.to_path_buf();
+                    self.path_edit = self.dir.display().to_string();
+                }
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.path_edit).desired_width(f32::INFINITY));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let p = PathBuf::from(self.path_edit.trim());
+                if p.is_dir() { self.dir = p; } else if p.is_file() { self.open_file(p); }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search").desired_width(110.0));
+            ui.checkbox(&mut self.only_interesting, "APK/Lua/DEX/SO/ZIP");
+        });
+        ui.separator();
+        let mut go: Option<(PathBuf, bool)> = None;
+        match tools::list_dir(&self.dir) {
+            Err(e) => { ui.colored_label(RED, e); }
+            Ok(list) => {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for e in list.into_iter().filter(|e| (!self.only_interesting || e.is_dir || matches!(e.badge, "APK" | "LUA" | "DEX" | "SO" | "ZIP")) && (self.fsearch.is_empty() || e.name.to_lowercase().contains(&self.fsearch.to_lowercase()))) {
+                        ui.horizontal(|ui| {
+                            let col = match e.badge { "DIR" => Color32::from_rgb(0x58, 0x65, 0xF2), "LUA" => ACCENT, "APK" => GREEN, "SO" => GOLD, _ => DIM };
+                            ui.label(RichText::new(format!(" {} ", e.badge)).small().strong().background_color(col).color(Color32::BLACK));
+                            if ui.link(&e.name).clicked() {
+                                go = Some((e.path.clone(), e.is_dir));
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        if let Some((p, is_dir)) = go {
+            if is_dir {
+                self.path_edit = p.display().to_string();
+                self.dir = p;
+            } else {
+                self.open_file(p);
+                if ui.ctx().screen_rect().width() < 680.0 {
+                    self.drawer = false;
+                }
+            }
+        }
+    }
 }
 
 impl eframe::App for KryptxApp {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
         self.pump(ctx);
-        let th = theme(&self.cfg.theme);
         let mut v = egui::Visuals::dark();
-        v.panel_fill = th.main;
-        v.override_text_color = Some(th.text);
+        v.panel_fill = BG;
+        v.override_text_color = Some(CREAM);
         v.widgets.inactive.rounding = Rounding::same(6.0);
-        v.selection.bg_fill = th.accent;
+        v.selection.bg_fill = ACCENT;
         ctx.set_visuals(v);
 
-        // Consent gate
         if !self.cfg.consent {
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.add_space(self.cfg.safe_top);
-                ui.heading(RichText::new("Kryptx v1.0").color(th.accent));
-                ui.label("Privacy, Terms & Safety");
+                ui.heading(RichText::new("{ ||| }  Kryptx v1.0").color(ACCENT));
                 ui.separator();
                 ui.label(legal::CONSENT);
                 ui.add_space(12.0);
-                if ui.add(egui::Button::new("I understand and accept").fill(th.accent)).clicked() {
+                if ui.add(egui::Button::new("I understand and accept").fill(ACCENT)).clicked() {
                     self.cfg.consent = true;
                     self.cfg.save();
                 }
@@ -199,281 +461,87 @@ impl eframe::App for KryptxApp {
             return;
         }
 
-        // Drag & drop
-        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        if let Some(p) = dropped.into_iter().find_map(|f| f.path) { self.open(ctx, p); }
-        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if let Some(p) = ctx.input(|i| i.raw.dropped_files.clone()).into_iter().find_map(|f| f.path) {
+            self.open_file(p);
+        }
+        if !self.all_files && self.drawer {
+            self.all_files = crate::android_perm::has_all_files_access();
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
 
-        let wide = ctx.screen_rect().width() >= 680.0;
-        egui::TopBottomPanel::top("safe_top").exact_height(self.cfg.safe_top).frame(egui::Frame::none().fill(th.rail)).show(ctx, |_| {});
-        egui::TopBottomPanel::bottom("status").exact_height(24.0 + self.cfg.safe_bottom)
-            .frame(egui::Frame::none().fill(th.rail).inner_margin(egui::Margin::symmetric(8.0, 4.0))).show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if self.busy { ui.spinner(); }
-                    ui.label(RichText::new(&self.status).small());
+        egui::TopBottomPanel::top("safe").exact_height(self.cfg.safe_top).frame(egui::Frame::none().fill(PANEL)).show(ctx, |_| {});
+        egui::TopBottomPanel::top("header").frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("☰").clicked() {
+                    self.drawer = !self.drawer;
+                }
+                ui.label(RichText::new("{ ||| } Kryptx").strong().color(ACCENT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.busy {
+                        ui.spinner();
+                    }
+                    let name = self.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "no file".into());
+                    ui.label(RichText::new(util_short(&name, 22)).small().color(if self.file.is_some() { GOLD } else { DIM }));
                 });
             });
+        });
 
-        egui::SidePanel::left("rail").exact_width(54.0).resizable(false)
-            .frame(egui::Frame::none().fill(th.rail).inner_margin(egui::Margin::symmetric(6.0, 8.0))).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (t, icon, tip) in RAIL {
-                        let sel = self.tab == *t;
-                        let b = egui::Button::new(RichText::new(*icon).size(18.0).strong())
-                            .min_size(egui::vec2(40.0, 40.0)).rounding(Rounding::same(if sel { 12.0 } else { 20.0 }))
-                            .fill(if sel { th.accent } else { th.side });
-                        if ui.add(b).on_hover_text(*tip).clicked() { self.tab = *t; }
-                        ui.add_space(4.0);
+        let (mut submit, mut chip) = (false, None::<&str>);
+        let lift = if self.input_focused { self.cfg.kb_lift } else { 0.0 };
+        egui::TopBottomPanel::bottom("input")
+            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 6.0, bottom: self.cfg.safe_bottom + lift }))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (label, cmd) in CHIPS {
+                        if ui.small_button(*label).clicked() {
+                            chip = Some(*cmd);
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(">").monospace().size(16.0).strong().color(ACCENT));
+                    let w = (ui.available_width() - 64.0).max(80.0);
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
+                    self.input_focused = r.has_focus();
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        submit = true;
+                        r.request_focus();
+                    }
+                    if ui.add(egui::Button::new("Send").fill(ACCENT)).clicked() {
+                        submit = true;
                     }
                 });
             });
-
-        if self.tab == Tab::Analyzer && (wide || self.drawer) {
-            egui::SidePanel::left("channels").exact_width(185.0).resizable(false)
-                .frame(egui::Frame::none().fill(th.side).inner_margin(egui::Margin::same(8.0))).show(ctx, |ui| {
-                    ui.label(RichText::new("KRYPTX ANALYZER").small().strong());
-                    ui.add_space(6.0);
-                    let mut clicked = None;
-                    for (i, (n, ok)) in CHANNELS.iter().enumerate() {
-                        let txt = RichText::new(format!("# {n}")).color(if *ok { th.text } else { Color32::GRAY });
-                        if ui.selectable_label(self.channel == i, txt).clicked() { clicked = Some(i); }
-                    }
-                    if let Some(i) = clicked { self.channel = i; self.drawer = false; self.run_channel(ctx); }
-                    ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                        ui.label(RichText::new("● Kryptx").color(Color32::from_rgb(0x23, 0xA5, 0x59)).strong());
-                        ui.label(RichText::new("v1.0 • Pure Rust").small());
-                    });
-                });
+        if let Some(c) = chip {
+            self.input = c.to_string();
+            submit = true;
+        }
+        if submit {
+            self.submit(ctx);
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(th.main).inner_margin(egui::Margin::same(10.0))).show(ctx, |ui| {
-            match self.tab {
-                Tab::Analyzer => self.ui_analyzer(ui, ctx, th, wide),
-                Tab::Files => self.ui_files(ui, ctx, th),
-                Tab::Ai => self.ui_ai(ui, ctx, th),
-                Tab::Lua => self.ui_lua(ui, ctx, th),
-                Tab::Diff => self.ui_diff(ui),
-                Tab::Search => self.ui_search(ui, ctx),
-                Tab::Source => self.ui_source(ui),
-                Tab::Termux => self.ui_termux(ui),
-                Tab::Legal => { egui::ScrollArea::vertical().show(ui, |ui| { ui.label(legal::CONSENT); for n in ["PRIVACY_POLICY.md", "TERMS_OF_SERVICE.md", "SECURITY.md"] { if let Some((_, b)) = embedded_src::FILES.iter().find(|(f, _)| *f == n) { ui.separator(); ui.monospace(*b); } } }); }
-                Tab::Settings => self.ui_settings(ui, ctx),
-            }
-        });
+        if self.drawer {
+            let w = (ctx.screen_rect().width() * 0.92).min(320.0);
+            egui::SidePanel::left("drawer").exact_width(w).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::same(8.0))).show(ctx, |ui| self.drawer_ui(ui));
+        }
 
-        if hovering {
-            egui::Area::new("drop".into()).order(egui::Order::Foreground).fixed_pos(egui::pos2(0.0, 0.0)).show(ctx, |ui| {
-                let r = ctx.screen_rect();
-                ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(190));
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "Drop file to analyze", egui::FontId::proportional(24.0), th.accent);
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show(ctx, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+                for l in &self.lines {
+                    Self::render_line(ui, l);
+                }
+                if !self.partial.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(&self.partial).monospace().size(13.0).color(CREAM)).wrap());
+                }
+                if self.busy {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("working…").monospace().size(12.0).color(DIM));
+                }
             });
-        }
+        });
     }
 }
 
-impl KryptxApp {
-    fn ui_analyzer(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, th: Theme, wide: bool) {
-        ui.horizontal(|ui| {
-            if !wide && ui.button("☰").clicked() { self.drawer = !self.drawer; }
-            ui.heading(format!("# {}", CHANNELS[self.channel].0));
-        });
-        if self.file.is_none() {
-            ui.label("No file loaded. Drop a file, or use 📁 Files. Recent:");
-        }
-        let mut open = None;
-        for r in &self.recent { if ui.link(r.display().to_string()).clicked() { open = Some(r.clone()); } }
-        if let Some(p) = open { self.open(ctx, p); }
-        ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("filter cards…").desired_width(f32::INFINITY));
-        egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-            for c in self.feed.iter().filter(|c| self.filter.is_empty() || c.body.to_lowercase().contains(&self.filter.to_lowercase()) || c.title.contains(&self.filter)) {
-                egui::Frame::none().fill(th.card).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(10.0)).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(c.icon).size(18.0).background_color(c.color));
-                        ui.label(RichText::new(&c.title).color(c.color).strong());
-                        ui.label(RichText::new(" BOT ").small().background_color(th.accent));
-                        copy_btn(ui, &c.body);
-                    });
-                    ui.add(egui::Label::new(RichText::new(&c.body).monospace().size(12.0)).wrap());
-                });
-                ui.add_space(6.0);
-            }
-        });
-    }
-
-    fn ui_files(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, th: Theme) {
-        ui.horizontal(|ui| {
-            if ui.button("⬆").clicked() { if let Some(p) = self.dir.parent() { self.dir = p.to_path_buf(); } }
-            ui.label(RichText::new(self.dir.display().to_string()).small());
-        });
-        ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search files…").desired_width(f32::INFINITY));
-        let mut go = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for e in tools::list_dir(&self.dir).into_iter().filter(|e| self.fsearch.is_empty() || e.name.to_lowercase().contains(&self.fsearch.to_lowercase())) {
-                ui.horizontal(|ui| {
-                    let col = match e.badge { "DIR" => Color32::from_rgb(0x58, 0x65, 0xF2), "LUA" => th.accent, "APK" => Color32::from_rgb(0x3D, 0xDC, 0x84), "SO" => Color32::from_rgb(0xFA, 0xA6, 0x1A), _ => Color32::GRAY };
-                    ui.label(RichText::new(format!(" {} ", e.badge)).small().strong().background_color(col).color(Color32::BLACK));
-                    let d = e.path.clone();
-                    if ui.link(&e.name).clicked() { go = Some((d, e.is_dir)); }
-                });
-            }
-        });
-        if let Some((p, is_dir)) = go { if is_dir { self.dir = p; } else { self.open(ctx, p); } }
-    }
-
-    fn ui_lua(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, _th: Theme) {
-        ui.heading("🌙 Lua & Deobf Lab");
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("m").selected_text(&self.method).show_ui(ui, |ui| {
-                for m in ["xor", "rc4", "xor-b64", "rc4-b64"] { ui.selectable_value(&mut self.method, m.to_string(), m); }
-            });
-            ui.add(egui::TextEdit::singleline(&mut self.key).hint_text("key (text or 0xHEX)").desired_width(140.0));
-        });
-        let input = self.lua_in.clone().into_bytes();
-        let (method, key) = (self.method.clone(), self.key.clone());
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("🔓 Auto-decrypt").clicked() {
-                let d = if input.is_empty() { self.data.clone() } else { input.clone() };
-                self.spawn(ctx, "Decrypting", move || { let (t, p) = lua_crypto::auto_decrypt(&d); let _ = t; Msg::Decoded(p) });
-            }
-            if ui.button("🔑 Decrypt w/ key").clicked() {
-                let d = input.clone();
-                self.spawn(ctx, "Decrypting", move || match lua_crypto::decrypt_with_key(&d, &method, &key) { Ok(p) => Msg::Decoded(p), Err(e) => Msg::Status(e) });
-            }
-            if ui.button("🔒 Encrypt").clicked() {
-                let d = input.clone(); let (m, k) = (self.method.clone(), self.key.clone());
-                self.spawn(ctx, "Encrypting", move || match lua_crypto::encrypt_lua(&d, m.split('-').next().unwrap_or("xor"), &k) { Ok(s) => Msg::Decoded(s.into_bytes()), Err(e) => Msg::Status(e) });
-            }
-            if ui.button("🧹 Deobfuscate").clicked() {
-                let d = self.lua_in.clone();
-                self.spawn(ctx, "Deobfuscating", move || { let r = deobf::run_all(&d); Msg::Decoded(format!("-- {}\n{}", r.steps.join("\n-- "), r.output).into_bytes()) });
-            }
-            if ui.button("🔍 Inspect").clicked() {
-                let d = input.clone();
-                self.spawn(ctx, "Inspecting", move || Msg::Decoded(lua_inspector::inspect(&d).render().into_bytes()));
-            }
-        });
-        ui.label("Input");
-        ui.add(egui::TextEdit::multiline(&mut self.lua_in).code_editor().desired_rows(8).desired_width(f32::INFINITY));
-        ui.horizontal(|ui| {
-            ui.label("Output");
-            copy_btn(ui, &self.lua_out);
-            if ui.small_button("💾 save").clicked() {
-                let p = config::export_dir().join("kryptx_output.lua");
-                self.status = match std::fs::write(&p, &self.lua_out) { Ok(_) => format!("saved {}", p.display()), Err(e) => e.to_string() };
-            }
-            if ui.small_button("→ AI").clicked() { self.ai_prompt = format!("Explain and continue deobfuscating:\n{}", util::short(&self.lua_out, 4000)); self.tab = Tab::Ai; }
-        });
-        egui::ScrollArea::vertical().show(ui, |ui| { ui.add(egui::TextEdit::multiline(&mut self.lua_out).code_editor().desired_width(f32::INFINITY)); });
-    }
-
-    fn ui_ai(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, _th: Theme) {
-        ui.heading("AI Engine (Python)");
-        ui.label(RichText::new(format!("runtime: {}", ai_bridge::runtime_name())).small());
-        egui::ComboBox::from_id_salt("prov").selected_text(&self.cfg.provider).show_ui(ui, |ui| {
-            for p in ["nvidia", "groq", "openrouter", "openai", "custom"] {
-                if ui.selectable_value(&mut self.cfg.provider, p.to_string(), p).clicked() {
-                    let (e, m) = config::preset(p);
-                    self.cfg.endpoint = e.into(); self.cfg.model = m.into();
-                }
-            }
-        });
-        ui.add(egui::TextEdit::singleline(&mut self.cfg.endpoint).hint_text("endpoint").desired_width(f32::INFINITY));
-        ui.add(egui::TextEdit::singleline(&mut self.cfg.model).hint_text("model").desired_width(f32::INFINITY));
-        ui.add(egui::TextEdit::singleline(&mut self.cfg.api_key).password(true).hint_text("API key").desired_width(f32::INFINITY));
-        ui.checkbox(&mut self.ai_agent, "Agent mode: AI may write & run scripts in the sandbox folder");
-        ui.checkbox(&mut self.cfg.allow_install, "Approve tool/package installs requested by the AI");
-        if ui.small_button("💾 save settings").clicked() { self.cfg.save(); self.status = "settings saved".into(); }
-        ui.add(egui::TextEdit::multiline(&mut self.ai_prompt).hint_text("Ask or give a task… e.g. “decrypt this file”").desired_rows(3).desired_width(f32::INFINITY));
-        ui.horizontal_wrapped(|ui| {
-            let files: Vec<PathBuf> = self.file.iter().cloned().collect();
-            let (cfg, agent) = (self.cfg.clone(), self.ai_agent);
-            let mut run: Option<(String, bool)> = None;
-            if ui.button("▶ Send").clicked() { run = Some((self.ai_prompt.clone(), agent)); }
-            if ui.button("🛡 Audit Current APK").clicked() { run = Some((ai_bridge::audit_prompt().into(), false)); }
-            if ui.button("🌙 Explain Current Lua").clicked() { run = Some((ai_bridge::explain_prompt().into(), false)); }
-            if let Some((p, ag)) = run {
-                self.cfg.save();
-                self.spawn(ctx, "AI working", move || Msg::Ai(ai_bridge::run_ai(&cfg, &p, &files, ag).unwrap_or_else(|e| format!("error: {e}"))));
-            }
-            if ui.button("📤 Export Termux AI Runner").clicked() {
-                self.status = match &self.file {
-                    Some(f) => match ai_bridge::export_termux_runner(&self.cfg, f, &self.ai_prompt) {
-                        Ok(p) => { ui.ctx().copy_text(format!("bash {}", p.display())); format!("saved {} (run command copied)", p.display()) }
-                        Err(e) => e,
-                    },
-                    None => "open a file first".into(),
-                };
-            }
-        });
-        ui.separator();
-        copy_btn(ui, &self.ai_out);
-        egui::ScrollArea::vertical().show(ui, |ui| { ui.add(egui::Label::new(RichText::new(&self.ai_out).monospace().size(12.0)).wrap()); });
-    }
-
-    fn ui_diff(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Δ Diff");
-        ui.add(egui::TextEdit::singleline(&mut self.diff_a).hint_text("path A").desired_width(f32::INFINITY));
-        ui.add(egui::TextEdit::singleline(&mut self.diff_b).hint_text("path B").desired_width(f32::INFINITY));
-        if ui.button("Compare").clicked() {
-            let rd = |p: &str| std::fs::read(p).map(|d| String::from_utf8_lossy(&d).into_owned()).map_err(|e| e.to_string());
-            self.lua_out = match (rd(&self.diff_a), rd(&self.diff_b)) { (Ok(a), Ok(b)) => tools::simple_diff(&a, &b), (Err(e), _) | (_, Err(e)) => e };
-        }
-        egui::ScrollArea::vertical().show(ui, |ui| { ui.monospace(&self.lua_out); });
-    }
-
-    fn ui_search(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.heading("🔎 Regex Search");
-        ui.add(egui::TextEdit::singleline(&mut self.pattern).hint_text("regex").desired_width(f32::INFINITY));
-        if ui.button("Search current file / APK Lua").clicked() {
-            if let Some(p) = self.file.clone() {
-                let pat = self.pattern.clone();
-                let tc = theme(&self.cfg.theme).accent;
-                self.spawn(ctx, "Searching", move || Msg::Card(Card { icon: "🔎", title: format!("search /{pat}/"), color: tc, body: tools::regex_search(&pat, &p).unwrap_or_else(|e| e) }));
-                self.tab = Tab::Analyzer;
-            } else { self.status = "open a file first".into(); }
-        }
-    }
-
-    fn ui_source(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt("src").selected_text(embedded_src::FILES[self.src_idx].0).show_ui(ui, |ui| {
-                for (i, (n, _)) in embedded_src::FILES.iter().enumerate() { ui.selectable_value(&mut self.src_idx, i, *n); }
-            });
-            if ui.button("Export all").clicked() { self.status = embedded_src::export_all().unwrap_or_else(|e| e); }
-            copy_btn(ui, embedded_src::FILES[self.src_idx].1);
-        });
-        egui::ScrollArea::both().show(ui, |ui| { ui.add(egui::Label::new(RichText::new(embedded_src::FILES[self.src_idx].1).monospace().size(11.0))); });
-    }
-
-    fn ui_termux(&mut self, ui: &mut egui::Ui) {
-        ui.heading("💻 Termux Bridge");
-        ui.label("Writes helper scripts and the AI engine to your Download folder.");
-        if ui.button("Export all scripts").clicked() {
-            let d = config::export_dir();
-            let r = ai_bridge::extract_engine().and_then(|_| {
-                for (n, b) in [("kryptx_termux.sh", termux::SETUP_SCRIPT), ("kryptx_pull_installed.sh", termux::PULL_INSTALLED), ("kryptx_vt.sh", termux::VT_HELPER)] {
-                    std::fs::write(d.join(n), b).map_err(|e| e.to_string())?;
-                }
-                Ok(d.clone())
-            });
-            self.status = match r { Ok(p) => format!("exported to {}", p.display()), Err(e) => e };
-        }
-        ui.separator();
-        ui.label("Commands to paste into Termux:");
-        for c in ["bash /sdcard/Download/kryptx_termux.sh", "bash /sdcard/Download/kryptx_pull_installed.sh com.example.app", "bash /sdcard/Download/kryptx_ai_run.sh"] {
-            ui.horizontal(|ui| { copy_btn(ui, c); ui.monospace(c); });
-        }
-    }
-
-    fn ui_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.heading("⚙ Custom UI Studio");
-        for t in THEMES { if ui.selectable_label(self.cfg.theme == t, t).clicked() { self.cfg.theme = t.into(); self.cfg.save(); } }
-        if ui.add(egui::Slider::new(&mut self.cfg.zoom, 0.7..=1.6).text("UI zoom")).changed() { ctx.set_zoom_factor(self.cfg.zoom); }
-        ui.add(egui::Slider::new(&mut self.cfg.safe_top, 0.0..=80.0).text("Top safe area"));
-        ui.add(egui::Slider::new(&mut self.cfg.safe_bottom, 0.0..=80.0).text("Bottom safe area"));
-        if ui.button("💾 Save").clicked() { self.cfg.save(); self.status = "saved".into(); }
-    }
+fn util_short(s: &str, n: usize) -> String {
+    crate::util::short(s, n)
 }
-
-#[allow(dead_code)]
-fn _stroke() -> Stroke { Stroke::new(1.0_f32, Color32::GRAY) }

@@ -1,20 +1,24 @@
 //! Kryptx v1.0 - Pure Rust Lua decrypt / deobfuscation lab.
 
 pub mod ai_bridge;
+pub mod apk;
+pub mod binfo;
 pub mod cli;
 pub mod config;
 pub mod deobf;
-pub mod embedded_src;
 pub mod legal;
 pub mod lua_crypto;
 pub mod lua_inspector;
+pub mod lua_unwrap;
+pub mod native;
 pub mod python_rt;
-pub mod termux;
 pub mod tools;
 pub mod util;
 
 #[cfg(target_os = "android")]
 pub mod android_app;
+#[cfg(target_os = "android")]
+pub mod android_perm;
 
 #[cfg(target_os = "android")]
 #[no_mangle]

@@ -1,4 +1,4 @@
-//! Persistent JSON config (`kryptx_config.json`) - theme, UI and AI settings.
+//! Persistent JSON config (`kryptx_config.json`).
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -6,10 +6,11 @@ use std::path::PathBuf;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Config {
-    pub theme: String,
     pub zoom: f32,
     pub safe_top: f32,
     pub safe_bottom: f32,
+    /// Extra bottom padding (points) while typing, so the soft keyboard does not hide the prompt.
+    pub kb_lift: f32,
     pub consent: bool,
     pub provider: String,
     pub endpoint: String,
@@ -20,15 +21,16 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        let (endpoint, model) = preset("nvidia");
         Self {
-            theme: "Kryptx OLED".into(),
             zoom: 1.0,
             safe_top: 28.0,
             safe_bottom: 16.0,
+            kb_lift: 0.0,
             consent: false,
             provider: "nvidia".into(),
-            endpoint: "https://integrate.api.nvidia.com/v1/chat/completions".into(),
-            model: "meta/llama-3.3-70b-instruct".into(),
+            endpoint: endpoint.into(),
+            model: model.into(),
             api_key: String::new(),
             allow_install: false,
         }
@@ -46,10 +48,25 @@ pub fn data_dir() -> PathBuf {
     p
 }
 
-/// Shared public folder for exports.
+static OUT_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// `kryptx --out DIR ...` redirects every output file (the AI agent points this at its sandbox).
+pub fn set_out_override(p: Option<PathBuf>) {
+    *OUT_OVERRIDE.lock().unwrap() = p;
+}
+
+/// Where results are written (visible to file managers on Android).
 pub fn export_dir() -> PathBuf {
-    let p = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download") } else { data_dir() };
-    let _ = std::fs::create_dir_all(&p);
+    if let Some(p) = OUT_OVERRIDE.lock().unwrap().clone() {
+        let _ = std::fs::create_dir_all(&p);
+        return p;
+    }
+    let p = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download/kryptx_out") } else { data_dir().join("kryptx_out") };
+    if std::fs::create_dir_all(&p).is_err() {
+        let q = data_dir().join("kryptx_out");
+        let _ = std::fs::create_dir_all(&q);
+        return q;
+    }
     p
 }
 

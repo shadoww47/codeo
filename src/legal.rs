@@ -1,8 +1,8 @@
-//! First-launch consent gate text.
+//! First-launch consent text (also shown by /privacy).
 
-pub const CONSENT: &str = "Kryptx analyses files 100% locally on this device. There is no telemetry and no account.\n\n\
-• Only use Kryptx on software you own or are authorised to analyse.\n\
-• Lua is decoded, never executed.\n\
-• The AI tab sends your prompt (and any file excerpt you attach) ONLY to the provider you configure, and only when you press a button.\n\
-• The AI agent can write and run scripts only inside Kryptx's private sandbox folder. Installing tools always needs your approval.\n\n\
-Read PRIVACY_POLICY.md, TERMS_OF_SERVICE.md and SECURITY.md in the § tab.";
+pub const CONSENT: &str = "Kryptx analyses files locally on this device. No telemetry, no account.\n\n\
+• Use it only on software you own or are authorised to analyse.\n\
+• Lua is decoded statically; it is only executed if the AI uses lua_hook, in a restricted sandbox.\n\
+• Your messages (and any file content the AI reads) go ONLY to the AI provider you configure.\n\
+• The AI agent can write and run scripts only inside Kryptx's private sandbox folder; installs need /install on.\n\n\
+Full text: PRIVACY_POLICY.md, TERMS_OF_SERVICE.md, SECURITY.md in the repository.";

@@ -29,7 +29,6 @@ colored = "2"
 sha2 = "0.10"
 md-5 = "0.10"
 hex = "0.4"
-regex = "1"
 
 # RustPython: pure-Rust Python interpreter (no C toolchain, no system python)
 rustpython-vm = { version = "0.4", optional = true, default-features = false, features = ["compiler", "freeze-stdlib", "threading"] }
@@ -45,6 +44,8 @@ winit = "0.30"
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.14"
 log = "0.4"
+jni = "0.21"
+ndk-context = "0.1"
 
 [profile.release]
 opt-level = "s"

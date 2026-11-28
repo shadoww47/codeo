@@ -12,17 +12,7 @@ pub struct LuaInfo {
     pub lines: Vec<String>,
 }
 
-pub fn entropy(d: &[u8]) -> f32 {
-    if d.is_empty() {
-        return 0.0;
-    }
-    let mut c = [0usize; 256];
-    d.iter().for_each(|&b| c[b as usize] += 1);
-    c.iter().filter(|&&n| n > 0).map(|&n| {
-        let p = n as f32 / d.len() as f32;
-        -p * p.log2()
-    }).sum()
-}
+pub use crate::util::entropy;
 
 pub fn bytecode_version(d: &[u8]) -> Option<String> {
     if d.starts_with(b"\x1bLJ") {
@@ -48,6 +38,36 @@ const SUS: &[(&str, &str)] = &[
     ("socket", "network sockets"), ("string.reverse", "string reversal (obfuscation)"),
 ];
 
+/// Heuristic fingerprints of VM-based obfuscators. (name, confidence 0-100, advice)
+pub fn fingerprint(text: &str) -> Vec<(String, u8, &'static str)> {
+    let count = |keys: &[&str]| keys.iter().filter(|k| text.contains(*k)).count();
+    let mut v = Vec::new();
+    let lower = text.to_lowercase();
+    if lower.contains("moonsec") {
+        v.push(("MoonSec".into(), 95, "VM obfuscator: outer layers can be peeled, the VM body needs a devirtualiser or the AI agent"));
+    }
+    let ib = count(&["Stk", "Inst", "Upvalues", "Wrap", "Deserialize", "VIP", "Env", "Instr"]);
+    if lower.contains("ironbrew") || ib >= 6 {
+        v.push(("IronBrew-style VM".into(), if lower.contains("ironbrew") { 95 } else { 55 + ib as u8 * 4 }, "Lua VM with serialized bytecode string: dump the constants/bytecode, then lift; try the AI agent"));
+    }
+    if lower.contains("prometheus") {
+        v.push(("Prometheus".into(), 95, "Prometheus (open source): check for string-table decoders + control-flow flattening; constant folding helps, full VM mode needs lifting"));
+    }
+    if lower.contains("luraph") || text.contains("LPH_") || text.contains("LPH|") {
+        v.push(("Luraph".into(), 90, "Luraph VM: version specific, needs a lifter for that exact build"));
+    }
+    if text.contains("PSU|") || lower.contains("psu obfuscator") {
+        v.push(("PSU".into(), 85, "PSU obfuscator: wrapper + VM"));
+    }
+    if lower.contains("hercules") {
+        v.push(("Hercules".into(), 85, "Hercules obfuscator"));
+    }
+    if text.matches("loadstring").count() >= 1 && text.len() > 2000 && text.matches("\\").count() > 200 {
+        v.push(("escaped loader".into(), 60, "heavily escaped string payload: run Peel / Auto-decrypt"));
+    }
+    v
+}
+
 pub fn inspect(d: &[u8]) -> LuaInfo {
     let text = String::from_utf8_lossy(d);
     let ver = bytecode_version(d);
@@ -59,7 +79,13 @@ pub fn inspect(d: &[u8]) -> LuaInfo {
         _ if ent > 7.2 => "encrypted / compressed blob".into(),
         _ => "unknown binary".into(),
     };
-    let obfuscators: Vec<String> = OBF.iter().filter(|(k, _)| text.contains(k)).map(|(_, n)| n.to_string()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let mut obfuscators: Vec<String> = OBF.iter().filter(|(k, _)| text.contains(k)).map(|(_, n)| n.to_string()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    for (name, conf, advice) in fingerprint(&text) {
+        if !obfuscators.iter().any(|o| name.starts_with(o.as_str()) || o.starts_with(name.as_str())) {
+            obfuscators.push(name.clone());
+        }
+        lines.push(format!("{name} ({conf}% confidence): {advice}"));
+    }
     let suspicious: Vec<String> = SUS.iter().filter(|(k, _)| text.contains(k)).map(|(_, n)| n.to_string()).collect();
     let mut risk: i32 = obfuscators.len() as i32 * 25 + suspicious.len() as i32 * 6;
     if ent > 7.2 { risk += 20; }

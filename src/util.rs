@@ -59,6 +59,18 @@ pub fn lua_score(d: &[u8]) -> u32 {
         .sum()
 }
 
+pub fn entropy(d: &[u8]) -> f32 {
+    if d.is_empty() {
+        return 0.0;
+    }
+    let mut c = [0usize; 256];
+    d.iter().for_each(|&b| c[b as usize] += 1);
+    c.iter().filter(|&&n| n > 0).map(|&n| {
+        let p = n as f32 / d.len() as f32;
+        -p * p.log2()
+    }).sum()
+}
+
 pub fn short(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
 }
