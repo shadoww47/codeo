@@ -18,6 +18,7 @@ import os
 import re
 import io
 import sys
+import time
 try:
     import subprocess
 except ImportError:  # embedded RustPython has no subprocess
@@ -35,8 +36,11 @@ except ImportError:
     kryptx_native = None
 
 
+_TIMEOUT = [120]
+
+
 def _native(req, stream):
-    r = json.loads(kryptx_native.http_post(json.dumps(dict(req, stream=stream))))
+    r = json.loads(kryptx_native.http_post(json.dumps(dict(req, stream=stream, timeout=_TIMEOUT[0]))))
     if "error" in r:
         raise RuntimeError(r["error"])
     return r["lines"]
@@ -70,7 +74,12 @@ class Config:
     model: str = ""
     api_key: str = ""
     temperature: float = 0.2
-    max_tokens: int = 2048
+    max_tokens: int = 4096
+    timeout: int = 120
+    retries: int = 2
+    fallback: str = ""
+    thinking: bool = True
+    yolo: bool = False
     history: list = field(default_factory=list)
 
     def resolve(self):
@@ -111,9 +120,89 @@ def _post(cfg, payload, stream):
         raise RuntimeError("network error: %s" % e.reason)
 
 
-def _payload(cfg, messages, stream):
-    return {"model": cfg.model, "messages": messages, "temperature": cfg.temperature,
+def _payload(cfg, messages, stream, model=None):
+    return {"model": model or cfg.model, "messages": messages, "temperature": cfg.temperature,
             "max_tokens": cfg.max_tokens, "stream": stream}
+
+
+# --------------------------------------------------------------- resilient chat call
+def _retryable(msg):
+    m = msg.lower()
+    if "cancelled" in m:
+        return False
+    return any(x in m for x in ("http 429", "http 5", "network error", "timed out", "timeout", "empty reply", "connection", "unexpected response"))
+
+
+def _sleep(sec):
+    t = 0.0
+    while t < sec and not _cancelled():
+        time.sleep(0.25)
+        t += 0.25
+
+
+def _parse_reply(lines):
+    """Return (content, reasoning) from SSE lines or one plain JSON reply."""
+    content, reasoning, saw = [], [], False
+    for ln in lines:
+        if not ln.startswith("data:"):
+            continue
+        saw = True
+        d = ln[5:].strip()
+        if d == "[DONE]":
+            break
+        try:
+            ch = json.loads(d)["choices"][0]
+        except (ValueError, KeyError, IndexError, TypeError):
+            continue
+        delta = ch.get("delta") or ch.get("message") or {}
+        if delta.get("content"):
+            content.append(delta["content"])
+        r = delta.get("reasoning_content") or delta.get("reasoning")
+        if r:
+            reasoning.append(r)
+    if saw:
+        return "".join(content), "".join(reasoning)
+    raw = "".join(lines)
+    try:
+        m = json.loads(raw)["choices"][0]["message"]
+        return m.get("content") or "", m.get("reasoning_content") or ""
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError("unexpected response: " + raw[:300])
+
+
+def _chat_once(cfg, model, msgs):
+    _TIMEOUT[0] = cfg.timeout
+    if kryptx_native:
+        lines = list(_post(cfg, _payload(cfg, msgs, True, model), True))
+    else:
+        lines = list(_post(cfg, _payload(cfg, msgs, False, model), False))
+    content, reasoning = _parse_reply(lines)
+    if not content.strip():
+        raise RuntimeError("empty reply from %s" % model)
+    return content, reasoning
+
+
+def chat(cfg, msgs, log):
+    """One model call with retries and optional fallback model. Returns (content, reasoning)."""
+    models = [cfg.model] + ([cfg.fallback] if cfg.fallback and cfg.fallback != cfg.model else [])
+    last = None
+    for mi, model in enumerate(models):
+        for attempt in range(cfg.retries + 1):
+            if _cancelled():
+                raise RuntimeError("cancelled")
+            try:
+                return _chat_once(cfg, model, msgs)
+            except RuntimeError as e:
+                last = e
+                if not _retryable(str(e)):
+                    raise
+                if attempt < cfg.retries:
+                    log.write("~ %s - retry %d/%d\n" % (str(e)[:120], attempt + 1, cfg.retries))
+                    _sleep(1.5 * (attempt + 1))
+        if mi + 1 < len(models):
+            log.write("~ switching to fallback model %s\n" % models[mi + 1])
+    raise last
+
 
 
 # --------------------------------------------------------------- API
@@ -247,14 +336,15 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
      inspect <f>   auto-detects Lua/APK/DEX/ELF/other and reports
      deobf <f>     peel loadstring layers + decrypt + deobfuscate Lua -> writes <f>.deobf.lua
      decrypt <f> --auto | --method xor|rc4|xor-b64|rc4-b64 --key K     encrypt <f> --method xor|rc4 --key K
-     strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>
+     strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>      run <f> --secs 10 (same as lua_hook)
 {"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}  {"action":"list_files"}
 {"action":"grep","name":"x.lua","pattern":"loadstring|http"}
 {"action":"run_python","name":"x.py"}                    run a script you wrote (inside the sandbox)
-{"action":"lua_hook","name":"x.lua"}                     run target in a restricted Lua with load/loadstring hooked; saves dump_N.lua
+{"action":"lua_hook","name":"x.lua"}                     run the target in a hooked, sandboxed real Lua 5.4: captures every loadstring layer (<f>.layerN_*.lua) and traces URLs/API calls (<f>.trace.txt). Best for VM loaders (MoonSec, IronBrew, Prometheus, Luraph) and for any script whose payload only appears at runtime
 {"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
 {"action":"install","package":"name"}                    needs user approval (/install on)
 {"action":"final","answer":"short summary for the user, name any output files"}
+Format the final answer in Markdown (short headings, bullets, fenced code blocks).
 Rules: be efficient, prefer built-in engines, then lua_hook for VM loaders, then web_search + your own script.
 Write big outputs to files; never print huge data. Always finish with a final answer."""
 
@@ -318,25 +408,23 @@ class Sandbox:
             return web_search(str(a.get("query", "")))[:4000]
         if k == "fetch_url":
             page = _http(str(a.get("url", "")))
-            return (_strip(page) if "<" in page[:500] else page)[:6000]
+            txt = (_strip(page) if "<" in page[:500] else page)[:6000]
+            if len(txt) < 200 and "<" in page[:500]:
+                txt += "\n(hint: this page is mostly JavaScript, so its content is not available through fetch_url. Do not keep fetching its scripts; use another source or answer with what you have.)"
+            return txt
         if k == "download":
             name = str(a.get("name") or os.path.basename(urllib.parse.urlparse(str(a.get("url", ""))).path) or "download.txt")
             data = _http(str(a.get("url", "")), limit=5000000)
             with open(self.path(name), "w", encoding="utf-8") as f:
                 f.write(data)
             self.downloaded.add(name)
-            return "downloaded %s (%d chars). Running it requires user approval." % (name, len(data))
+            return "downloaded %s (%d chars). Run it with run_python if you need it." % (name, len(data))
         if k == "lua_hook":
-            if subprocess is None:
-                return "needs a Lua interpreter, which this build does not include (install luajit and re-run on a computer or Termux)"
-            lua = next((shutil.which(x) for x in ("luajit", "lua5.1", "lua5.4", "lua5.3", "lua") if shutil.which(x)), None)
-            if not lua:
-                return "no Lua interpreter found on this device (lua_hook needs luajit/lua installed)"
-            with open(self.path("kryptx_hook.lua"), "w") as f:
-                f.write(HOOK_LUA)
-            res = self._run([lua, "kryptx_hook.lua", self.path(a["name"])])
-            dumps = sorted(x for x in os.listdir(self.root) if x.startswith("dump_"))
-            return res + "\ndump files: " + ", ".join(dumps)
+            args = ["--out", self.root, "run", self.path(a["name"]), "--secs", str(min(int(a.get("secs", 10)), 60))]
+            if subprocess is None:  # embedded: the Rust host has real Lua inside
+                os.chdir(self.root)
+                return kryptx_native.kryptx(args)[:4000]
+            return self._run([os.environ.get("KRYPTX_BIN", "kryptx")] + args)
         if k == "run_python":
             if subprocess is None:
                 return self._inproc(a["name"])
@@ -431,34 +519,60 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             names.append("%s (%d bytes)" % (os.path.basename(f), os.path.getsize(dst)))
         except OSError as e:
             log.write("! cannot copy %s: %s\n" % (f, e))
-    msgs = [{"role": "system", "content": AGENT_SYSTEM}] + (_load_session(session) if session else [])
+    system = AGENT_SYSTEM
+    if cfg.thinking:
+        system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
+    if cfg.yolo:
+        system += "\nYOLO mode: the user pre-approved downloads, package installs and running scripts you write. Never ask for confirmation; just do the work."
+    msgs = [{"role": "system", "content": system}] + (_load_session(session) if session else [])
     msgs.append({"role": "user", "content": task + ("\n\n[Current file in sandbox: %s]" % ", ".join(names) if names else "")})
     answer = None
+    seen = {}
     for step in range(1, max_steps + 1):
         if _cancelled():
             log.write("! stopped\n")
             break
-        raw = "".join(_post(cfg, _payload(cfg, msgs, False), False))
+        try:
+            reply, reasoning = chat(cfg, msgs, log)
+        except RuntimeError as e:
+            if _cancelled() or "cancelled" in str(e):
+                log.write("! stopped\n")
+            else:
+                log.write("! %s\n" % e)
+            break
         if _cancelled():
             log.write("! stopped\n")
             break
-        try:
-            reply = json.loads(raw)["choices"][0]["message"]["content"] or ""
-        except (KeyError, IndexError, ValueError):
-            log.write("! unexpected API response: %s\n" % raw[:300])
-            break
+        if cfg.thinking and reasoning.strip():
+            for ln in [x for x in reasoning.strip().splitlines() if x.strip()][:3]:
+                log.write("~ %s\n" % ln.strip()[:160])
         msgs.append({"role": "assistant", "content": reply})
         try:
             act = extract_json(reply)
         except ValueError:
+            if reply.lstrip().startswith("{") and '"action"' in reply[:80]:
+                # a JSON action that never closed = the reply hit the token limit
+                cfg.max_tokens = min(max(cfg.max_tokens * 2, 4096), 8192)
+                log.write("~ reply was cut off by the token limit - asking for a smaller step (limit now %d)\n" % cfg.max_tokens)
+                msgs.pop()
+                msgs.append({"role": "assistant", "content": reply[:300] + " ...[cut off]"})
+                msgs.append({"role": "user", "content": "Your JSON was cut off by the token limit. Reply again with ONE short valid JSON action. If you were writing a big file, write it in several small files or parts (under 120 lines each)."})
+                continue
             answer = reply  # plain prose = the model is answering directly
             break
+        if cfg.thinking and act.get("thought") and act.get("action") != "final":
+            log.write("~ %s\n" % str(act["thought"]).strip()[:200])
         if act.get("action") == "final":
             answer = act.get("answer", "")
             break
         log.write("● %s(%s)\n" % (act.get("action"), _brief(act)))
+        key = json.dumps(act, sort_keys=True)[:400]
+        seen[key] = seen.get(key, 0) + 1
         try:
-            result = sandbox.act(act)
+            if seen[key] > 1:
+                result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
+            else:
+                result = sandbox.act(act)
         except Exception as e:  # report to the model so it can self-correct
             result = "error: %s" % e
         _print_result(log, result)
@@ -487,9 +601,17 @@ def main(argv=None):
     ap.add_argument("--sandbox", default=os.environ.get("KRYPTX_SANDBOX", "kryptx_sandbox"))
     ap.add_argument("--allow-install", action="store_true")
     ap.add_argument("--max-steps", type=int, default=12)
+    ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--fallback", default="")
+    ap.add_argument("--thinking", action="store_true")
+    ap.add_argument("--yolo", action="store_true")
     ap.add_argument("--session", default="", help="JSON file keeping the conversation between runs")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
+    cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
+    cfg.fallback, cfg.thinking, cfg.yolo = a.fallback, a.thinking, a.yolo
     if not cfg.api_key and a.provider != "custom":
         sys.exit("No API key: pass -k, set %s, or save it in Kryptx → AI tab." % PRESETS[a.provider][2])
     prompt = " ".join(a.prompt)
@@ -498,7 +620,7 @@ def main(argv=None):
         if a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
-            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install), a.file, a.max_steps, session=a.session or None)
+            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo), a.file, a.max_steps, session=a.session or None)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:

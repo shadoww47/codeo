@@ -1,7 +1,7 @@
 //! Drawer menu and the non-chat pages of Kryptx.
 
 use super::{field, KryptxApp, Kind, Page, HELP, VERSION};
-use crate::{ai_bridge, calc, chats, config, legal, tools};
+use crate::{ai_bridge, calc, chats, config, diff, legal, tools};
 use egui::{Color32, RichText};
 use std::path::PathBuf;
 
@@ -160,6 +160,7 @@ impl KryptxApp {
         }
         let mut open = None;
         let mut del = None;
+        let mut exp: Option<String> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for m in &list {
                 egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
@@ -172,6 +173,9 @@ impl KryptxApp {
                         if ui.button("Open").clicked() {
                             open = Some(m.id.clone());
                         }
+                        if ui.button("Export").clicked() {
+                            exp = Some(m.id.clone());
+                        }
                         if ui.button("Delete").clicked() {
                             del = Some(m.id.clone());
                         }
@@ -179,6 +183,17 @@ impl KryptxApp {
                 });
             }
         });
+        if let Some(id) = exp {
+            if let Some(c) = chats::load(&id) {
+                let rows: Vec<(u8, String)> = c.lines.iter().map(|l| (l.k, l.t.clone())).collect();
+                let msg = match super::export_md(&c.title, &c.id, &rows) {
+                    Ok(pb) => format!("exported {}", pb.display()),
+                    Err(e) => format!("! export failed: {e}"),
+                };
+                self.push(Kind::Info, &msg);
+                self.page = Page::Chat;
+            }
+        }
         if let Some(id) = open {
             if id == self.chat_id || self.load_chat(&id) {
                 self.page = Page::Chat;
@@ -301,6 +316,8 @@ impl KryptxApp {
         let ctx = ui.ctx().clone();
         let mut attach = None;
         let mut del = None;
+        let mut set_a: Option<PathBuf> = None;
+        let mut set_b: Option<PathBuf> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (title, dir) in [("Output folder (saved results)", config::export_dir()), ("AI sandbox (files the AI wrote)", config::sandbox_dir())] {
                 ui.label(RichText::new(title).strong().color(p.gold));
@@ -324,6 +341,12 @@ impl KryptxApp {
                                     if ui.button("Attach").clicked() {
                                         attach = Some(e.path.clone());
                                     }
+                                    if ui.button("Compare A").clicked() {
+                                        set_a = Some(e.path.clone());
+                                    }
+                                    if ui.button("Compare B").clicked() {
+                                        set_b = Some(e.path.clone());
+                                    }
                                     if ui.button("Copy path").clicked() {
                                         super::copy(&ctx, e.path.display().to_string());
                                     }
@@ -338,12 +361,88 @@ impl KryptxApp {
                 ui.add_space(10.0);
             }
         });
+        if let Some(pb) = set_a {
+            self.cmp_a = pb.display().to_string();
+            self.page = Page::Compare;
+        }
+        if let Some(pb) = set_b {
+            self.cmp_b = pb.display().to_string();
+            self.page = Page::Compare;
+        }
         if let Some(pb) = attach {
             self.open_file(pb);
         }
         if let Some(pb) = del {
             let _ = std::fs::remove_file(pb);
         }
+    }
+
+    // ---------------- Compare ----------------
+    pub(crate) fn compare(&mut self) {
+        let read = |p: &str| -> Result<String, String> {
+            let b = std::fs::read(p.trim()).map_err(|e| format!("{p}: {e}"))?;
+            if b.len() > 6 << 20 {
+                return Err(format!("{p}: file is larger than 6 MB"));
+            }
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        };
+        match (read(&self.cmp_a), read(&self.cmp_b)) {
+            (Ok(a), Ok(b)) => {
+                let ops = diff::diff_lines(&a, &b);
+                let (add, del) = diff::counts(&ops);
+                self.cmp_msg = if add + del == 0 { "Files are identical.".into() } else { format!("+{add} added · -{del} removed") };
+                let mut rows = diff::hunks(&ops, 3);
+                rows.truncate(4000);
+                self.cmp_rows = rows;
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                self.cmp_msg = format!("! {e}");
+                self.cmp_rows.clear();
+            }
+        }
+    }
+
+    pub(super) fn page_compare(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.label(RichText::new("Compare two files line by line, for example the original script and its .deobf.lua.").small().color(p.dim));
+        ui.label("A (original)");
+        field(ui, &mut self.cmp_a, "path to file A", false, 1, true);
+        ui.label("B (result)");
+        field(ui, &mut self.cmp_b, "path to file B", false, 1, true);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("A = attached file").clicked() {
+                if let Some(f) = &self.file {
+                    self.cmp_a = f.display().to_string();
+                }
+            }
+            if ui.button("B = last output").clicked() {
+                if let Some(l) = &self.last_written {
+                    self.cmp_b = l.display().to_string();
+                }
+            }
+            if ui.button("Swap").clicked() {
+                std::mem::swap(&mut self.cmp_a, &mut self.cmp_b);
+            }
+            if ui.add(egui::Button::new("Compare").fill(p.accent)).clicked() {
+                self.compare();
+            }
+        });
+        if !self.cmp_msg.is_empty() {
+            ui.label(RichText::new(&self.cmp_msg).strong().color(if self.cmp_msg.starts_with('!') { p.red } else { p.gold }));
+        }
+        ui.separator();
+        egui::ScrollArea::both().auto_shrink([false, false]).id_salt("diff").show(ui, |ui| {
+            for (op, text) in &self.cmp_rows {
+                let (prefix, col, bg) = match op {
+                    Some(diff::Op::Add) => ("+ ", p.green, Color32::from_rgba_unmultiplied(61, 220, 132, 22)),
+                    Some(diff::Op::Del) => ("- ", p.red, Color32::from_rgba_unmultiplied(240, 71, 71, 22)),
+                    Some(diff::Op::Same) => ("  ", p.dim, Color32::TRANSPARENT),
+                    None => ("", p.gold, Color32::TRANSPARENT),
+                };
+                let shown: String = text.chars().take(400).collect();
+                ui.add(egui::Label::new(RichText::new(format!("{prefix}{shown}")).monospace().size(12.0).color(col).background_color(bg)).extend());
+            }
+        });
     }
 
     // ---------------- Prompts ----------------
@@ -483,7 +582,19 @@ impl KryptxApp {
                 });
             }
             ui.checkbox(&mut self.cfg.sandbox_copy, "Copy attached files into the app sandbox (works even without storage access)");
-            ui.checkbox(&mut self.cfg.allow_install, "Let the AI install tools/packages (asks nothing else - leave off unless needed)");
+            ui.add_space(6.0);
+            ui.label(RichText::new("Behaviour").strong().color(p.gold));
+            ui.checkbox(&mut self.cfg.thinking, "Thinking - AI shows its reasoning and explains each step");
+            ui.checkbox(&mut self.cfg.yolo, "YOLO - AI may download, install and run scripts without asking");
+            if self.cfg.yolo {
+                ui.label(RichText::new("YOLO is on. Files stay inside the app sandbox, but the AI acts without confirmation. Turn it off to require approval.").small().color(p.gold));
+            }
+            ui.add(egui::Slider::new(&mut self.cfg.timeout_secs, 20..=300).text("wait time (s)"));
+            ui.add(egui::Slider::new(&mut self.cfg.max_tokens, 256..=8192).text("max reply tokens"));
+            ui.add(egui::Slider::new(&mut self.cfg.retries, 0..=5).text("auto-retries"));
+            ui.label("Fallback model (used if the main model keeps failing)");
+            field(ui, &mut self.cfg.fallback_model, "optional, e.g. meta/llama-3.3-70b-instruct", false, 1, true);
+            ui.checkbox(&mut self.cfg.allow_install, "Allow package installs (already included when YOLO is on)");
 
             // --- Appearance ---
             ui.add_space(10.0);
@@ -592,7 +703,7 @@ impl KryptxApp {
         let p = self.pal;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.label(RichText::new("Getting started").strong().size(17.0).color(p.accent));
-            for (i, s) in ["Open Settings and paste an API key (NVIDIA, Groq, OpenRouter or OpenAI), or choose a custom/local endpoint.", "Open Files, allow All-files access once, and tap an APK / Lua / DEX / .so file to attach it.", "In Chat, ask what you want: \"decrypt this\", \"what does this app do?\", \"find the key\".", "Use Stop to cancel a run. Chats are saved automatically under Saved chats."].iter().enumerate() {
+            for (i, s) in ["Open Settings and paste an API key (NVIDIA, Groq, OpenRouter or OpenAI), or choose a custom/local endpoint.", "Open Files, allow All-files access once, and tap an APK / Lua / DEX / .so file to attach it.", "In Chat, ask what you want: \"decrypt this\", \"what does this app do?\", \"find the key\".", "Use Stop to cancel a run. Chats are saved automatically under Saved chats. Tap a ● step to expand its result; use Find, Retry, Edit last and Export above the chat box."].iter().enumerate() {
                 ui.add(egui::Label::new(format!("{}. {}", i + 1, s)).wrap());
             }
             ui.add_space(10.0);
@@ -601,6 +712,18 @@ impl KryptxApp {
             });
             egui::CollapsingHeader::new("What can the AI do?").show(ui, |ui| {
                 ui.add(egui::Label::new("It runs inside a sandbox: reads and writes files, runs the built-in Rust analysers (inspect, deobf, decrypt, strings, hex, ELF, APK), runs Python snippets, searches the web and fetches pages. Downloads and installs only happen when you allow installs in Settings.").wrap());
+            });
+            egui::CollapsingHeader::new("YOLO and Thinking modes").show(ui, |ui| {
+                ui.add(egui::Label::new("Both are ON by default. Thinking shows the AI's reasoning and a one-line thought before each step. YOLO lets the AI download, install and run its own scripts without asking; it still cannot leave the app sandbox. Toggle with /yolo and /thinking or in Settings > AI > Behaviour.").wrap());
+            });
+            egui::CollapsingHeader::new("Slow or failing AI").show(ui, |ui| {
+                ui.add(egui::Label::new("Replies stream live. On errors Kryptx retries automatically and can switch to a fallback model. Set the wait time, reply length, retries and fallback model in Settings > AI > Behaviour. Large models can be slow - try a smaller one.").wrap());
+            });
+            egui::CollapsingHeader::new("Hooked Lua runner (/run)").show(ui, |ui| {
+                ui.add(egui::Label::new("Runs the attached Lua in a real, sandboxed Lua 5.4 (no files, no network, time and memory limits). Every loadstring layer it unpacks is saved, and the URLs / game APIs it calls are logged to a trace file. Best for MoonSec, IronBrew, Prometheus and Luraph loaders. Use /run 20 for a longer time limit.").wrap());
+            });
+            egui::CollapsingHeader::new("Compare (/diff)").show(ui, |ui| {
+                ui.add(egui::Label::new("Shows what changed between two files, line by line. /diff compares the attached file with the last output. From Outputs, use Compare A / Compare B.").wrap());
             });
             egui::CollapsingHeader::new("Lua obfuscators").show(ui, |ui| {
                 ui.add(egui::Label::new("Kryptx peels loadstring layers, decodes XOR/RC4/Base64/hex and string.char/escape tricks without running the code, and fingerprints MoonSec, IronBrew, Prometheus, Luraph and others. Virtual-machine obfuscators are identified and partly unwrapped; the AI helps with the rest.").wrap());

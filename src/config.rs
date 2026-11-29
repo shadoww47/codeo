@@ -26,6 +26,12 @@ pub struct Config {
     pub api_key: String,
     pub allow_install: bool,
     pub sandbox_copy: bool,
+    pub timeout_secs: u32,
+    pub max_tokens: u32,
+    pub retries: u32,
+    pub fallback_model: String,
+    pub thinking: bool,
+    pub yolo: bool,
 }
 
 impl Default for Config {
@@ -51,6 +57,12 @@ impl Default for Config {
             api_key: String::new(),
             allow_install: false,
             sandbox_copy: true,
+            timeout_secs: 120,
+            max_tokens: 4096,
+            retries: 3,
+            fallback_model: String::new(),
+            thinking: true,
+            yolo: true,
         }
     }
 }

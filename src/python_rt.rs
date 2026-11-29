@@ -58,7 +58,8 @@ mod imp {
         let body = v["body"].as_str().unwrap_or_default().to_string();
         let stream = v["stream"].as_bool().unwrap_or(false);
         let method = v["method"].as_str().unwrap_or("POST").to_uppercase();
-        let mut req = ureq::request(&method, &url).timeout(std::time::Duration::from_secs(120));
+        let secs = v["timeout"].as_u64().unwrap_or(120).clamp(10, 900);
+        let mut req = ureq::request(&method, &url).timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(secs));
         if let Some(h) = v["headers"].as_object() {
             for (k, val) in h {
                 req = req.set(k, val.as_str().unwrap_or_default());
@@ -75,7 +76,27 @@ mod imp {
         };
         if stream {
             let rd = std::io::BufReader::new(resp.into_reader());
-            Ok(rd.lines().map_while(Result::ok).collect())
+            let mut all = Vec::new();
+            for line in rd.lines().map_while(Result::ok) {
+                // live preview for the chat UI: \u{1}=answer text, \u{2}=reasoning, framed by \u{3}
+                if let Some(d) = line.strip_prefix("data:") {
+                    if let Ok(j) = serde_json::from_str::<serde_json::Value>(d.trim()) {
+                        let delta = &j["choices"][0]["delta"];
+                        for (tag, key) in [('\u{1}', "content"), ('\u{2}', "reasoning_content"), ('\u{2}', "reasoning")] {
+                            if let Some(t) = delta[key].as_str().filter(|t| !t.is_empty()) {
+                                if let Some(s) = SINK.lock().unwrap().as_ref() {
+                                    s(format!("{tag}{t}\u{3}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                all.push(line);
+                if super::CANCEL.load(Ordering::SeqCst) {
+                    return Err("cancelled".into());
+                }
+            }
+            Ok(all)
         } else {
             let mut s = String::new();
             resp.into_reader().take(8 << 20).read_to_string(&mut s).map_err(|e| e.to_string())?;

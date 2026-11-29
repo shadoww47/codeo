@@ -3,6 +3,7 @@
 //! All slow work runs on worker threads and reports back through a channel.
 
 mod pages;
+mod render;
 
 use crate::{ai_bridge, binfo, chats, cli, config::{self, Config}, net};
 use egui::{Color32, FontId, RichText, Rounding};
@@ -17,6 +18,42 @@ pub fn copy(ctx: &egui::Context, text: impl Into<String>) {
     if !crate::android_perm::set_clipboard(&t) {
         ctx.copy_text(t);
     }
+}
+
+/// Writes a chat as Markdown into the output folder (falls back to the sandbox).
+pub fn export_md(title: &str, id: &str, rows: &[(u8, String)]) -> Result<PathBuf, String> {
+    let mut md = format!("# {title}\n\n_Exported from Kryptx v{VERSION}_\n\n");
+    let mut in_steps = false;
+    for (k, t) in rows {
+        match Kind::from_code(*k) {
+            Kind::User => {
+                in_steps = false;
+                md += &format!("\n**You:** {t}\n\n");
+            }
+            Kind::Tool => {
+                md += &format!("- `{}`\n", t.trim_start_matches("● "));
+                in_steps = true;
+            }
+            Kind::Result => md += &format!("  {}\n", t.trim()),
+            Kind::Think | Kind::Banner | Kind::Info => {}
+            _ => {
+                if in_steps {
+                    md.push('\n');
+                    in_steps = false;
+                }
+                md += &format!("{t}\n");
+            }
+        }
+    }
+    let slug: String = title.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).take(24).collect();
+    let name = format!("chat_{}_{}.md", slug, id.chars().take(6).collect::<String>());
+    for dir in [config::export_dir(), config::sandbox_dir()] {
+        let _ = std::fs::create_dir_all(&dir);
+        if std::fs::write(dir.join(&name), &md).is_ok() {
+            return Ok(dir.join(&name));
+        }
+    }
+    Err("no writable folder".into())
 }
 
 /// Text box with a Paste button and a long-press Paste/Copy/Clear menu.
@@ -94,23 +131,24 @@ impl Pal {
 
 pub const HELP: &str = "Just type to talk to the AI agent - it reads the attached file, runs tools and answers.\n\
 Pages:    /home /chat /chats /files /outputs /prompts /tools /settings /terms /help /about\n\
-Chat:     /new (new chat)  /clear  /stop  /open <path|last>\n\
-Analyse:  /inspect  /deobf  /decrypt [xor|rc4|xor-b64|rc4-b64 KEY]  /encrypt <xor|rc4> KEY\n\
+Chat:     /new  /clear  /stop  /retry  /find <text>  /export  /open <path|last>\n\
+Modes:    /yolo [on|off]  /thinking [on|off]  (both ON by default)\n\
+Analyse:  /run [secs] (hooked Lua 5.4: captures layers + API trace)  /diff (compare)  /inspect  /deobf  /decrypt [xor|rc4|xor-b64|rc4-b64 KEY]  /encrypt <xor|rc4> KEY\n\
           /strings [min]  /hex [offset len]  /elf  /apk\n\
 Output:   /save [name]   /copy\n\
 AI:       /provider nvidia|groq|openrouter|openai|custom   /model <id>   /models (picker)\n\
           /endpoint <url>   /key <api key>   /install on|off\n\
 App:      /update (check + open download page)   /zoom 1.2   /status   /privacy";
 
-const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("New", "/new")];
+const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("Run", "/run"), ("New", "/new")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Home, Chat, Chats, Files, Outputs, Prompts, Tools, Settings, Terms, Help, About }
+pub enum Page { Home, Chat, Chats, Files, Outputs, Compare, Prompts, Tools, Settings, Terms, Help, About }
 
 impl Page {
-    pub const ALL: [(Page, &'static str); 11] = [
+    pub const ALL: [(Page, &'static str); 12] = [
         (Page::Home, "Home"), (Page::Chat, "Chat"), (Page::Chats, "Saved chats"), (Page::Files, "Files"),
-        (Page::Outputs, "Outputs"), (Page::Prompts, "Prompts"), (Page::Tools, "Tools"), (Page::Settings, "Settings"),
+        (Page::Outputs, "Outputs"), (Page::Compare, "Compare"), (Page::Prompts, "Prompts"), (Page::Tools, "Tools"), (Page::Settings, "Settings"),
         (Page::Terms, "Terms & Privacy"), (Page::Help, "Help"), (Page::About, "About"),
     ];
     pub fn title(self) -> &'static str {
@@ -119,14 +157,14 @@ impl Page {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Kind { User, Text, Tool, Result, Out, Info, Error, Banner }
+pub enum Kind { User, Text, Tool, Result, Out, Info, Error, Banner, Think }
 
 impl Kind {
     fn code(self) -> u8 {
-        match self { Kind::User => 0, Kind::Text => 1, Kind::Tool => 2, Kind::Result => 3, Kind::Out => 4, Kind::Info => 5, Kind::Error => 6, Kind::Banner => 7 }
+        match self { Kind::User => 0, Kind::Text => 1, Kind::Tool => 2, Kind::Result => 3, Kind::Out => 4, Kind::Info => 5, Kind::Error => 6, Kind::Banner => 7, Kind::Think => 8 }
     }
     fn from_code(c: u8) -> Kind {
-        match c { 0 => Kind::User, 2 => Kind::Tool, 3 => Kind::Result, 4 => Kind::Out, 5 => Kind::Info, 6 => Kind::Error, 7 => Kind::Banner, _ => Kind::Text }
+        match c { 0 => Kind::User, 2 => Kind::Tool, 3 => Kind::Result, 4 => Kind::Out, 5 => Kind::Info, 6 => Kind::Error, 7 => Kind::Banner, 8 => Kind::Think, _ => Kind::Text }
     }
 }
 
@@ -188,10 +226,23 @@ pub struct KryptxApp {
     pub(crate) inset: (f32, f32, f32),
     base_h: f32,
     run_mark: usize,
+    live: String,
+    live_think: String,
+    run_start: Option<std::time::Instant>,
+    last_prompt: String,
+    in_fence: bool,
+    search_open: bool,
+    pub(crate) search: String,
+    pub(crate) cmp_a: String,
+    pub(crate) cmp_b: String,
+    pub(crate) cmp_rows: Vec<(Option<crate::diff::Op>, String)>,
+    pub(crate) cmp_msg: String,
 }
 
 fn classify(l: &str) -> Kind {
-    if l.starts_with("● ") {
+    if l.starts_with("~ ") {
+        Kind::Think
+    } else if l.starts_with("● ") {
         Kind::Tool
     } else if l.starts_with("  └") || l.starts_with("    ") {
         Kind::Result
@@ -239,7 +290,8 @@ impl KryptxApp {
             input_focused: false, path_edit: start.display().to_string(), dir: start, fsearch: String::new(), only_interesting: true,
             all_files: crate::android_perm::has_all_files_access(), release: None, update_msg: String::new(), checking: false, models: vec![],
             model_msg: String::new(), model_filter: String::new(), t_op: 0, t_in: String::new(), t_key: String::new(), t_hex: false,
-            t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0, run_mark: 0,
+            t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0, run_mark: 0, live: String::new(), live_think: String::new(), run_start: None, last_prompt: String::new(), in_fence: false, search_open: false, search: String::new(),
+            cmp_a: String::new(), cmp_b: String::new(), cmp_rows: vec![], cmp_msg: String::new(),
         };
         let cur = app.cfg.current_chat.clone();
         if cur.is_empty() || !app.load_chat(&cur) {
@@ -257,6 +309,21 @@ impl KryptxApp {
         self.push(Kind::Banner, &format!("{{ ||| }}  Kryptx v{VERSION}"));
         self.push(Kind::Info, "AI terminal for Lua deobfuscation & reverse engineering (Lua, APK, DEX, ELF, any file)");
         self.push(Kind::Info, "Open ☰ > Files to attach a file, then just ask. /help lists commands.");
+        let mode = format!("mode: yolo {} · thinking {}   (toggle with /yolo and /thinking)", if self.cfg.yolo { "ON" } else { "off" }, if self.cfg.thinking { "ON" } else { "off" });
+        self.push(Kind::Info, &mode);
+    }
+
+    /// Classify a streamed line; inside ``` fences everything is plain text (code keeps its indentation).
+    fn classify_line(&mut self, l: &str) -> Kind {
+        if l.trim_start().starts_with("```") {
+            self.in_fence = !self.in_fence;
+            return Kind::Text;
+        }
+        if self.in_fence {
+            Kind::Text
+        } else {
+            classify(l)
+        }
     }
 
     pub(crate) fn push(&mut self, kind: Kind, text: &str) {
@@ -315,6 +382,10 @@ impl KryptxApp {
         self.gen += 1; // late output from the old run is ignored
         self.busy = false;
         self.partial.clear();
+        self.live.clear();
+        self.live_think.clear();
+        self.run_start = None;
+        self.in_fence = false;
         self.push(Kind::Error, "! stopped");
         self.persist();
     }
@@ -323,12 +394,27 @@ impl KryptxApp {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Chunk(g, s) if g == self.gen => {
+                    if s.starts_with('\u{1}') || s.starts_with('\u{2}') {
+                        // live preview frame from the HTTP stream
+                        let body = s[1..].trim_end_matches('\u{3}');
+                        let (buf, other) = if s.starts_with('\u{1}') { (&mut self.live, false) } else { (&mut self.live_think, true) };
+                        buf.push_str(body);
+                        let keep = if other { 400 } else { 800 };
+                        if buf.chars().count() > keep * 2 {
+                            let cut: String = buf.chars().rev().take(keep).collect::<Vec<_>>().into_iter().rev().collect();
+                            *buf = cut;
+                        }
+                        ctx.request_repaint();
+                        continue;
+                    }
+                    self.live.clear();
+                    self.live_think.clear();
                     self.transcript.push_str(&s);
                     self.partial.push_str(&s);
                     while let Some(i) = self.partial.find('\n') {
                         let line: String = self.partial.drain(..=i).collect();
                         let line = line.trim_end_matches(['\n', '\r']).to_string();
-                        let k = classify(&line);
+                        let k = self.classify_line(&line);
                         self.push(k, &line);
                     }
                 }
@@ -349,9 +435,11 @@ impl KryptxApp {
                     self.persist();
                 }
                 Msg::Done(g, err) if g == self.gen => {
+                    self.live.clear();
+                    self.live_think.clear();
                     if !self.partial.is_empty() {
                         let p = std::mem::take(&mut self.partial);
-                        let k = classify(&p);
+                        let k = self.classify_line(&p);
                         self.push(k, p.trim_end());
                     }
                     if let Some(e) = err {
@@ -360,6 +448,11 @@ impl KryptxApp {
                         self.push(Kind::Error, "! The AI returned nothing. Check API key, model and endpoint in Settings > AI > Test connection.");
                     }
                     self.busy = false;
+                    self.in_fence = false;
+                    if let Some(t0) = self.run_start.take() {
+                        let toks = self.transcript.chars().count() / 4;
+                        self.push(Kind::Info, &format!("· {:.1}s · ≈{} tokens", t0.elapsed().as_secs_f32(), toks));
+                    }
                     self.persist();
                 }
                 Msg::Release(r, manual) => {
@@ -387,6 +480,24 @@ impl KryptxApp {
                 _ => {} // stale output from a stopped run
             }
             ctx.request_repaint();
+        }
+    }
+
+    pub(crate) fn retry_last(&mut self, ctx: &egui::Context) {
+        if self.busy || self.last_prompt.is_empty() {
+            return;
+        }
+        let p = self.last_prompt.clone();
+        self.push(Kind::User, &p);
+        self.ask_ai(ctx, p);
+    }
+
+    pub(crate) fn export_current(&mut self) {
+        let rows: Vec<(u8, String)> = self.lines.iter().map(|l| (l.kind.code(), l.text.clone())).collect();
+        let title = if self.chat_title.is_empty() { "chat".to_string() } else { self.chat_title.clone() };
+        match export_md(&title, &self.chat_id, &rows) {
+            Ok(p) => self.push(Kind::Info, &format!("exported {}", p.display())),
+            Err(e) => self.push(Kind::Error, &format!("! export failed: {e}")),
         }
     }
 
@@ -476,6 +587,7 @@ impl KryptxApp {
     }
 
     fn run_local(&mut self, ctx: &egui::Context, args: Vec<String>) {
+        crate::python_rt::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
         self.busy = true;
         let (tx, ctx, g) = (self.tx.clone(), ctx.clone(), self.gen);
         std::thread::spawn(move || {
@@ -495,6 +607,11 @@ impl KryptxApp {
         self.busy = true;
         self.transcript.clear();
         self.run_mark = self.lines.len();
+        self.run_start = Some(std::time::Instant::now());
+        self.last_prompt = prompt.clone();
+        self.live.clear();
+        self.live_think.clear();
+        self.in_fence = false;
         self.page = Page::Chat;
         let session = chats::session_path(&self.chat_id);
         let (cfg, file, tx, ctx, g) = (self.cfg.clone(), self.file.clone(), self.tx.clone(), ctx.clone(), self.gen);
@@ -516,7 +633,9 @@ impl KryptxApp {
         }
         self.input.clear();
         self.page = Page::Chat;
-        self.push(Kind::User, &text);
+        if text != "/retry" {
+            self.push(Kind::User, &text);
+        }
         match text.strip_prefix('/') {
             Some(cmd) => self.slash(ctx, cmd),
             None => self.ask_ai(ctx, text),
@@ -545,6 +664,7 @@ impl KryptxApp {
             "chats" => self.page = Page::Chats,
             "files" | "f" => self.page = Page::Files,
             "outputs" => self.page = Page::Outputs,
+            "compare" => self.page = Page::Compare,
             "prompts" => self.page = Page::Prompts,
             "tools" => self.page = Page::Tools,
             "settings" => self.page = Page::Settings,
@@ -553,6 +673,20 @@ impl KryptxApp {
             "clear" => { self.lines.clear(); self.banner(); }
             "new" => { self.new_chat(); }
             "stop" => self.stop(),
+            "yolo" => {
+                self.cfg.yolo = rest.first().map_or(!self.cfg.yolo, |v| *v == "on");
+                self.push(Kind::Info, &format!("YOLO {} - the AI {} download, install and run scripts without asking", if self.cfg.yolo { "ON" } else { "off" }, if self.cfg.yolo { "will" } else { "will not" }));
+            }
+            "thinking" => {
+                self.cfg.thinking = rest.first().map_or(!self.cfg.thinking, |v| *v == "on");
+                self.push(Kind::Info, &format!("thinking {}", if self.cfg.thinking { "ON" } else { "off" }));
+            }
+            "retry" => self.retry_last(ctx),
+            "export" => self.export_current(),
+            "find" => {
+                self.search = rest.join(" ");
+                self.search_open = !self.search.is_empty();
+            }
             "update" => {
                 self.page = Page::Settings;
                 if self.release.is_some() { self.open_download(); } else { self.check_update(ctx, true); }
@@ -574,6 +708,17 @@ impl KryptxApp {
             "inspect" | "i" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("inspect"), f]) },
             "deobf" | "d" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("deobf"), f]) },
             "elf" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("elf"), f]) },
+            "run" => if let Some(f) = self.need_file() {
+                let mut a = vec![s("run"), f];
+                if let Some(n) = rest.first().and_then(|x| parse_num(x)) { a.extend([s("--secs"), n.to_string()]); }
+                self.run_local(ctx, a);
+            },
+            "diff" => {
+                if let Some(f) = &self.file { self.cmp_a = f.display().to_string(); }
+                if let Some(l) = &self.last_written { self.cmp_b = l.display().to_string(); }
+                self.page = Page::Compare;
+                self.compare();
+            }
             "apk" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("apk"), f]) },
             "decrypt" => if let Some(f) = self.need_file() {
                 let a = if rest.len() >= 2 { vec![s("decrypt"), f, s("--method"), s(rest[0]), s("--key"), rest[1..].join(" ")] } else { vec![s("decrypt"), f, s("--auto")] };
@@ -681,69 +826,208 @@ impl KryptxApp {
     fn render_chat(&mut self, ui: &mut egui::Ui) {
         let (p, fs) = (self.pal, self.cfg.font_size);
         let ctx = ui.ctx().clone();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+        if self.search_open {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search this chat").desired_width((ui.available_width() - 70.0).max(80.0)));
+                if ui.button("Close").clicked() {
+                    self.search_open = false;
+                    self.search.clear();
+                }
+            });
+        }
+        let q = self.search.to_lowercase();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(q.is_empty()).show(ui, |ui| {
+            if !q.is_empty() {
+                let hits: Vec<&Line> = self.lines.iter().filter(|l| l.text.to_lowercase().contains(&q)).collect();
+                ui.label(RichText::new(format!("{} matching lines", hits.len())).small().color(p.dim));
+                for l in hits {
+                    Self::render_plain(ui, &ctx, l, p, fs);
+                }
+                return;
+            }
+            let n = self.lines.len();
             let mut i = 0;
-            while i < self.lines.len() {
-                let l = &self.lines[i];
-                if l.kind == Kind::Text && l.text.trim_start().starts_with("```") {
-                    // code block: collect until the closing fence
-                    let lang = l.text.trim_start().trim_start_matches('`').trim().to_string();
-                    let mut j = i + 1;
-                    let mut code = Vec::new();
-                    while j < self.lines.len() && !(self.lines[j].kind == Kind::Text && self.lines[j].text.trim_start().starts_with("```")) {
-                        code.push(self.lines[j].text.clone());
-                        j += 1;
-                    }
-                    let body = code.join("\n");
-                    egui::Frame::none().fill(p.card).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(if lang.is_empty() { "code" } else { lang.as_str() }).small().color(p.dim));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("Copy").clicked() {
-                                    copy(&ctx, body.clone());
+            while i < n {
+                let kind = self.lines[i].kind;
+                match kind {
+                    Kind::User => {
+                        ui.add_space(8.0);
+                        egui::Frame::none().fill(Color32::from_rgba_unmultiplied(239, 92, 44, 38)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let r = ui.add(egui::Label::new(RichText::new(&self.lines[i].text).size(fs + 1.0).color(p.cream)).wrap().sense(egui::Sense::click()));
+                            let t = self.lines[i].text.clone();
+                            r.context_menu(|ui| {
+                                if ui.button("Copy").clicked() {
+                                    copy(&ctx, t.clone());
+                                    ui.close_menu();
                                 }
                             });
                         });
-                        ui.add(egui::Label::new(RichText::new(&body).monospace().size(fs - 1.0).color(p.gold)).wrap());
-                    });
-                    i = j + 1;
-                    continue;
+                        i += 1;
+                    }
+                    Kind::Tool => {
+                        // tool step: collapsible card holding its result lines
+                        let mut j = i + 1;
+                        while j < n && self.lines[j].kind == Kind::Result {
+                            j += 1;
+                        }
+                        let head = self.lines[i].text.trim_start_matches("● ").to_string();
+                        let preview = self.lines.get(i + 1).filter(|_| j > i + 1).map(|l| crate::util::short(l.text.trim_start_matches("  └").trim(), 46)).unwrap_or_default();
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append("● ", 0.0, egui::TextFormat { font_id: FontId::monospace(fs), color: p.gold, ..Default::default() });
+                        job.append(&crate::util::short(&head, 60), 0.0, egui::TextFormat { font_id: FontId::monospace(fs), color: p.gold, ..Default::default() });
+                        if !preview.is_empty() {
+                            job.append(&format!("   {preview}"), 0.0, egui::TextFormat { font_id: FontId::monospace(fs - 2.0), color: p.dim, ..Default::default() });
+                        }
+                        egui::CollapsingHeader::new(job).id_salt(("step", i)).default_open(false).show(ui, |ui| {
+                            for l in &self.lines[i + 1..j] {
+                                ui.add(egui::Label::new(RichText::new(l.text.trim_start_matches("  └ ").trim_start_matches("    ")).monospace().size(fs - 1.0).color(p.dim)).wrap());
+                            }
+                        });
+                        i = j;
+                    }
+                    Kind::Text => {
+                        let mut j = i;
+                        while j < n && self.lines[j].kind == Kind::Text {
+                            j += 1;
+                        }
+                        if self.lines[i..j].iter().all(|l| l.text.trim().is_empty()) {
+                            i = j;
+                            continue;
+                        }
+                        ui.add_space(4.0);
+                        egui::Frame::none().fill(p.card).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            Self::render_run(ui, &ctx, &self.lines[i..j], p, fs);
+                        });
+                        i = j;
+                    }
+                    Kind::Out => {
+                        let mut j = i;
+                        while j < n && self.lines[j].kind == Kind::Out {
+                            j += 1;
+                        }
+                        let body = self.lines[i..j].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                        egui::Frame::none().fill(p.card).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("output").small().color(p.dim));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("Copy").clicked() {
+                                        copy(&ctx, body.clone());
+                                    }
+                                });
+                            });
+                            ui.add(egui::Label::new(RichText::new(&body).monospace().size(fs - 1.0).color(p.cream)).wrap());
+                        });
+                        i = j;
+                    }
+                    _ => {
+                        Self::render_plain(ui, &ctx, &self.lines[i], p, fs);
+                        i += 1;
+                    }
                 }
-                Self::render_line(ui, &ctx, l, p, fs);
-                i += 1;
             }
             if !self.partial.is_empty() {
                 ui.add(egui::Label::new(RichText::new(&self.partial).monospace().size(fs).color(p.cream)).wrap());
             }
             if self.busy {
                 ui.add_space(4.0);
+                if !self.live_think.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(format!("~ {}", self.live_think.replace('\n', " "))).italics().size(fs - 1.0).color(p.dim)).wrap());
+                }
+                if !self.live.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(format!("▌{}", self.live)).monospace().size(fs - 2.0).color(p.dim)).wrap());
+                }
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("working…").monospace().size(fs - 1.0).color(p.dim));
+                    let secs = self.run_start.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+                    ui.label(RichText::new(format!("working… {secs}s")).monospace().size(fs - 1.0).color(p.dim));
                 });
             }
         });
     }
 
-    fn render_line(ui: &mut egui::Ui, ctx: &egui::Context, l: &Line, p: Pal, fs: f32) {
-        let col = match l.kind {
-            Kind::User => p.accent,
-            Kind::Tool => p.gold,
-            Kind::Result | Kind::Info => p.dim,
-            Kind::Error => p.red,
-            Kind::Banner => p.accent,
-            _ => p.cream,
+    /// A run of AI answer lines: Markdown text with fenced code blocks (syntax coloured, Copy button).
+    fn render_run(ui: &mut egui::Ui, ctx: &egui::Context, run: &[Line], p: Pal, fs: f32) {
+        let mut prose: Vec<&str> = Vec::new();
+        let mut i = 0;
+        let flush = |ui: &mut egui::Ui, prose: &mut Vec<&str>| {
+            while prose.last().map_or(false, |l| l.trim().is_empty()) {
+                prose.pop();
+            }
+            while prose.first().map_or(false, |l| l.trim().is_empty()) {
+                prose.remove(0);
+            }
+            if !prose.is_empty() {
+                let r = ui.add(egui::Label::new(render::markdown(prose, fs, p)).wrap().sense(egui::Sense::click()));
+                let text = prose.join("\n");
+                let c2 = ui.ctx().clone();
+                r.context_menu(|ui| {
+                    if ui.button("Copy text").clicked() {
+                        copy(&c2, text.clone());
+                        ui.close_menu();
+                    }
+                });
+                prose.clear();
+            }
         };
-        let txt = if l.kind == Kind::User { format!("> {}", l.text) } else { l.text.clone() };
-        if l.kind == Kind::User {
-            ui.add_space(8.0);
+        while i < run.len() {
+            let t = run[i].text.trim_start();
+            if t.starts_with("```") {
+                flush(ui, &mut prose);
+                let lang = t.trim_start_matches('`').trim().to_string();
+                let mut j = i + 1;
+                let mut code = Vec::new();
+                while j < run.len() && !run[j].text.trim_start().starts_with("```") {
+                    code.push(run[j].text.as_str());
+                    j += 1;
+                }
+                let body = code.join("\n");
+                egui::Frame::none().fill(p.bg).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if lang.is_empty() { "code" } else { lang.as_str() }).small().color(p.dim));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("Copy").clicked() {
+                                copy(ctx, body.clone());
+                            }
+                        });
+                    });
+                    egui::ScrollArea::horizontal().id_salt(("code", i)).show(ui, |ui| {
+                        ui.add(egui::Label::new(render::highlight(&body, &lang, fs, p)).extend());
+                    });
+                });
+                i = j + 1;
+            } else {
+                prose.push(run[i].text.as_str());
+                i += 1;
+            }
         }
-        let mut rt = RichText::new(txt).monospace().size(fs).color(col);
+        flush(ui, &mut prose);
+    }
+
+    fn render_plain(ui: &mut egui::Ui, ctx: &egui::Context, l: &Line, p: Pal, fs: f32) {
+        let (col, size) = match l.kind {
+            Kind::User => (p.accent, fs),
+            Kind::Tool => (p.gold, fs),
+            Kind::Result | Kind::Info => (p.dim, fs - 1.0),
+            Kind::Think => (p.dim, fs - 1.0),
+            Kind::Error => (p.red, fs),
+            Kind::Banner => (p.accent, fs + 5.0),
+            _ => (p.cream, fs),
+        };
+        let txt = match l.kind {
+            Kind::User => format!("> {}", l.text),
+            Kind::Think => l.text.clone(),
+            _ => l.text.clone(),
+        };
+        let mut rt = RichText::new(txt).monospace().size(size).color(col);
+        if l.kind == Kind::Think {
+            rt = rt.italics();
+        }
         if matches!(l.kind, Kind::User | Kind::Banner) {
             rt = rt.strong();
-        }
-        if l.kind == Kind::Banner {
-            rt = rt.size(fs + 5.0);
         }
         let r = ui.add(egui::Label::new(rt).wrap().sense(egui::Sense::click()));
         let text = l.text.clone();
@@ -763,6 +1047,20 @@ impl KryptxApp {
                 if ui.small_button(*label).clicked() {
                     chip = Some(*cmd);
                 }
+            }
+            if !self.busy && !self.last_prompt.is_empty() {
+                if ui.small_button("Retry").clicked() {
+                    chip = Some("/retry");
+                }
+                if ui.small_button("Edit last").clicked() {
+                    self.input = self.last_prompt.clone();
+                }
+            }
+            if ui.small_button("Find").clicked() {
+                self.search_open = !self.search_open;
+            }
+            if ui.small_button("Export").clicked() {
+                chip = Some("/export");
             }
         });
         ui.horizontal(|ui| {
@@ -931,6 +1229,7 @@ impl eframe::App for KryptxApp {
             Page::Chats => self.page_chats(ui),
             Page::Files => self.page_files(ui),
             Page::Outputs => self.page_outputs(ui),
+            Page::Compare => self.page_compare(ui),
             Page::Prompts => self.page_prompts(ui),
             Page::Tools => self.page_tools(ui),
             Page::Settings => self.page_settings(ui, ctx),

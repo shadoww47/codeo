@@ -26,6 +26,16 @@ fn engine_args(cfg: &Config, prompt: &str, file: Option<&Path>, session: &Path) 
     if cfg.allow_install {
         a.push("--allow-install".into());
     }
+    a.extend(["--timeout".into(), cfg.timeout_secs.to_string(), "--max-tokens".into(), cfg.max_tokens.to_string(), "--retries".into(), cfg.retries.to_string()]);
+    if !cfg.fallback_model.trim().is_empty() {
+        a.extend(["--fallback".into(), cfg.fallback_model.trim().to_string()]);
+    }
+    if cfg.thinking {
+        a.push("--thinking".into());
+    }
+    if cfg.yolo {
+        a.push("--yolo".into());
+    }
     a.push(prompt.to_string());
     a
 }

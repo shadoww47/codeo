@@ -1,13 +1,13 @@
 //! Command line interface. `run()` returns text so the GUI chat, the AI agent
 //! (through the embedded interpreter) and a desktop terminal share one code path.
 
-use crate::{ai_bridge, apk, binfo, config, lua_crypto, lua_inspector, native, tools, util};
+use crate::{ai_bridge, apk, binfo, config, lua_crypto, lua_inspector, lua_run, native, tools, util};
 use clap::{Parser, Subcommand};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.1.2", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.3.0", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -53,6 +53,12 @@ pub enum Cmd {
         offset: usize,
         #[arg(long, default_value_t = 256)]
         len: usize,
+    },
+    /// Run a Lua file in a hooked, sandboxed Lua 5.4: captures loadstring layers and logs API calls
+    Run {
+        file: PathBuf,
+        #[arg(long, default_value_t = 10)]
+        secs: u64,
     },
     /// Native ELF report (.so): hardening, JNI exports, imports
     Elf { file: PathBuf },
@@ -118,6 +124,21 @@ pub fn run(cli: Cli) -> Result<String, String> {
             let s = lua_crypto::encrypt_lua(&util::read_file(&file)?, &method, &key)?;
             let p = write_out(&file, ".enc.lua", s.as_bytes())?;
             Ok(format!("encrypted ({method}, key length {})\nwrote {}", key.len(), p.display()))
+        }
+        Cmd::Run { file, secs } => {
+            let data = util::read_file(&file)?;
+            let r = lua_run::run(&data, secs);
+            let mut s = lua_run::report(&r, secs);
+            if !r.log.is_empty() {
+                let p = write_out(&file, ".trace.txt", r.log.join("\n").as_bytes())?;
+                s += &format!("wrote {} ({} lines)\n", p.display(), r.log.len());
+            }
+            for (i, (label, bytes)) in r.dumps.iter().enumerate() {
+                let safe: String = label.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(24).collect();
+                let p = write_out(&file, &format!(".layer{}_{}.lua", i + 1, safe), bytes)?;
+                s += &format!("wrote {} ({} bytes)\n", p.display(), bytes.len());
+            }
+            Ok(s.trim_end().to_string())
         }
         Cmd::Strings { file, min } => Ok(binfo::strings_report(&util::read_file(&file)?, min, 300)),
         Cmd::Hex { file, offset, len } => Ok(binfo::hexdump(&util::read_file(&file)?, offset, len)),
