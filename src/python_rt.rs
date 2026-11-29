@@ -59,7 +59,11 @@ mod imp {
         let stream = v["stream"].as_bool().unwrap_or(false);
         let method = v["method"].as_str().unwrap_or("POST").to_uppercase();
         let secs = v["timeout"].as_u64().unwrap_or(120).clamp(10, 900);
-        let mut req = ureq::request(&method, &url).timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(secs));
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(20))
+            .timeout_read(std::time::Duration::from_secs(secs))
+            .build();
+        let mut req = agent.request(&method, &url);
         if let Some(h) = v["headers"].as_object() {
             for (k, val) in h {
                 req = req.set(k, val.as_str().unwrap_or_default());
