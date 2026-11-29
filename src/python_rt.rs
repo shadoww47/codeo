@@ -126,6 +126,7 @@ mod imp {
 
     const DRIVER: &str = r#"
 import sys, kryptx_native
+sys.argv = ["kryptx-ai"]
 class _Out:
     def write(self, s):
         kryptx_native.emit(s)
@@ -142,6 +143,12 @@ except SystemExit as e:
         print("! " + str(e.code))
 except BaseException as e:
     print("! %s: %s" % (type(e).__name__, e))
+    try:
+        import traceback
+        for l in traceback.format_exc().splitlines()[-6:]:
+            print("!   " + l)
+    except BaseException:
+        pass
 "#;
 
     pub fn run_engine(args: &[String], sink: Sink) -> Result<(), String> {

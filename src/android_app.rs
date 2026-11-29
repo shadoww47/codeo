@@ -257,9 +257,6 @@ impl KryptxApp {
         self.push(Kind::Banner, &format!("{{ ||| }}  Kryptx v{VERSION}"));
         self.push(Kind::Info, "AI terminal for Lua deobfuscation & reverse engineering (Lua, APK, DEX, ELF, any file)");
         self.push(Kind::Info, "Open ☰ > Files to attach a file, then just ask. /help lists commands.");
-        if self.cfg.api_key.is_empty() && self.cfg.provider != "custom" {
-            self.push(Kind::Error, "! No API key yet. Open ☰ > Settings, or run: /key <your key>");
-        }
     }
 
     pub(crate) fn push(&mut self, kind: Kind, text: &str) {

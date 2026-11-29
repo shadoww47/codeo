@@ -474,7 +474,7 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
 
 # --------------------------------------------------------------- CLI
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Kryptx AI Engine")
+    ap = argparse.ArgumentParser(prog="kryptx-ai", description="Kryptx AI Engine")  # prog: embedded Python has no sys.argv[0]
     ap.add_argument("prompt", nargs="*")
     ap.add_argument("-p", "--provider", default=os.environ.get("KRYPTX_PROVIDER", "nvidia"), choices=sorted(PRESETS))
     ap.add_argument("-m", "--model", default="")
