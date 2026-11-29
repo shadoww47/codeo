@@ -3,9 +3,17 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    pub theme: String,
+    pub font_size: f32,
+    pub auto_fit: bool,
+    pub auto_update: bool,
+    pub repo: String,
+    pub recent: Vec<String>,
+    pub current_chat: String,
+    pub prompts: Vec<(String, String)>,
     pub zoom: f32,
     pub safe_top: f32,
     pub safe_bottom: f32,
@@ -23,6 +31,14 @@ impl Default for Config {
     fn default() -> Self {
         let (endpoint, model) = preset("nvidia");
         Self {
+            theme: "oled".into(),
+            font_size: 13.0,
+            auto_fit: true,
+            auto_update: true,
+            repo: "reyanshraw/kryptx".into(),
+            recent: vec![],
+            current_chat: String::new(),
+            prompts: vec![],
             zoom: 1.0,
             safe_top: 28.0,
             safe_bottom: 16.0,

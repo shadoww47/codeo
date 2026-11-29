@@ -42,6 +42,14 @@ def _native(req, stream):
     return r["lines"]
 
 
+def _cancelled():
+    """True when the app's Stop button was pressed (embedded interpreter only)."""
+    try:
+        return bool(kryptx_native and kryptx_native.cancelled(""))
+    except Exception:
+        return False
+
+
 PRESETS = {
     "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", "NVIDIA_API_KEY"),
     "groq": ("https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", "GROQ_API_KEY"),
@@ -427,7 +435,13 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
     msgs.append({"role": "user", "content": task + ("\n\n[Current file in sandbox: %s]" % ", ".join(names) if names else "")})
     answer = None
     for step in range(1, max_steps + 1):
+        if _cancelled():
+            log.write("! stopped\n")
+            break
         raw = "".join(_post(cfg, _payload(cfg, msgs, False), False))
+        if _cancelled():
+            log.write("! stopped\n")
+            break
         try:
             reply = json.loads(raw)["choices"][0]["message"]["content"] or ""
         except (KeyError, IndexError, ValueError):

@@ -3,6 +3,8 @@
 pub mod ai_bridge;
 pub mod apk;
 pub mod binfo;
+pub mod calc;
+pub mod chats;
 pub mod cli;
 pub mod config;
 pub mod deobf;
@@ -11,6 +13,7 @@ pub mod lua_crypto;
 pub mod lua_inspector;
 pub mod lua_unwrap;
 pub mod native;
+pub mod net;
 pub mod python_rt;
 pub mod tools;
 pub mod util;

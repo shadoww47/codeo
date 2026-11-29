@@ -18,3 +18,16 @@ APK/DEX/manifest, native ELF, and any binary (hex, strings, entropy).
 ## Git
     git init && git add . && git commit -m "Kryptx v1.0" && git branch -M main
     git remote add origin https://github.com/<you>/kryptx.git && git push -u origin main
+
+
+## v1.1 highlights
+- Drawer menu (☰) with pages: Home, Chat, Saved chats, Files, Outputs, Prompts, Tools, Settings, Terms & Privacy, Help, About.
+- Auto-fit to status bar, navigation bar and keyboard (toggle in Settings).
+- Stop button, saved chats (per-chat AI memory), code blocks with Copy, model picker.
+- Update check on launch (repo `reyanshraw/kryptx`): opens the GitHub release page.
+
+### Releasing an update
+```
+git tag v1.1.0 && git push origin v1.1.0
+```
+The workflow builds the APK and attaches it to a GitHub Release; installed apps compare the tag with their version.

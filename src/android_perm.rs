@@ -23,11 +23,11 @@ pub fn has_all_files_access() -> bool {
     with_env(|env, _| env.call_static_method("android/os/Environment", "isExternalStorageManager", "()Z", &[])?.z()).unwrap_or(true)
 }
 
-fn start_intent(action: &str, with_package_uri: bool) -> bool {
+fn start_intent(action: &str, uri: Option<&str>) -> bool {
     with_env(|env, act| {
         let action = env.new_string(action)?;
-        let intent = if with_package_uri {
-            let pkg = env.new_string("package:com.kryptx.analyzer")?;
+        let intent = if let Some(u) = uri {
+            let pkg = env.new_string(u)?;
             let uri = env
                 .call_static_method("android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", &[JValue::from(&pkg)])?
                 .l()?;
@@ -44,6 +44,42 @@ fn start_intent(action: &str, with_package_uri: bool) -> bool {
 
 /// Opens the system "Allow access to all files" screen for Kryptx.
 pub fn request_all_files_access() -> bool {
-    start_intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", true)
-        || start_intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION", false)
+    start_intent("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION", Some("package:com.kryptx.analyzer"))
+        || start_intent("android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION", None)
+}
+
+/// Opens a web page in the user's browser.
+pub fn open_url(url: &str) -> bool {
+    start_intent("android.intent.action.VIEW", Some(url))
+}
+
+/// Window insets in pixels: (status bar top, system bars bottom, keyboard bottom).
+/// The keyboard value is measured from the screen bottom (it includes the navigation bar).
+pub fn insets_px() -> Option<(i32, i32, i32)> {
+    with_env(|env, act| {
+        let window = env.call_method(act, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+        let decor = env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?.l()?;
+        let wi = env.call_method(&decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;", &[])?.l()?;
+        if wi.is_null() {
+            return Ok((0, 0, 0));
+        }
+        // API 30+: per-type insets
+        let modern = (|| -> jni::errors::Result<(i32, i32, i32)> {
+            let sys_t = env.call_static_method("android/view/WindowInsets$Type", "systemBars", "()I", &[])?.i()?;
+            let ime_t = env.call_static_method("android/view/WindowInsets$Type", "ime", "()I", &[])?.i()?;
+            let sys = env.call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(sys_t)])?.l()?;
+            let ime = env.call_method(&wi, "getInsets", "(I)Landroid/graphics/Insets;", &[JValue::Int(ime_t)])?.l()?;
+            Ok((env.get_field(&sys, "top", "I")?.i()?, env.get_field(&sys, "bottom", "I")?.i()?, env.get_field(&ime, "bottom", "I")?.i()?))
+        })();
+        match modern {
+            Ok(v) => Ok(v),
+            Err(_) => {
+                let _ = env.exception_clear();
+                // API 23-29: system window insets (bottom includes the keyboard when shown)
+                let top = env.call_method(&wi, "getSystemWindowInsetTop", "()I", &[])?.i()?;
+                let bottom = env.call_method(&wi, "getSystemWindowInsetBottom", "()I", &[])?.i()?;
+                Ok((top, if bottom > 250 { 0 } else { bottom }, if bottom > 250 { bottom } else { 0 }))
+            }
+        }
+    })
 }

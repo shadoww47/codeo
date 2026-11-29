@@ -9,16 +9,12 @@ use std::sync::Arc;
 
 pub const ENGINE: &str = include_str!("../ai/ai_engine.py");
 
-fn session_file() -> std::path::PathBuf {
-    config::sandbox_dir().join("session.json")
+/// Stop button: ask the running agent to stop (kills system python, flags the embedded one).
+pub fn cancel() {
+    crate::python_rt::cancel();
 }
 
-/// Forget the conversation (the sandbox files stay).
-pub fn reset_session() {
-    let _ = std::fs::remove_file(session_file());
-}
-
-fn engine_args(cfg: &Config, prompt: &str, file: Option<&Path>) -> Vec<String> {
+fn engine_args(cfg: &Config, prompt: &str, file: Option<&Path>, session: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), cfg.provider.clone(), "-e".into(), cfg.endpoint.clone(), "-m".into(), cfg.model.clone()];
     if !cfg.api_key.is_empty() {
         a.extend(["-k".into(), cfg.api_key.clone()]);
@@ -26,7 +22,7 @@ fn engine_args(cfg: &Config, prompt: &str, file: Option<&Path>) -> Vec<String> {
     if let Some(f) = file {
         a.extend(["-f".into(), f.display().to_string()]);
     }
-    a.extend(["--agent".into(), "--sandbox".into(), config::sandbox_dir().display().to_string(), "--session".into(), session_file().display().to_string()]);
+    a.extend(["--agent".into(), "--sandbox".into(), config::sandbox_dir().display().to_string(), "--session".into(), session.display().to_string()]);
     if cfg.allow_install {
         a.push("--allow-install".into());
     }
@@ -49,14 +45,14 @@ pub fn runtime_name() -> &'static str {
     }
 }
 
-pub fn run_agent<F>(cfg: &Config, prompt: &str, file: Option<&Path>, on_out: F) -> Result<(), String>
+pub fn run_agent<F>(cfg: &Config, prompt: &str, file: Option<&Path>, session: &Path, on_out: F) -> Result<(), String>
 where
     F: Fn(String) + Send + Sync + 'static,
 {
     if prompt.trim().is_empty() {
         return Err("empty prompt".into());
     }
-    let args = engine_args(cfg, prompt, file);
+    let args = engine_args(cfg, prompt, file, session);
     let sink: Arc<dyn Fn(String) + Send + Sync> = Arc::new(on_out);
     #[cfg(feature = "embedded-python")]
     {
@@ -72,8 +68,27 @@ where
         if let Ok(exe) = std::env::current_exe() {
             cmd.env("KRYPTX_BIN", exe);
         }
-        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-        let err = child.stderr.take().map(|e| {
+        crate::python_rt::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+        let child = Arc::new(std::sync::Mutex::new(cmd.spawn().map_err(|e| e.to_string())?));
+        let (stdout, stderr) = {
+            let mut c = child.lock().unwrap();
+            (c.stdout.take(), c.stderr.take())
+        };
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            // watcher: kill the process when Stop is pressed
+            let (child, finished) = (child.clone(), finished.clone());
+            std::thread::spawn(move || {
+                while !finished.load(std::sync::atomic::Ordering::SeqCst) {
+                    if crate::python_rt::CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+                        let _ = child.lock().unwrap().kill();
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            });
+        }
+        let err = stderr.map(|e| {
             let s = sink.clone();
             std::thread::spawn(move || {
                 for l in BufReader::new(e).lines().map_while(Result::ok) {
@@ -81,12 +96,13 @@ where
                 }
             })
         });
-        if let Some(o) = child.stdout.take() {
+        if let Some(o) = stdout {
             for l in BufReader::new(o).lines().map_while(Result::ok) {
                 sink(format!("{l}\n"));
             }
         }
-        let _ = child.wait();
+        let _ = child.lock().unwrap().wait();
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(t) = err {
             let _ = t.join();
         }
@@ -101,7 +117,7 @@ mod t {
     fn args_are_agent_with_session() {
         let mut c = Config::default();
         c.allow_install = true;
-        let a = engine_args(&c, "go", Some(Path::new("/x/a.lua")));
+        let a = engine_args(&c, "go", Some(Path::new("/x/a.lua")), Path::new("/s/session.json"));
         assert!(a.contains(&"--agent".to_string()) && a.contains(&"--session".to_string()) && a.contains(&"--allow-install".to_string()));
         assert!(a.windows(2).any(|w| w[0] == "-f" && w[1] == "/x/a.lua"));
         assert_eq!(a.last().unwrap(), "go");

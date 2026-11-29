@@ -1,59 +1,143 @@
-//! Terminal-style chat (Claude-Code-like) with a slide-out file drawer.
-//! Every message goes to the AI agent; slash commands run the Rust engines instantly.
-//! All work happens on worker threads; the UI only appends lines.
+//! Kryptx v1.1 - terminal-style AI chat with a drawer menu and pages.
+//! Every chat message goes to the AI agent; slash commands run the Rust engines instantly.
+//! All slow work runs on worker threads and reports back through a channel.
 
-use crate::{ai_bridge, binfo, cli, config::{self, Config}, legal, tools};
+mod pages;
+
+use crate::{ai_bridge, binfo, chats, cli, config::{self, Config}, net};
 use egui::{Color32, FontId, RichText, Rounding};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-const BG: Color32 = Color32::from_rgb(0x0D, 0x0D, 0x0C);
-const PANEL: Color32 = Color32::from_rgb(0x16, 0x16, 0x15);
-const ACCENT: Color32 = Color32::from_rgb(0xEF, 0x5C, 0x2C);
-const GOLD: Color32 = Color32::from_rgb(0xFF, 0xD0, 0x6B);
-const CREAM: Color32 = Color32::from_rgb(0xF8, 0xF8, 0xEC);
-const DIM: Color32 = Color32::from_rgb(0x8E, 0x8E, 0x84);
-const RED: Color32 = Color32::from_rgb(0xF0, 0x47, 0x47);
-const GREEN: Color32 = Color32::from_rgb(0x3D, 0xDC, 0x84);
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-const HELP: &str = "Just type to talk to the AI agent - it reads the attached file, runs tools and answers.\n\
-Files:    /open <path|last>   /files (drawer)   /new (forget chat)   /clear\n\
+#[derive(Clone, Copy)]
+pub struct Pal {
+    pub bg: Color32,
+    pub panel: Color32,
+    pub card: Color32,
+    pub accent: Color32,
+    pub gold: Color32,
+    pub cream: Color32,
+    pub dim: Color32,
+    pub red: Color32,
+    pub green: Color32,
+}
+
+impl Pal {
+    fn of(theme: &str) -> Pal {
+        let (bg, panel, card) = if theme == "graphite" {
+            (Color32::from_rgb(0x1E, 0x1F, 0x22), Color32::from_rgb(0x2B, 0x2D, 0x31), Color32::from_rgb(0x34, 0x37, 0x3C))
+        } else {
+            (Color32::from_rgb(0x0D, 0x0D, 0x0C), Color32::from_rgb(0x16, 0x16, 0x15), Color32::from_rgb(0x1F, 0x1F, 0x1D))
+        };
+        Pal {
+            bg, panel, card,
+            accent: Color32::from_rgb(0xEF, 0x5C, 0x2C),
+            gold: Color32::from_rgb(0xFF, 0xD0, 0x6B),
+            cream: Color32::from_rgb(0xF8, 0xF8, 0xEC),
+            dim: Color32::from_rgb(0x8E, 0x8E, 0x84),
+            red: Color32::from_rgb(0xF0, 0x47, 0x47),
+            green: Color32::from_rgb(0x3D, 0xDC, 0x84),
+        }
+    }
+}
+
+pub const HELP: &str = "Just type to talk to the AI agent - it reads the attached file, runs tools and answers.\n\
+Pages:    /home /chat /chats /files /outputs /prompts /tools /settings /terms /help /about\n\
+Chat:     /new (new chat)  /clear  /stop  /open <path|last>\n\
 Analyse:  /inspect  /deobf  /decrypt [xor|rc4|xor-b64|rc4-b64 KEY]  /encrypt <xor|rc4> KEY\n\
           /strings [min]  /hex [offset len]  /elf  /apk\n\
 Output:   /save [name]   /copy\n\
-AI:       /provider nvidia|groq|openrouter|openai|custom   /model <id>   /endpoint <url>\n\
-          /key <api key>   /install on|off\n\
-Screen:   /zoom 1.2   /kb <points> (lift prompt above keyboard)   /safe <top> <bottom>\n\
-Other:    /status  /privacy  /help";
+AI:       /provider nvidia|groq|openrouter|openai|custom   /model <id>   /models (picker)\n\
+          /endpoint <url>   /key <api key>   /install on|off\n\
+App:      /update (check + open download page)   /zoom 1.2   /status   /privacy";
 
-const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("Help", "/help")];
+const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("New", "/new")];
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page { Home, Chat, Chats, Files, Outputs, Prompts, Tools, Settings, Terms, Help, About }
+
+impl Page {
+    pub const ALL: [(Page, &'static str); 11] = [
+        (Page::Home, "Home"), (Page::Chat, "Chat"), (Page::Chats, "Saved chats"), (Page::Files, "Files"),
+        (Page::Outputs, "Outputs"), (Page::Prompts, "Prompts"), (Page::Tools, "Tools"), (Page::Settings, "Settings"),
+        (Page::Terms, "Terms & Privacy"), (Page::Help, "Help"), (Page::About, "About"),
+    ];
+    pub fn title(self) -> &'static str {
+        Self::ALL.iter().find(|(p, _)| *p == self).map(|(_, t)| *t).unwrap_or("Kryptx")
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { User, Text, Tool, Result, Out, Info, Error, Banner }
+pub enum Kind { User, Text, Tool, Result, Out, Info, Error, Banner }
 
-struct Line { kind: Kind, text: String }
+impl Kind {
+    fn code(self) -> u8 {
+        match self { Kind::User => 0, Kind::Text => 1, Kind::Tool => 2, Kind::Result => 3, Kind::Out => 4, Kind::Info => 5, Kind::Error => 6, Kind::Banner => 7 }
+    }
+    fn from_code(c: u8) -> Kind {
+        match c { 0 => Kind::User, 2 => Kind::Tool, 3 => Kind::Result, 4 => Kind::Out, 5 => Kind::Info, 6 => Kind::Error, 7 => Kind::Banner, _ => Kind::Text }
+    }
+}
 
-enum Msg { Chunk(String), Local(String), Done(Option<String>) }
+pub struct Line { pub kind: Kind, pub text: String }
+
+enum Msg {
+    Chunk(u64, String),
+    Local(u64, String),
+    Done(u64, Option<String>),
+    Release(Result<net::Release, String>, bool),
+    Models(Result<Vec<String>, String>),
+}
 
 pub struct KryptxApp {
-    cfg: Config,
-    lines: Vec<Line>,
+    pub(crate) cfg: Config,
+    saved_cfg: Config,
+    pub(crate) pal: Pal,
+    pub(crate) page: Page,
+    pub(crate) drawer: bool,
+    // chat
+    pub(crate) lines: Vec<Line>,
     partial: String,
-    input: String,
-    busy: bool,
+    pub(crate) input: String,
+    pub(crate) busy: bool,
+    gen: u64,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    file: Option<PathBuf>,
+    pub(crate) file: Option<PathBuf>,
     transcript: String,
-    last_written: Option<PathBuf>,
-    // drawer
-    drawer: bool,
-    dir: PathBuf,
-    path_edit: String,
-    fsearch: String,
-    only_interesting: bool,
-    all_files: bool,
+    pub(crate) last_written: Option<PathBuf>,
+    pub(crate) chat_id: String,
+    chat_title: String,
     input_focused: bool,
+    // files
+    pub(crate) dir: PathBuf,
+    pub(crate) path_edit: String,
+    pub(crate) fsearch: String,
+    pub(crate) only_interesting: bool,
+    pub(crate) all_files: bool,
+    // updates / models
+    pub(crate) release: Option<net::Release>,
+    pub(crate) update_msg: String,
+    pub(crate) checking: bool,
+    pub(crate) models: Vec<String>,
+    pub(crate) model_msg: String,
+    pub(crate) model_filter: String,
+    // tools page
+    pub(crate) t_op: usize,
+    pub(crate) t_in: String,
+    pub(crate) t_key: String,
+    pub(crate) t_hex: bool,
+    pub(crate) t_out: String,
+    // prompts page
+    pub(crate) p_title: String,
+    pub(crate) p_body: String,
+    // legal page
+    pub(crate) legal_tab: usize,
+    // measured insets in points: top, bottom, keyboard
+    pub(crate) inset: (f32, f32, f32),
+    base_h: f32,
 }
 
 fn classify(l: &str) -> Kind {
@@ -75,41 +159,123 @@ fn parse_num(s: &str) -> Option<usize> {
     }
 }
 
+fn default_prompts() -> Vec<(String, String)> {
+    [
+        ("Decrypt this Lua", "Decrypt and deobfuscate the attached Lua file. Peel every loadstring layer, identify the obfuscator, and show the final readable source."),
+        ("Identify obfuscator", "Which obfuscator or packer produced the attached file? Give the evidence and the best way to unpack it."),
+        ("Explain this APK", "Analyse the attached APK: permissions, components, native libraries, URLs and secrets. What does it do and what looks risky?"),
+        ("Audit native library", "Inspect the attached ELF .so: hardening flags, JNI exports, imports and interesting strings. Summarise the findings."),
+        ("Find hidden strings", "Find encoded or encrypted strings in the attached file, decode what you can and list URLs, keys and endpoints."),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect()
+}
+
 impl KryptxApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let cfg = Config::load();
+        let mut cfg = Config::load();
+        if cfg.prompts.is_empty() {
+            cfg.prompts = default_prompts();
+        }
         cc.egui_ctx.set_zoom_factor(cfg.zoom);
         let (tx, rx) = channel();
         let start = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download") } else { PathBuf::from(".") };
+        let pal = Pal::of(&cfg.theme);
+        let auto_update = cfg.auto_update && !cfg.repo.is_empty();
         let mut app = Self {
-            cfg, lines: vec![], partial: String::new(), input: String::new(), busy: false, tx, rx, file: None,
-            transcript: String::new(), last_written: None, drawer: false, path_edit: start.display().to_string(), dir: start,
-            fsearch: String::new(), only_interesting: true, all_files: crate::android_perm::has_all_files_access(), input_focused: false,
+            saved_cfg: cfg.clone(), cfg, pal, page: Page::Home, drawer: false, lines: vec![], partial: String::new(), input: String::new(),
+            busy: false, gen: 0, tx, rx, file: None, transcript: String::new(), last_written: None, chat_id: String::new(), chat_title: String::new(),
+            input_focused: false, path_edit: start.display().to_string(), dir: start, fsearch: String::new(), only_interesting: true,
+            all_files: crate::android_perm::has_all_files_access(), release: None, update_msg: String::new(), checking: false, models: vec![],
+            model_msg: String::new(), model_filter: String::new(), t_op: 0, t_in: String::new(), t_key: String::new(), t_hex: false,
+            t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0,
         };
-        app.banner();
+        let cur = app.cfg.current_chat.clone();
+        if cur.is_empty() || !app.load_chat(&cur) {
+            app.new_chat();
+        }
+        if auto_update {
+            app.check_update(&cc.egui_ctx, false);
+        }
         app
     }
 
+    // ---------- chat state ----------
+
     fn banner(&mut self) {
-        self.push(Kind::Banner, "{ ||| }  Kryptx v1.0");
+        self.push(Kind::Banner, &format!("{{ ||| }}  Kryptx v{VERSION}"));
         self.push(Kind::Info, "AI terminal for Lua deobfuscation & reverse engineering (Lua, APK, DEX, ELF, any file)");
-        self.push(Kind::Info, "Tap Files to attach a file, then just ask. /help lists commands.");
+        self.push(Kind::Info, "Open ☰ > Files to attach a file, then just ask. /help lists commands.");
         if self.cfg.api_key.is_empty() && self.cfg.provider != "custom" {
-            self.push(Kind::Error, "! No API key yet. Run: /key <your key>   (provider: /provider nvidia|groq|openrouter|openai)");
+            self.push(Kind::Error, "! No API key yet. Open ☰ > Settings, or run: /key <your key>");
         }
     }
 
-    fn push(&mut self, kind: Kind, text: &str) {
+    pub(crate) fn push(&mut self, kind: Kind, text: &str) {
         self.lines.push(Line { kind, text: text.to_string() });
         if self.lines.len() > 4000 {
             self.lines.drain(..1000);
         }
     }
 
+    pub(crate) fn new_chat(&mut self) {
+        if self.busy {
+            self.stop();
+        }
+        self.persist();
+        self.chat_id = chats::new_id();
+        self.chat_title.clear();
+        self.lines.clear();
+        self.partial.clear();
+        self.transcript.clear();
+        self.cfg.current_chat = self.chat_id.clone();
+        self.banner();
+    }
+
+    pub(crate) fn load_chat(&mut self, id: &str) -> bool {
+        match chats::load(id) {
+            Some(c) => {
+                if self.busy {
+                    self.stop();
+                }
+                self.persist();
+                self.chat_id = c.id;
+                self.chat_title = c.title;
+                self.lines = c.lines.into_iter().map(|l| Line { kind: Kind::from_code(l.k), text: l.t }).collect();
+                self.partial.clear();
+                self.cfg.current_chat = self.chat_id.clone();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Save the current chat if the user wrote anything in it.
+    pub(crate) fn persist(&mut self) {
+        if self.chat_id.is_empty() || !self.lines.iter().any(|l| l.kind == Kind::User) {
+            return;
+        }
+        let lines = self.lines.iter().map(|l| chats::SavedLine { k: l.kind.code(), t: l.text.clone() }).collect();
+        chats::save(&chats::Chat { id: self.chat_id.clone(), title: self.chat_title.clone(), updated: chats::now(), lines });
+    }
+
+    pub(crate) fn stop(&mut self) {
+        if !self.busy {
+            return;
+        }
+        ai_bridge::cancel();
+        self.gen += 1; // late output from the old run is ignored
+        self.busy = false;
+        self.partial.clear();
+        self.push(Kind::Error, "! stopped");
+        self.persist();
+    }
+
     fn pump(&mut self, ctx: &egui::Context) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Chunk(s) => {
+                Msg::Chunk(g, s) if g == self.gen => {
                     self.transcript.push_str(&s);
                     self.partial.push_str(&s);
                     while let Some(i) = self.partial.find('\n') {
@@ -119,7 +285,7 @@ impl KryptxApp {
                         self.push(k, &line);
                     }
                 }
-                Msg::Local(s) => {
+                Msg::Local(g, s) if g == self.gen => {
                     for l in s.lines() {
                         let k = if l.starts_with("! ") { Kind::Error } else { Kind::Out };
                         self.push(k, l);
@@ -133,8 +299,9 @@ impl KryptxApp {
                     if self.last_written.is_some() {
                         self.push(Kind::Info, "tip: /open last  to load the output file");
                     }
+                    self.persist();
                 }
-                Msg::Done(err) => {
+                Msg::Done(g, err) if g == self.gen => {
                     if !self.partial.is_empty() {
                         let p = std::mem::take(&mut self.partial);
                         let k = classify(&p);
@@ -144,17 +311,77 @@ impl KryptxApp {
                         self.push(Kind::Error, &format!("! {e}"));
                     }
                     self.busy = false;
+                    self.persist();
                 }
+                Msg::Release(r, manual) => {
+                    self.checking = false;
+                    match r {
+                        Ok(rel) => {
+                            if net::is_newer(&rel.tag, VERSION) {
+                                self.update_msg = format!("Update available: {} (you have v{VERSION})", rel.tag);
+                                self.release = Some(rel);
+                            } else {
+                                self.release = None;
+                                self.update_msg = format!("You are up to date (v{VERSION}).");
+                            }
+                        }
+                        Err(e) => self.update_msg = if manual { format!("Update check failed: {e}") } else { String::new() },
+                    }
+                }
+                Msg::Models(r) => match r {
+                    Ok(v) => {
+                        self.model_msg = format!("{} models", v.len());
+                        self.models = v;
+                    }
+                    Err(e) => self.model_msg = format!("Could not load models: {e}"),
+                },
+                _ => {} // stale output from a stopped run
             }
             ctx.request_repaint();
         }
     }
 
-    fn open_file(&mut self, p: PathBuf) {
+    // ---------- background jobs ----------
+
+    pub(crate) fn check_update(&mut self, ctx: &egui::Context, manual: bool) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        if manual {
+            self.update_msg = "Checking…".into();
+        }
+        let (repo, tx, ctx) = (self.cfg.repo.clone(), self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Release(net::latest_release(&repo), manual));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(crate) fn fetch_models(&mut self, ctx: &egui::Context) {
+        self.model_msg = "Loading…".into();
+        let (ep, key, tx, ctx) = (self.cfg.endpoint.clone(), self.cfg.api_key.clone(), self.tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Models(net::list_models(&ep, &key)));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(crate) fn open_download(&mut self) {
+        let url = match &self.release {
+            Some(r) => r.page.clone(),
+            None => format!("https://github.com/{}/releases", self.cfg.repo),
+        };
+        if !crate::android_perm::open_url(&url) {
+            self.push(Kind::Error, &format!("! could not open a browser. Download page: {url}"));
+        }
+    }
+
+    pub(crate) fn open_file(&mut self, p: PathBuf) {
         if p.is_dir() {
             self.path_edit = p.display().to_string();
             self.dir = p;
-            self.drawer = true;
+            self.page = Page::Files;
             return;
         }
         match std::fs::File::open(&p).and_then(|mut f| {
@@ -175,46 +402,60 @@ impl KryptxApp {
                     _ => "try /inspect or /hex",
                 };
                 self.push(Kind::Info, hint);
+                let s = p.display().to_string();
+                self.cfg.recent.retain(|r| r != &s);
+                self.cfg.recent.insert(0, s);
+                self.cfg.recent.truncate(8);
                 self.file = Some(p);
+                self.page = Page::Chat;
             }
-            Err(e) => self.push(Kind::Error, &format!("! cannot open {}: {e}", p.display())),
+            Err(e) => {
+                self.push(Kind::Error, &format!("! cannot open {}: {e}", p.display()));
+                self.page = Page::Chat;
+            }
         }
     }
 
     fn run_local(&mut self, ctx: &egui::Context, args: Vec<String>) {
         self.busy = true;
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, g) = (self.tx.clone(), ctx.clone(), self.gen);
         std::thread::spawn(move || {
-            let _ = tx.send(Msg::Local(cli::exec_args(&args)));
+            let _ = tx.send(Msg::Local(g, cli::exec_args(&args)));
             ctx.request_repaint();
         });
     }
 
-    fn ask_ai(&mut self, ctx: &egui::Context, prompt: String) {
+    pub(crate) fn ask_ai(&mut self, ctx: &egui::Context, prompt: String) {
         if self.cfg.api_key.is_empty() && self.cfg.provider != "custom" {
-            self.push(Kind::Error, "! No API key. Run /key <your key> first (or /provider custom for a local server).");
+            self.push(Kind::Error, "! No API key. Open ☰ > Settings (or /key <key>, or /provider custom for a local server).");
             return;
+        }
+        if self.chat_title.is_empty() {
+            self.chat_title = crate::util::short(prompt.lines().next().unwrap_or("Chat"), 40);
         }
         self.busy = true;
         self.transcript.clear();
-        let (cfg, file, tx, ctx) = (self.cfg.clone(), self.file.clone(), self.tx.clone(), ctx.clone());
+        self.page = Page::Chat;
+        let session = chats::session_path(&self.chat_id);
+        let (cfg, file, tx, ctx, g) = (self.cfg.clone(), self.file.clone(), self.tx.clone(), ctx.clone(), self.gen);
         std::thread::spawn(move || {
             let (t2, c2) = (tx.clone(), ctx.clone());
-            let r = ai_bridge::run_agent(&cfg, &prompt, file.as_deref(), move |chunk| {
-                let _ = t2.send(Msg::Chunk(chunk));
+            let r = ai_bridge::run_agent(&cfg, &prompt, file.as_deref(), &session, move |chunk| {
+                let _ = t2.send(Msg::Chunk(g, chunk));
                 c2.request_repaint();
             });
-            let _ = tx.send(Msg::Done(r.err()));
+            let _ = tx.send(Msg::Done(g, r.err()));
             ctx.request_repaint();
         });
     }
 
-    fn submit(&mut self, ctx: &egui::Context) {
+    pub(crate) fn submit(&mut self, ctx: &egui::Context) {
         let text = self.input.trim().to_string();
         if text.is_empty() || self.busy {
             return;
         }
         self.input.clear();
+        self.page = Page::Chat;
         self.push(Kind::User, &text);
         match text.strip_prefix('/') {
             Some(cmd) => self.slash(ctx, cmd),
@@ -226,7 +467,7 @@ impl KryptxApp {
         match &self.file {
             Some(f) => Some(f.display().to_string()),
             None => {
-                self.push(Kind::Error, "! No file attached. Use /open <path> or the Files button.");
+                self.push(Kind::Error, "! No file attached. Use /open <path> or the Files page.");
                 None
             }
         }
@@ -239,19 +480,33 @@ impl KryptxApp {
         let s = |x: &str| x.to_string();
         match name {
             "help" | "h" | "?" => self.push(Kind::Out, HELP),
-            "files" | "f" => self.drawer = !self.drawer,
+            "home" => self.page = Page::Home,
+            "chat" => self.page = Page::Chat,
+            "chats" => self.page = Page::Chats,
+            "files" | "f" => self.page = Page::Files,
+            "outputs" => self.page = Page::Outputs,
+            "prompts" => self.page = Page::Prompts,
+            "tools" => self.page = Page::Tools,
+            "settings" => self.page = Page::Settings,
+            "terms" => self.page = Page::Terms,
+            "about" => self.page = Page::About,
             "clear" => { self.lines.clear(); self.banner(); }
-            "new" => { ai_bridge::reset_session(); self.push(Kind::Info, "conversation reset (sandbox files kept)"); }
-            "privacy" => self.push(Kind::Out, legal::CONSENT),
+            "new" => { self.new_chat(); }
+            "stop" => self.stop(),
+            "update" => {
+                self.page = Page::Settings;
+                if self.release.is_some() { self.open_download(); } else { self.check_update(ctx, true); }
+            }
+            "models" => { self.page = Page::Settings; self.fetch_models(ctx); }
+            "privacy" => self.push(Kind::Out, crate::legal::CONSENT),
             "open" | "o" => match rest.first() {
                 Some(&"last") => match self.last_written.clone() {
                     Some(p) => self.open_file(p),
                     None => self.push(Kind::Error, "! nothing written yet"),
                 },
-                Some(p) => {
+                Some(_) => {
                     let mut pb = PathBuf::from(rest.join(" ").trim().to_string());
                     if !pb.is_absolute() { pb = self.dir.join(&pb); }
-                    let _ = p;
                     self.open_file(pb);
                 }
                 None => self.push(Kind::Error, "! usage: /open <path>"),
@@ -293,36 +548,32 @@ impl KryptxApp {
                     self.cfg.provider = p.to_string();
                     self.cfg.endpoint = e.into();
                     self.cfg.model = m.into();
-                    self.cfg.save();
+                    self.models.clear();
                     self.push(Kind::Info, &format!("provider {p} · model {m}"));
                 }
                 None => self.push(Kind::Error, "! usage: /provider nvidia|groq|openrouter|openai|custom"),
             },
-            "model" => if let Some(m) = rest.first() { self.cfg.model = m.to_string(); self.cfg.save(); self.push(Kind::Info, &format!("model {m}")); },
-            "endpoint" => if let Some(e) = rest.first() { self.cfg.endpoint = e.to_string(); self.cfg.save(); self.push(Kind::Info, "endpoint saved"); },
-            "key" => if let Some(k) = rest.first() { self.cfg.api_key = k.to_string(); self.cfg.save(); self.push(Kind::Info, "API key saved (hidden)"); },
+            "model" => if let Some(m) = rest.first() { self.cfg.model = m.to_string(); self.push(Kind::Info, &format!("model {m}")); },
+            "endpoint" => if let Some(e) = rest.first() { self.cfg.endpoint = e.to_string(); self.push(Kind::Info, "endpoint saved"); },
+            "key" => if let Some(k) = rest.first() { self.cfg.api_key = k.to_string(); self.push(Kind::Info, "API key saved (hidden)"); },
             "install" => {
                 self.cfg.allow_install = rest.first() == Some(&"on");
-                self.cfg.save();
                 self.push(Kind::Info, &format!("AI package installs {}", if self.cfg.allow_install { "ALLOWED" } else { "blocked" }));
             }
             "zoom" => if let Some(z) = rest.first().and_then(|x| x.parse::<f32>().ok()) {
                 self.cfg.zoom = z.clamp(0.6, 2.0);
                 ctx.set_zoom_factor(self.cfg.zoom);
-                self.cfg.save();
             },
-            "kb" => if let Some(v) = rest.first().and_then(|x| x.parse::<f32>().ok()) { self.cfg.kb_lift = v.clamp(0.0, 600.0); self.cfg.save(); self.push(Kind::Info, "keyboard lift saved"); },
-            "safe" => {
-                if let (Some(t), Some(b)) = (rest.first().and_then(|x| x.parse::<f32>().ok()), rest.get(1).and_then(|x| x.parse::<f32>().ok())) {
-                    self.cfg.safe_top = t.clamp(0.0, 120.0);
-                    self.cfg.safe_bottom = b.clamp(0.0, 120.0);
-                    self.cfg.save();
-                }
-            }
+            "kb" => if let Some(v) = rest.first().and_then(|x| x.parse::<f32>().ok()) { self.cfg.kb_lift = v.clamp(0.0, 600.0); self.cfg.auto_fit = false; },
+            "safe" => if let (Some(t), Some(b)) = (rest.first().and_then(|x| x.parse::<f32>().ok()), rest.get(1).and_then(|x| x.parse::<f32>().ok())) {
+                self.cfg.safe_top = t.clamp(0.0, 120.0);
+                self.cfg.safe_bottom = b.clamp(0.0, 120.0);
+                self.cfg.auto_fit = false;
+            },
             "status" => {
                 let k = if self.cfg.api_key.is_empty() { "not set" } else { "set" };
                 let st = format!(
-                    "provider {} · model {}\nendpoint {}\napi key {k} · installs {}\nruntime: {}\nfile: {}\nsandbox: {}\noutput: {}\nall-files access: {}",
+                    "v{VERSION} · provider {} · model {}\nendpoint {}\napi key {k} · installs {}\nruntime: {}\nfile: {}\nsandbox: {}\noutput: {}\nall-files access: {}",
                     self.cfg.provider, self.cfg.model, self.cfg.endpoint, if self.cfg.allow_install { "allowed" } else { "blocked" },
                     ai_bridge::runtime_name(), self.file.as_ref().map_or("none".into(), |f| f.display().to_string()),
                     config::sandbox_dir().display(), config::export_dir().display(), self.all_files
@@ -333,215 +584,285 @@ impl KryptxApp {
         }
     }
 
-    fn render_line(ui: &mut egui::Ui, l: &Line) {
-        let (txt, col) = match l.kind {
-            Kind::User => (format!("> {}", l.text), ACCENT),
-            Kind::Text => (l.text.clone(), CREAM),
-            Kind::Tool => (l.text.clone(), GOLD),
-            Kind::Result => (l.text.clone(), DIM),
-            Kind::Out => (l.text.clone(), CREAM),
-            Kind::Info => (l.text.clone(), DIM),
-            Kind::Error => (l.text.clone(), RED),
-            Kind::Banner => (l.text.clone(), ACCENT),
+    // ---------- screen fitting ----------
+
+    fn refresh_insets(&mut self, ctx: &egui::Context) {
+        if !self.cfg.auto_fit {
+            self.inset = (self.cfg.safe_top, self.cfg.safe_bottom, if self.input_focused { self.cfg.kb_lift } else { 0.0 });
+            return;
+        }
+        let ppp = ctx.pixels_per_point().max(0.5);
+        if let Some((top, bottom, ime)) = crate::android_perm::insets_px() {
+            let (t, b, k) = (top as f32 / ppp, bottom as f32 / ppp, ime as f32 / ppp);
+            let h = ctx.screen_rect().height();
+            if k <= 0.0 || self.base_h <= 0.0 {
+                self.base_h = self.base_h.max(h);
+                if k <= 0.0 {
+                    self.base_h = h;
+                }
+            }
+            // If the window already shrank for the keyboard, adding a lift would offset twice.
+            let resized = k > 0.0 && self.base_h - h > k * 0.5;
+            self.inset = if resized {
+                (t.max(8.0), 8.0, 0.0)
+            } else {
+                // keyboard height already includes the navigation bar
+                (t.max(8.0), b.max(8.0), (k - b).max(0.0))
+            };
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+
+    // ---------- chat rendering ----------
+
+    fn render_chat(&mut self, ui: &mut egui::Ui) {
+        let (p, fs) = (self.pal, self.cfg.font_size);
+        let ctx = ui.ctx().clone();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            let mut i = 0;
+            while i < self.lines.len() {
+                let l = &self.lines[i];
+                if l.kind == Kind::Text && l.text.trim_start().starts_with("```") {
+                    // code block: collect until the closing fence
+                    let lang = l.text.trim_start().trim_start_matches('`').trim().to_string();
+                    let mut j = i + 1;
+                    let mut code = Vec::new();
+                    while j < self.lines.len() && !(self.lines[j].kind == Kind::Text && self.lines[j].text.trim_start().starts_with("```")) {
+                        code.push(self.lines[j].text.clone());
+                        j += 1;
+                    }
+                    let body = code.join("\n");
+                    egui::Frame::none().fill(p.card).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(if lang.is_empty() { "code" } else { lang.as_str() }).small().color(p.dim));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Copy").clicked() {
+                                    ctx.copy_text(body.clone());
+                                }
+                            });
+                        });
+                        ui.add(egui::Label::new(RichText::new(&body).monospace().size(fs - 1.0).color(p.gold)).wrap());
+                    });
+                    i = j + 1;
+                    continue;
+                }
+                Self::render_line(ui, &ctx, l, p, fs);
+                i += 1;
+            }
+            if !self.partial.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&self.partial).monospace().size(fs).color(p.cream)).wrap());
+            }
+            if self.busy {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new("working…").monospace().size(fs - 1.0).color(p.dim));
+                });
+            }
+        });
+    }
+
+    fn render_line(ui: &mut egui::Ui, ctx: &egui::Context, l: &Line, p: Pal, fs: f32) {
+        let col = match l.kind {
+            Kind::User => p.accent,
+            Kind::Tool => p.gold,
+            Kind::Result | Kind::Info => p.dim,
+            Kind::Error => p.red,
+            Kind::Banner => p.accent,
+            _ => p.cream,
         };
+        let txt = if l.kind == Kind::User { format!("> {}", l.text) } else { l.text.clone() };
         if l.kind == Kind::User {
             ui.add_space(8.0);
         }
-        let mut rt = RichText::new(txt).monospace().size(13.0).color(col);
+        let mut rt = RichText::new(txt).monospace().size(fs).color(col);
         if matches!(l.kind, Kind::User | Kind::Banner) {
             rt = rt.strong();
         }
         if l.kind == Kind::Banner {
-            rt = rt.size(18.0);
+            rt = rt.size(fs + 5.0);
         }
-        ui.add(egui::Label::new(rt).wrap());
+        let r = ui.add(egui::Label::new(rt).wrap().sense(egui::Sense::click()));
+        let text = l.text.clone();
+        r.context_menu(|ui| {
+            if ui.button("Copy line").clicked() {
+                ctx.copy_text(text.clone());
+                ui.close_menu();
+            }
+        });
     }
 
-    fn drawer_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Files").strong().color(ACCENT));
-            if ui.small_button("close").clicked() {
-                self.drawer = false;
-            }
-        });
-        if !self.all_files {
-            ui.label(RichText::new("All files access is OFF - Android hides /sdcard, so .apk/.lua files will not show.").color(GOLD).small());
-            ui.horizontal_wrapped(|ui| {
-                if ui.add(egui::Button::new("Grant access").fill(ACCENT)).clicked() {
-                    let ok = crate::android_perm::request_all_files_access();
-                    self.push(Kind::Info, if ok { "enable 'Allow access to manage all files' for Kryptx, then return" } else { "open Settings > Apps > Kryptx > Permissions > Files > All files" });
-                }
-                if ui.small_button("I granted it").clicked() {
-                    self.all_files = crate::android_perm::has_all_files_access();
-                }
-            });
-        }
-        let private = config::data_dir().display().to_string();
-        let sandbox = config::sandbox_dir().display().to_string();
-        let output = config::export_dir().display().to_string();
+    fn input_bar(&mut self, ui: &mut egui::Ui) -> bool {
+        let (p, mut submit) = (self.pal, false);
+        let mut chip = None::<&str>;
         ui.horizontal_wrapped(|ui| {
-            for (label, p) in [("Download", "/sdcard/Download"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())] {
-                if ui.small_button(label).clicked() {
-                    self.dir = PathBuf::from(p);
-                    self.path_edit = p.to_string();
+            for (label, cmd) in CHIPS {
+                if ui.small_button(*label).clicked() {
+                    chip = Some(*cmd);
                 }
             }
         });
         ui.horizontal(|ui| {
-            if ui.small_button("..").clicked() {
-                if let Some(p) = self.dir.parent() {
-                    self.dir = p.to_path_buf();
-                    self.path_edit = self.dir.display().to_string();
-                }
-            }
-            let r = ui.add(egui::TextEdit::singleline(&mut self.path_edit).desired_width(f32::INFINITY));
+            ui.label(RichText::new(">").monospace().size(16.0).strong().color(p.accent));
+            let w = (ui.available_width() - 70.0).max(80.0);
+            let r = ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
+            self.input_focused = r.has_focus();
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                let p = PathBuf::from(self.path_edit.trim());
-                if p.is_dir() { self.dir = p; } else if p.is_file() { self.open_file(p); }
+                submit = true;
+                r.request_focus();
             }
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search").desired_width(110.0));
-            ui.checkbox(&mut self.only_interesting, "APK/Lua/DEX/SO/ZIP");
-        });
-        ui.separator();
-        let mut go: Option<(PathBuf, bool)> = None;
-        match tools::list_dir(&self.dir) {
-            Err(e) => { ui.colored_label(RED, e); }
-            Ok(list) => {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    for e in list.into_iter().filter(|e| (!self.only_interesting || e.is_dir || matches!(e.badge, "APK" | "LUA" | "DEX" | "SO" | "ZIP")) && (self.fsearch.is_empty() || e.name.to_lowercase().contains(&self.fsearch.to_lowercase()))) {
-                        ui.horizontal(|ui| {
-                            let col = match e.badge { "DIR" => Color32::from_rgb(0x58, 0x65, 0xF2), "LUA" => ACCENT, "APK" => GREEN, "SO" => GOLD, _ => DIM };
-                            ui.label(RichText::new(format!(" {} ", e.badge)).small().strong().background_color(col).color(Color32::BLACK));
-                            if ui.link(&e.name).clicked() {
-                                go = Some((e.path.clone(), e.is_dir));
-                            }
-                        });
-                    }
-                });
-            }
-        }
-        if let Some((p, is_dir)) = go {
-            if is_dir {
-                self.path_edit = p.display().to_string();
-                self.dir = p;
-            } else {
-                self.open_file(p);
-                if ui.ctx().screen_rect().width() < 680.0 {
-                    self.drawer = false;
+            if self.busy {
+                if ui.add(egui::Button::new("Stop").fill(p.red)).clicked() {
+                    self.stop();
                 }
+            } else if ui.add(egui::Button::new("Send").fill(p.accent)).clicked() {
+                submit = true;
+            }
+        });
+        if let Some(c) = chip {
+            if !self.busy {
+                self.input = c.to_string();
+                submit = true;
             }
         }
+        submit
+    }
+
+    fn apply_style(&self, ctx: &egui::Context) {
+        let p = self.pal;
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = p.bg;
+        v.window_fill = p.panel;
+        v.extreme_bg_color = p.card;
+        v.override_text_color = Some(p.cream);
+        v.widgets.inactive.rounding = Rounding::same(6.0);
+        v.widgets.inactive.weak_bg_fill = p.card;
+        v.selection.bg_fill = p.accent;
+        ctx.set_visuals(v);
+        let mut st = (*ctx.style()).clone();
+        st.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        st.spacing.button_padding = egui::vec2(10.0, 7.0);
+        st.spacing.interact_size.y = 34.0;
+        ctx.set_style(st);
     }
 }
 
 impl eframe::App for KryptxApp {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
         self.pump(ctx);
-        let mut v = egui::Visuals::dark();
-        v.panel_fill = BG;
-        v.override_text_color = Some(CREAM);
-        v.widgets.inactive.rounding = Rounding::same(6.0);
-        v.selection.bg_fill = ACCENT;
-        ctx.set_visuals(v);
+        self.pal = Pal::of(&self.cfg.theme);
+        self.apply_style(ctx);
+        self.refresh_insets(ctx);
+        let p = self.pal;
+        let (top, bottom, kb) = self.inset;
 
         if !self.cfg.consent {
             egui::CentralPanel::default().show(ctx, |ui| {
-                ui.add_space(self.cfg.safe_top);
-                ui.heading(RichText::new("{ ||| }  Kryptx v1.0").color(ACCENT));
+                ui.add_space(top);
+                ui.heading(RichText::new(format!("{{ ||| }}  Kryptx v{VERSION}")).color(p.accent));
                 ui.separator();
-                ui.label(legal::CONSENT);
-                ui.add_space(12.0);
-                if ui.add(egui::Button::new("I understand and accept").fill(ACCENT)).clicked() {
+                egui::ScrollArea::vertical().max_height(ui.available_height() - 80.0 - bottom).show(ui, |ui| {
+                    ui.label(crate::legal::CONSENT);
+                });
+                ui.add_space(8.0);
+                if ui.add(egui::Button::new("I understand and accept").fill(p.accent)).clicked() {
                     self.cfg.consent = true;
-                    self.cfg.save();
                 }
             });
+            self.autosave();
             return;
         }
 
-        if let Some(p) = ctx.input(|i| i.raw.dropped_files.clone()).into_iter().find_map(|f| f.path) {
-            self.open_file(p);
+        if let Some(f) = ctx.input(|i| i.raw.dropped_files.clone()).into_iter().find_map(|f| f.path) {
+            self.open_file(f);
         }
-        if !self.all_files && self.drawer {
+        if !self.all_files && matches!(self.page, Page::Files | Page::Settings) {
             self.all_files = crate::android_perm::has_all_files_access();
             ctx.request_repaint_after(std::time::Duration::from_secs(1));
         }
 
-        egui::TopBottomPanel::top("safe").exact_height(self.cfg.safe_top).frame(egui::Frame::none().fill(PANEL)).show(ctx, |_| {});
-        egui::TopBottomPanel::top("header").frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show(ctx, |ui| {
+        let wide = ctx.screen_rect().width() >= 720.0;
+        let drawer_was_open = self.drawer;
+
+        egui::TopBottomPanel::top("safe").exact_height(top).frame(egui::Frame::none().fill(p.panel)).show(ctx, |_| {});
+        egui::TopBottomPanel::top("header").frame(egui::Frame::none().fill(p.panel).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("☰").clicked() {
+                if !wide && ui.button(RichText::new("☰").size(18.0)).clicked() {
                     self.drawer = !self.drawer;
                 }
-                ui.label(RichText::new("{ ||| } Kryptx").strong().color(ACCENT));
+                ui.label(RichText::new(self.page.title()).strong().size(17.0).color(p.accent));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.busy {
                         ui.spinner();
                     }
-                    let name = self.file.as_ref().and_then(|f| f.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "no file".into());
-                    ui.label(RichText::new(util_short(&name, 22)).small().color(if self.file.is_some() { GOLD } else { DIM }));
+                    if self.release.is_some() && ui.small_button(RichText::new("Update").color(p.green)).clicked() {
+                        self.page = Page::Settings;
+                    }
+                    if let Some(f) = &self.file {
+                        let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        ui.label(RichText::new(crate::util::short(&name, 18)).small().color(p.gold));
+                    }
                 });
             });
         });
 
-        let (mut submit, mut chip) = (false, None::<&str>);
-        let lift = if self.input_focused { self.cfg.kb_lift } else { 0.0 };
-        egui::TopBottomPanel::bottom("input")
-            .frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 6.0, bottom: self.cfg.safe_bottom + lift }))
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (label, cmd) in CHIPS {
-                        if ui.small_button(*label).clicked() {
-                            chip = Some(*cmd);
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(">").monospace().size(16.0).strong().color(ACCENT));
-                    let w = (ui.available_width() - 64.0).max(80.0);
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
-                    self.input_focused = r.has_focus();
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        submit = true;
-                        r.request_focus();
-                    }
-                    if ui.add(egui::Button::new("Send").fill(ACCENT)).clicked() {
-                        submit = true;
-                    }
-                });
-            });
-        if let Some(c) = chip {
-            self.input = c.to_string();
-            submit = true;
+        let mut submit = false;
+        if self.page == Page::Chat {
+            egui::TopBottomPanel::bottom("input")
+                .frame(egui::Frame::none().fill(p.panel).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 6.0, bottom: bottom + kb }))
+                .show(ctx, |ui| submit = self.input_bar(ui));
+        } else {
+            egui::TopBottomPanel::bottom("pad").exact_height(bottom).frame(egui::Frame::none().fill(p.bg)).show(ctx, |_| {});
         }
         if submit {
             self.submit(ctx);
         }
 
-        if self.drawer {
-            let w = (ctx.screen_rect().width() * 0.92).min(320.0);
-            egui::SidePanel::left("drawer").exact_width(w).resizable(false).frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::same(8.0))).show(ctx, |ui| self.drawer_ui(ui));
+        if wide {
+            egui::SidePanel::left("drawer").exact_width(250.0).resizable(false).frame(egui::Frame::none().fill(p.panel).inner_margin(egui::Margin::same(10.0))).show(ctx, |ui| self.drawer_ui(ui));
+        } else if self.drawer && drawer_was_open {
+            let sr = ctx.screen_rect();
+            let w = (sr.width() * 0.8).min(300.0);
+            let y0 = top;
+            let area = egui::Area::new(egui::Id::new("drawer_overlay")).order(egui::Order::Foreground).fixed_pos(egui::pos2(0.0, y0)).show(ctx, |ui| {
+                egui::Frame::none().fill(p.panel).inner_margin(egui::Margin::same(10.0)).shadow(egui::epaint::Shadow { offset: egui::vec2(4.0, 0.0), blur: 16.0, spread: 0.0, color: Color32::from_black_alpha(160) }).show(ui, |ui| {
+                    ui.set_width(w - 20.0);
+                    ui.set_min_height(sr.height() - y0 - bottom - 20.0);
+                    self.drawer_ui(ui);
+                });
+            });
+            let clicked = ctx.input(|i| i.pointer.any_click());
+            if clicked {
+                if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                    if !area.response.rect.contains(pos) {
+                        self.drawer = false;
+                    }
+                }
+            }
         }
 
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::symmetric(10.0, 6.0))).show(ctx, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-                for l in &self.lines {
-                    Self::render_line(ui, l);
-                }
-                if !self.partial.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&self.partial).monospace().size(13.0).color(CREAM)).wrap());
-                }
-                if self.busy {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new("working…").monospace().size(12.0).color(DIM));
-                }
-            });
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(p.bg).inner_margin(egui::Margin::symmetric(12.0, 8.0))).show(ctx, |ui| match self.page {
+            Page::Chat => self.render_chat(ui),
+            Page::Home => self.page_home(ui, ctx),
+            Page::Chats => self.page_chats(ui),
+            Page::Files => self.page_files(ui),
+            Page::Outputs => self.page_outputs(ui),
+            Page::Prompts => self.page_prompts(ui),
+            Page::Tools => self.page_tools(ui),
+            Page::Settings => self.page_settings(ui, ctx),
+            Page::Terms => self.page_terms(ui),
+            Page::Help => self.page_help(ui),
+            Page::About => self.page_about(ui),
         });
+        self.autosave();
     }
 }
 
-fn util_short(s: &str, n: usize) -> String {
-    crate::util::short(s, n)
+impl KryptxApp {
+    fn autosave(&mut self) {
+        if self.cfg != self.saved_cfg {
+            self.cfg.save();
+            self.saved_cfg = self.cfg.clone();
+        }
+    }
 }

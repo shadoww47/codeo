@@ -1,0 +1,616 @@
+//! Drawer menu and the non-chat pages of Kryptx.
+
+use super::{KryptxApp, Kind, Page, HELP, VERSION};
+use crate::{ai_bridge, calc, chats, config, legal, tools};
+use egui::{Color32, RichText};
+use std::path::PathBuf;
+
+fn size_label(n: u64) -> String {
+    match n {
+        0..=1023 => format!("{n} B"),
+        1024..=1048575 => format!("{:.1} KB", n as f64 / 1024.0),
+        _ => format!("{:.1} MB", n as f64 / 1048576.0),
+    }
+}
+
+/// Minimal Markdown: headings, bullets, **bold** markers stripped.
+fn md(ui: &mut egui::Ui, text: &str, accent: Color32) {
+    for l in text.lines() {
+        let t = l.trim_end();
+        if t.is_empty() {
+            ui.add_space(4.0);
+        } else if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")).or_else(|| t.strip_prefix("# ")) {
+            ui.add_space(6.0);
+            ui.label(RichText::new(h.replace("**", "")).strong().size(16.0).color(accent));
+        } else if let Some(b) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+            ui.add(egui::Label::new(format!("•  {}", b.replace("**", ""))).wrap());
+        } else {
+            ui.add(egui::Label::new(t.replace("**", "")).wrap());
+        }
+    }
+}
+
+impl KryptxApp {
+    pub(super) fn drawer_ui(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.label(RichText::new("{ ||| }  Kryptx").strong().size(20.0).color(p.accent));
+        ui.label(RichText::new(format!("v{VERSION} · AI reverse-engineering terminal")).small().color(p.dim));
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (page, name) in Page::ALL {
+                if page == Page::Settings || page == Page::Terms {
+                    ui.separator();
+                }
+                let sel = self.page == page;
+                let label = if page == Page::Settings && self.release.is_some() { format!("{name}  ●") } else { name.to_string() };
+                let r = ui.add_sized([ui.available_width(), 38.0], egui::SelectableLabel::new(sel, RichText::new(label).size(16.0)));
+                if r.clicked() {
+                    self.page = page;
+                    self.drawer = false;
+                }
+            }
+            ui.separator();
+            if ui.add_sized([ui.available_width(), 38.0], egui::Button::new("＋  New chat").fill(p.accent)).clicked() {
+                self.new_chat();
+                self.page = Page::Chat;
+                self.drawer = false;
+            }
+            if self.release.is_some() {
+                ui.add_space(6.0);
+                if ui.add_sized([ui.available_width(), 34.0], egui::Button::new(RichText::new("Update available").color(Color32::BLACK)).fill(p.green)).clicked() {
+                    self.page = Page::Settings;
+                    self.drawer = false;
+                }
+            }
+        });
+    }
+
+    // ---------------- Home ----------------
+    pub(super) fn page_home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let p = self.pal;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(6.0);
+            ui.label(RichText::new("{ ||| }  Kryptx").strong().size(26.0).color(p.accent));
+            ui.label(RichText::new("Decrypt Lua. Reverse engineer anything.").color(p.dim));
+            ui.add_space(10.0);
+
+            if let Some(r) = self.release.clone() {
+                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.label(RichText::new(format!("Update {} is available", r.tag)).strong().color(p.green));
+                    if ui.button("Open download page").clicked() {
+                        self.open_download();
+                    }
+                });
+                ui.add_space(8.0);
+            }
+
+            ui.horizontal_wrapped(|ui| {
+                if ui.add(egui::Button::new("＋ New chat").fill(p.accent)).clicked() {
+                    self.new_chat();
+                    self.page = Page::Chat;
+                }
+                if ui.button("Attach a file").clicked() {
+                    self.page = Page::Files;
+                }
+                if ui.button("Continue chat").clicked() {
+                    self.page = Page::Chat;
+                }
+                if ui.button("Tools").clicked() {
+                    self.page = Page::Tools;
+                }
+            });
+            ui.add_space(10.0);
+
+            egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new("Status").strong().color(p.gold));
+                let key_ok = !self.cfg.api_key.is_empty() || self.cfg.provider == "custom";
+                ui.label(format!("AI: {} · {}", self.cfg.provider, crate::util::short(&self.cfg.model, 36)));
+                ui.label(RichText::new(if key_ok { "API key: set" } else { "API key: missing - open Settings" }).color(if key_ok { p.green } else { p.red }));
+                ui.label(format!("File: {}", self.file.as_ref().map_or("none".to_string(), |f| f.display().to_string())));
+                ui.label(format!("Engine: {}", ai_bridge::runtime_name()));
+                if !self.all_files {
+                    ui.label(RichText::new("All-files access is off - APK/Lua files in /sdcard stay hidden.").color(p.gold));
+                    if ui.button("Grant access").clicked() {
+                        crate::android_perm::request_all_files_access();
+                    }
+                }
+            });
+
+            if !self.cfg.recent.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Recent files").strong().color(p.gold));
+                for r in self.cfg.recent.clone() {
+                    let name = std::path::Path::new(&r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(r.clone());
+                    if ui.link(name).on_hover_text(&r).clicked() {
+                        self.open_file(PathBuf::from(&r));
+                    }
+                }
+            }
+
+            ui.add_space(10.0);
+            ui.label(RichText::new("Try asking").strong().color(p.gold));
+            for (t, b) in self.cfg.prompts.clone().into_iter().take(3) {
+                if ui.button(t).clicked() {
+                    self.input = b;
+                    self.page = Page::Chat;
+                }
+            }
+            let _ = ctx;
+        });
+    }
+
+    // ---------------- Saved chats ----------------
+    pub(super) fn page_chats(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let list = chats::list();
+        ui.horizontal(|ui| {
+            if ui.add(egui::Button::new("＋ New chat").fill(p.accent)).clicked() {
+                self.new_chat();
+                self.page = Page::Chat;
+            }
+            if !list.is_empty() && ui.button("Delete all").clicked() {
+                chats::delete_all();
+                self.new_chat();
+            }
+        });
+        ui.separator();
+        if list.is_empty() {
+            ui.label(RichText::new("No saved chats yet. Chats are saved automatically after your first message.").color(p.dim));
+        }
+        let mut open = None;
+        let mut del = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for m in &list {
+                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let cur = m.id == self.chat_id;
+                    let title = if m.title.is_empty() { "Untitled".to_string() } else { m.title.clone() };
+                    ui.label(RichText::new(title).strong().color(if cur { p.accent } else { p.cream }));
+                    ui.label(RichText::new(format!("{}{}", chats::ago(m.updated), if cur { " · current" } else { "" })).small().color(p.dim));
+                    ui.horizontal(|ui| {
+                        if ui.button("Open").clicked() {
+                            open = Some(m.id.clone());
+                        }
+                        if ui.button("Delete").clicked() {
+                            del = Some(m.id.clone());
+                        }
+                    });
+                });
+            }
+        });
+        if let Some(id) = open {
+            if id == self.chat_id || self.load_chat(&id) {
+                self.page = Page::Chat;
+            }
+        }
+        if let Some(id) = del {
+            chats::delete(&id);
+            if id == self.chat_id {
+                self.chat_id.clear();
+                self.new_chat();
+            }
+        }
+    }
+
+    // ---------------- Files ----------------
+    pub(super) fn page_files(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        if !self.all_files {
+            ui.label(RichText::new("All files access is OFF - Android hides /sdcard, so .apk/.lua files will not show.").color(p.gold));
+            ui.horizontal_wrapped(|ui| {
+                if ui.add(egui::Button::new("Grant access").fill(p.accent)).clicked() {
+                    let ok = crate::android_perm::request_all_files_access();
+                    if !ok {
+                        self.push(Kind::Info, "open Settings > Apps > Kryptx > Permissions > Files > All files");
+                    }
+                }
+                if ui.button("I granted it").clicked() {
+                    self.all_files = crate::android_perm::has_all_files_access();
+                }
+            });
+        }
+        let private = config::data_dir().display().to_string();
+        let sandbox = config::sandbox_dir().display().to_string();
+        let output = config::export_dir().display().to_string();
+        ui.horizontal_wrapped(|ui| {
+            for (label, path) in [("Download", "/sdcard/Download"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())] {
+                if ui.button(label).clicked() {
+                    self.dir = PathBuf::from(path);
+                    self.path_edit = path.to_string();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("..").clicked() {
+                if let Some(par) = self.dir.parent() {
+                    self.dir = par.to_path_buf();
+                    self.path_edit = self.dir.display().to_string();
+                }
+            }
+            let r = ui.add(egui::TextEdit::singleline(&mut self.path_edit).desired_width(f32::INFINITY));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                let pb = PathBuf::from(self.path_edit.trim());
+                if pb.is_dir() {
+                    self.dir = pb;
+                } else if pb.is_file() {
+                    self.open_file(pb);
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search").desired_width(140.0));
+            ui.checkbox(&mut self.only_interesting, "APK/Lua/DEX/SO/ZIP");
+        });
+        ui.separator();
+        let mut go: Option<(PathBuf, bool)> = None;
+        match tools::list_dir(&self.dir) {
+            Err(e) => {
+                ui.colored_label(p.red, e);
+            }
+            Ok(list) => {
+                let q = self.fsearch.to_lowercase();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    for e in list.into_iter().filter(|e| (!self.only_interesting || e.is_dir || matches!(e.badge, "APK" | "LUA" | "DEX" | "SO" | "ZIP")) && (q.is_empty() || e.name.to_lowercase().contains(&q))) {
+                        ui.horizontal(|ui| {
+                            let col = match e.badge { "DIR" => Color32::from_rgb(0x58, 0x65, 0xF2), "LUA" => p.accent, "APK" => p.green, "SO" => p.gold, _ => p.dim };
+                            ui.label(RichText::new(format!(" {} ", e.badge)).small().strong().background_color(col).color(Color32::BLACK));
+                            if ui.link(&e.name).clicked() {
+                                go = Some((e.path.clone(), e.is_dir));
+                            }
+                        });
+                    }
+                });
+            }
+        }
+        if let Some((pb, is_dir)) = go {
+            if is_dir {
+                self.path_edit = pb.display().to_string();
+                self.dir = pb;
+            } else {
+                self.open_file(pb);
+            }
+        }
+    }
+
+    // ---------------- Outputs ----------------
+    pub(super) fn page_outputs(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let ctx = ui.ctx().clone();
+        let mut attach = None;
+        let mut del = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for (title, dir) in [("Output folder (saved results)", config::export_dir()), ("AI sandbox (files the AI wrote)", config::sandbox_dir())] {
+                ui.label(RichText::new(title).strong().color(p.gold));
+                ui.label(RichText::new(dir.display().to_string()).small().color(p.dim));
+                match tools::list_dir(&dir) {
+                    Err(e) => {
+                        ui.colored_label(p.red, e);
+                    }
+                    Ok(list) => {
+                        let files: Vec<_> = list.into_iter().filter(|e| !e.is_dir && !e.name.starts_with("session_")).collect();
+                        if files.is_empty() {
+                            ui.label(RichText::new("empty").color(p.dim));
+                        }
+                        for e in files {
+                            egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(8.0).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                let size = std::fs::metadata(&e.path).map(|m| size_label(m.len())).unwrap_or_default();
+                                ui.label(RichText::new(&e.name).strong());
+                                ui.label(RichText::new(format!("{} · {}", e.badge, size)).small().color(p.dim));
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.button("Attach").clicked() {
+                                        attach = Some(e.path.clone());
+                                    }
+                                    if ui.button("Copy path").clicked() {
+                                        ctx.copy_text(e.path.display().to_string());
+                                    }
+                                    if ui.button("Delete").clicked() {
+                                        del = Some(e.path.clone());
+                                    }
+                                });
+                            });
+                        }
+                    }
+                }
+                ui.add_space(10.0);
+            }
+        });
+        if let Some(pb) = attach {
+            self.open_file(pb);
+        }
+        if let Some(pb) = del {
+            let _ = std::fs::remove_file(pb);
+        }
+    }
+
+    // ---------------- Prompts ----------------
+    pub(super) fn page_prompts(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let mut use_idx = None;
+        let mut del_idx = None;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.label(RichText::new("Tap a prompt to put it in the chat box.").color(p.dim));
+            for (i, (t, b)) in self.cfg.prompts.iter().enumerate() {
+                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(t).strong().color(p.accent));
+                    ui.add(egui::Label::new(RichText::new(crate::util::short(b, 160)).small().color(p.dim)).wrap());
+                    ui.horizontal(|ui| {
+                        if ui.button("Use").clicked() {
+                            use_idx = Some(i);
+                        }
+                        if ui.button("Delete").clicked() {
+                            del_idx = Some(i);
+                        }
+                    });
+                });
+            }
+            ui.add_space(10.0);
+            ui.label(RichText::new("New prompt").strong().color(p.gold));
+            ui.add(egui::TextEdit::singleline(&mut self.p_title).hint_text("title").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::multiline(&mut self.p_body).hint_text("what should the AI do?").desired_rows(3).desired_width(f32::INFINITY));
+            if ui.add(egui::Button::new("Save prompt").fill(p.accent)).clicked() && !self.p_title.trim().is_empty() && !self.p_body.trim().is_empty() {
+                self.cfg.prompts.push((self.p_title.trim().to_string(), self.p_body.trim().to_string()));
+                self.p_title.clear();
+                self.p_body.clear();
+            }
+        });
+        if let Some(i) = use_idx {
+            self.input = self.cfg.prompts[i].1.clone();
+            self.page = Page::Chat;
+        }
+        if let Some(i) = del_idx {
+            self.cfg.prompts.remove(i);
+        }
+    }
+
+    // ---------------- Tools ----------------
+    pub(super) fn page_tools(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let ctx = ui.ctx().clone();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.label(RichText::new("Quick decoders - instant, offline, no AI.").color(p.dim));
+            egui::ComboBox::from_label("Operation").selected_text(calc::OPS[self.t_op].1).show_ui(ui, |ui| {
+                for (i, (_, name)) in calc::OPS.iter().enumerate() {
+                    ui.selectable_value(&mut self.t_op, i, *name);
+                }
+            });
+            ui.add(egui::TextEdit::multiline(&mut self.t_in).hint_text("input text").desired_rows(5).desired_width(f32::INFINITY).font(egui::FontId::monospace(13.0)));
+            let op = calc::OPS[self.t_op].0;
+            if matches!(op, "xor" | "rc4") {
+                ui.add(egui::TextEdit::singleline(&mut self.t_key).hint_text("key (text, or 0xHEX)").desired_width(f32::INFINITY));
+            }
+            ui.checkbox(&mut self.t_hex, "Input is hex bytes");
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new("Run").fill(p.accent)).clicked() {
+                    self.t_out = calc::run(op, &self.t_in, &self.t_key, self.t_hex);
+                }
+                if ui.button("Clear").clicked() {
+                    self.t_in.clear();
+                    self.t_out.clear();
+                }
+                if ui.button("Swap").clicked() {
+                    std::mem::swap(&mut self.t_in, &mut self.t_out);
+                }
+            });
+            if !self.t_out.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("Result").strong().color(p.gold));
+                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(8.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(egui::Label::new(RichText::new(&self.t_out).monospace().size(13.0)).wrap());
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Copy").clicked() {
+                        ctx.copy_text(self.t_out.clone());
+                    }
+                    if ui.button("Send to chat").clicked() {
+                        self.input = format!("Analyse this decoded data:\n{}", crate::util::short(&self.t_out, 1500));
+                        self.page = Page::Chat;
+                    }
+                });
+            }
+        });
+    }
+
+    // ---------------- Settings ----------------
+    pub(super) fn page_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let p = self.pal;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.label(RichText::new("Changes save automatically.").small().color(p.dim));
+
+            // --- AI ---
+            ui.add_space(6.0);
+            ui.label(RichText::new("AI").strong().size(17.0).color(p.accent));
+            let before = self.cfg.provider.clone();
+            egui::ComboBox::from_label("Provider").selected_text(self.cfg.provider.clone()).show_ui(ui, |ui| {
+                for pr in ["nvidia", "groq", "openrouter", "openai", "custom"] {
+                    ui.selectable_value(&mut self.cfg.provider, pr.to_string(), pr);
+                }
+            });
+            if self.cfg.provider != before {
+                let (e, m) = config::preset(&self.cfg.provider);
+                self.cfg.endpoint = e.into();
+                self.cfg.model = m.into();
+                self.models.clear();
+                self.model_msg.clear();
+            }
+            ui.label("Endpoint");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.endpoint).desired_width(f32::INFINITY));
+            ui.label("API key");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.api_key).password(true).hint_text("paste key").desired_width(f32::INFINITY));
+            ui.label("Model");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.model).desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                if ui.button("Load model list").clicked() {
+                    self.fetch_models(ctx);
+                }
+                ui.label(RichText::new(&self.model_msg).small().color(p.dim));
+            });
+            if !self.models.is_empty() {
+                ui.add(egui::TextEdit::singleline(&mut self.model_filter).hint_text("filter models").desired_width(f32::INFINITY));
+                let q = self.model_filter.to_lowercase();
+                egui::ScrollArea::vertical().id_salt("models").max_height(180.0).show(ui, |ui| {
+                    for m in self.models.clone().into_iter().filter(|m| q.is_empty() || m.to_lowercase().contains(&q)).take(300) {
+                        if ui.selectable_label(self.cfg.model == m, &m).clicked() {
+                            self.cfg.model = m;
+                        }
+                    }
+                });
+            }
+            ui.checkbox(&mut self.cfg.allow_install, "Let the AI install tools/packages (asks nothing else - leave off unless needed)");
+
+            // --- Appearance ---
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("Text size & theme").strong().size(17.0).color(p.accent));
+            ui.add(egui::Slider::new(&mut self.cfg.font_size, 11.0..=22.0).text("chat text size"));
+            let z = self.cfg.zoom;
+            ui.add(egui::Slider::new(&mut self.cfg.zoom, 0.7..=1.8).text("interface zoom"));
+            if (self.cfg.zoom - z).abs() > f32::EPSILON && !ui.input(|i| i.pointer.any_down()) {
+                ctx.set_zoom_factor(self.cfg.zoom);
+            }
+            if ui.input(|i| i.pointer.any_released()) {
+                ctx.set_zoom_factor(self.cfg.zoom);
+            }
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.cfg.theme, "oled".to_string(), "OLED black");
+                ui.selectable_value(&mut self.cfg.theme, "graphite".to_string(), "Graphite");
+            });
+            ui.checkbox(&mut self.cfg.auto_fit, "Auto-fit screen (status bar, navigation bar, keyboard)");
+            if !self.cfg.auto_fit {
+                ui.add(egui::Slider::new(&mut self.cfg.safe_top, 0.0..=80.0).text("top space"));
+                ui.add(egui::Slider::new(&mut self.cfg.safe_bottom, 0.0..=80.0).text("bottom space"));
+                ui.add(egui::Slider::new(&mut self.cfg.kb_lift, 0.0..=400.0).text("keyboard lift"));
+            }
+
+            // --- Permissions & storage ---
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("Permissions & storage").strong().size(17.0).color(p.accent));
+            self.all_files = crate::android_perm::has_all_files_access();
+            ui.label(RichText::new(if self.all_files { "All files access: granted" } else { "All files access: NOT granted" }).color(if self.all_files { p.green } else { p.red }));
+            if !self.all_files && ui.button("Grant all files access").clicked() {
+                crate::android_perm::request_all_files_access();
+            }
+            ui.label(RichText::new(format!("Outputs: {}", config::export_dir().display())).small().color(p.dim));
+            ui.label(RichText::new(format!("Sandbox: {}", config::sandbox_dir().display())).small().color(p.dim));
+            ui.label(RichText::new(format!("Private data: {}", config::data_dir().display())).small().color(p.dim));
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Clear sandbox").clicked() {
+                    if let Ok(rd) = std::fs::read_dir(config::sandbox_dir()) {
+                        for e in rd.flatten() {
+                            let n = e.file_name().to_string_lossy().into_owned();
+                            if !n.starts_with("session_") {
+                                let _ = if e.path().is_dir() { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) };
+                            }
+                        }
+                    }
+                }
+                if ui.button("Delete all saved chats").clicked() {
+                    chats::delete_all();
+                    self.chat_id.clear();
+                    self.new_chat();
+                }
+            });
+
+            // --- Updates ---
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("Updates").strong().size(17.0).color(p.accent));
+            ui.label(format!("Installed: v{VERSION}"));
+            ui.checkbox(&mut self.cfg.auto_update, "Check for updates when the app starts");
+            ui.label("GitHub repository (owner/name)");
+            ui.add(egui::TextEdit::singleline(&mut self.cfg.repo).desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!self.checking, egui::Button::new("Check now")).clicked() {
+                    self.check_update(ctx, true);
+                }
+                if self.checking {
+                    ui.spinner();
+                }
+            });
+            if !self.update_msg.is_empty() {
+                ui.label(RichText::new(&self.update_msg).color(if self.release.is_some() { p.green } else { p.dim }));
+            }
+            if let Some(r) = self.release.clone() {
+                if !r.notes.trim().is_empty() {
+                    ui.add(egui::Label::new(RichText::new(crate::util::short(&r.notes, 500)).small().color(p.dim)).wrap());
+                }
+                if ui.add(egui::Button::new("Open download page").fill(p.green)).clicked() {
+                    self.open_download();
+                }
+            }
+            ui.add_space(20.0);
+        });
+    }
+
+    // ---------------- Terms & Privacy ----------------
+    pub(super) fn page_terms(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        ui.horizontal(|ui| {
+            for (i, n) in ["Terms", "Privacy", "Security"].iter().enumerate() {
+                ui.selectable_value(&mut self.legal_tab, i, *n);
+            }
+        });
+        ui.separator();
+        let text = match self.legal_tab {
+            0 => legal::TERMS,
+            1 => legal::PRIVACY,
+            _ => legal::SECURITY,
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("legal").show(ui, |ui| md(ui, text, p.accent));
+    }
+
+    // ---------------- Help ----------------
+    pub(super) fn page_help(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.label(RichText::new("Getting started").strong().size(17.0).color(p.accent));
+            for (i, s) in ["Open Settings and paste an API key (NVIDIA, Groq, OpenRouter or OpenAI), or choose a custom/local endpoint.", "Open Files, allow All-files access once, and tap an APK / Lua / DEX / .so file to attach it.", "In Chat, ask what you want: \"decrypt this\", \"what does this app do?\", \"find the key\".", "Use Stop to cancel a run. Chats are saved automatically under Saved chats."].iter().enumerate() {
+                ui.add(egui::Label::new(format!("{}. {}", i + 1, s)).wrap());
+            }
+            ui.add_space(10.0);
+            egui::CollapsingHeader::new("Slash commands").default_open(true).show(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(HELP).monospace().size(12.0)).wrap());
+            });
+            egui::CollapsingHeader::new("What can the AI do?").show(ui, |ui| {
+                ui.add(egui::Label::new("It runs inside a sandbox: reads and writes files, runs the built-in Rust analysers (inspect, deobf, decrypt, strings, hex, ELF, APK), runs Python snippets, searches the web and fetches pages. Downloads and installs only happen when you allow installs in Settings.").wrap());
+            });
+            egui::CollapsingHeader::new("Lua obfuscators").show(ui, |ui| {
+                ui.add(egui::Label::new("Kryptx peels loadstring layers, decodes XOR/RC4/Base64/hex and string.char/escape tricks without running the code, and fingerprints MoonSec, IronBrew, Prometheus, Luraph and others. Virtual-machine obfuscators are identified and partly unwrapped; the AI helps with the rest.").wrap());
+            });
+            egui::CollapsingHeader::new("Files are not showing").show(ui, |ui| {
+                ui.add(egui::Label::new("Android 11+ hides /sdcard until you allow 'All files access'. Open Settings > Permissions & storage > Grant, switch it on for Kryptx, then return.").wrap());
+            });
+            egui::CollapsingHeader::new("Keyboard covers the input").show(ui, |ui| {
+                ui.add(egui::Label::new("Auto-fit handles this. If your device behaves differently, turn off Auto-fit in Settings and adjust the keyboard lift slider.").wrap());
+            });
+        });
+    }
+
+    // ---------------- About ----------------
+    pub(super) fn page_about(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.add_space(10.0);
+            ui.label(RichText::new("{ ||| }  Kryptx").strong().size(28.0).color(p.accent));
+            ui.label(format!("Version {VERSION}"));
+            ui.label(RichText::new("Lua decryption & reverse engineering with an AI agent. Written in Rust; the AI engine is bundled Python run by an embedded interpreter - nothing else to install.").color(p.dim));
+            ui.add_space(8.0);
+            ui.label(format!("Engine: {}", ai_bridge::runtime_name()));
+            ui.label(format!("Repository: github.com/{}", self.cfg.repo));
+            ui.horizontal(|ui| {
+                if ui.button("Open GitHub").clicked() {
+                    crate::android_perm::open_url(&format!("https://github.com/{}", self.cfg.repo));
+                }
+                if ui.button("Terms & Privacy").clicked() {
+                    self.page = Page::Terms;
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(RichText::new("Use only on software you own or are authorised to analyse.").small().color(p.dim));
+        });
+    }
+}

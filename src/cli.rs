@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.0.0", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.1.0", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -125,7 +125,7 @@ pub fn run(cli: Cli) -> Result<String, String> {
         Cmd::Apk { file } => apk::report(&file),
         Cmd::Ai { prompt, file } => {
             let files: Vec<PathBuf> = file.into_iter().collect();
-            ai_bridge::run_agent(&config::Config::load(), &prompt.join(" "), files.first().map(|p| p.as_path()), |c| {
+            ai_bridge::run_agent(&config::Config::load(), &prompt.join(" "), files.first().map(|p| p.as_path()), &config::sandbox_dir().join("session_cli.json"), |c| {
                 print!("{c}");
                 let _ = std::io::stdout().flush();
             })?;

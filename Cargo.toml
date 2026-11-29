@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"
@@ -17,7 +17,7 @@ path = "src/main.rs"
 default = []
 # Embeds the RustPython interpreter so Android users need no python3 / Termux.
 # Build with: cargo apk build --release --lib --features embedded-python
-embedded-python = ["dep:rustpython-vm", "dep:rustpython-stdlib", "dep:rustpython-pylib", "dep:ureq"]
+embedded-python = ["dep:rustpython-vm", "dep:rustpython-stdlib", "dep:rustpython-pylib"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -34,8 +34,8 @@ hex = "0.4"
 rustpython-vm = { version = "0.4", optional = true, default-features = false, features = ["compiler", "freeze-stdlib", "threading"] }
 rustpython-pylib = { version = "0.4", optional = true, default-features = false, features = ["freeze-stdlib"] }
 rustpython-stdlib = { version = "0.4", optional = true, default-features = false }
-# Native HTTPS used by the embedded interpreter (RustPython has no usable `ssl`)
-ureq = { version = "2", optional = true, features = ["tls"] }
+# HTTPS for update checks / model list, and for the embedded interpreter (RustPython has no usable `ssl`)
+ureq = { version = "2", features = ["tls"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.29", default-features = false, features = ["android-native-activity", "glow", "default_fonts"] }
