@@ -2,7 +2,7 @@
 //! Without this grant Android 11+ returns an empty /sdcard, so no .apk/.lua is visible.
 
 use jni::{
-    objects::{JObject, JValue},
+    objects::{JObject, JString, JValue},
     JNIEnv, JavaVM,
 };
 
@@ -82,4 +82,49 @@ pub fn insets_px() -> Option<(i32, i32, i32)> {
             }
         }
     })
+}
+
+/// Reads text from the Android clipboard (egui cannot on NativeActivity).
+pub fn clipboard_text() -> Option<String> {
+    with_env(|env, act| {
+        let name = env.new_string("clipboard")?;
+        let cm = env.call_method(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::from(&name)])?.l()?;
+        let clip = env.call_method(&cm, "getPrimaryClip", "()Landroid/content/ClipData;", &[])?.l()?;
+        if clip.is_null() {
+            return Ok(None);
+        }
+        if env.call_method(&clip, "getItemCount", "()I", &[])?.i()? < 1 {
+            return Ok(None);
+        }
+        let item = env.call_method(&clip, "getItemAt", "(I)Landroid/content/ClipData$Item;", &[JValue::Int(0)])?.l()?;
+        let cs = env.call_method(&item, "coerceToText", "(Landroid/content/Context;)Ljava/lang/CharSequence;", &[JValue::from(act)])?.l()?;
+        if cs.is_null() {
+            return Ok(None);
+        }
+        let s = env.call_method(&cs, "toString", "()Ljava/lang/String;", &[])?.l()?;
+        let s: String = env.get_string(&JString::from(s))?.into();
+        Ok(Some(s))
+    })
+    .flatten()
+}
+
+/// Puts text on the Android clipboard. Returns false if it failed.
+pub fn set_clipboard(text: &str) -> bool {
+    with_env(|env, act| {
+        let name = env.new_string("clipboard")?;
+        let cm = env.call_method(act, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::from(&name)])?.l()?;
+        let label = env.new_string("Kryptx")?;
+        let t = env.new_string(text)?;
+        let clip = env
+            .call_static_method(
+                "android/content/ClipData",
+                "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;",
+                &[JValue::from(&label), JValue::from(&t)],
+            )?
+            .l()?;
+        env.call_method(&cm, "setPrimaryClip", "(Landroid/content/ClipData;)V", &[JValue::from(&clip)])?;
+        Ok(())
+    })
+    .is_some()
 }

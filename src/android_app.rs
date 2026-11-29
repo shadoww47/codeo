@@ -11,6 +11,55 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Copy to the real Android clipboard (falls back to egui's).
+pub fn copy(ctx: &egui::Context, text: impl Into<String>) {
+    let t: String = text.into();
+    if !crate::android_perm::set_clipboard(&t) {
+        ctx.copy_text(t);
+    }
+}
+
+/// Text box with a Paste button and a long-press Paste/Copy/Clear menu.
+/// `rows <= 1` makes it single-line; `replace` overwrites instead of appending.
+pub fn field(ui: &mut egui::Ui, buf: &mut String, hint: &str, password: bool, rows: usize, replace: bool) -> egui::Response {
+    let ctx = ui.ctx().clone();
+    ui.horizontal(|ui| {
+        let w = (ui.available_width() - 74.0).max(60.0);
+        let r = if rows <= 1 {
+            ui.add(egui::TextEdit::singleline(buf).hint_text(hint).password(password).desired_width(w))
+        } else {
+            ui.add(egui::TextEdit::multiline(buf).hint_text(hint).desired_rows(rows).desired_width(w).font(FontId::monospace(13.0)))
+        };
+        let mut paste = ui.button("Paste").clicked();
+        r.context_menu(|ui| {
+            if ui.button("Paste").clicked() {
+                paste = true;
+                ui.close_menu();
+            }
+            if ui.button("Copy").clicked() {
+                copy(&ctx, buf.clone());
+                ui.close_menu();
+            }
+            if ui.button("Clear").clicked() {
+                buf.clear();
+                ui.close_menu();
+            }
+        });
+        if paste {
+            if let Some(t) = crate::android_perm::clipboard_text() {
+                let t = if rows <= 1 { t.trim().lines().next().unwrap_or("").to_string() } else { t };
+                if replace || password {
+                    *buf = t;
+                } else {
+                    buf.push_str(&t);
+                }
+            }
+        }
+        r
+    })
+    .inner
+}
+
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub bg: Color32,
@@ -138,6 +187,7 @@ pub struct KryptxApp {
     // measured insets in points: top, bottom, keyboard
     pub(crate) inset: (f32, f32, f32),
     base_h: f32,
+    run_mark: usize,
 }
 
 fn classify(l: &str) -> Kind {
@@ -189,7 +239,7 @@ impl KryptxApp {
             input_focused: false, path_edit: start.display().to_string(), dir: start, fsearch: String::new(), only_interesting: true,
             all_files: crate::android_perm::has_all_files_access(), release: None, update_msg: String::new(), checking: false, models: vec![],
             model_msg: String::new(), model_filter: String::new(), t_op: 0, t_in: String::new(), t_key: String::new(), t_hex: false,
-            t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0,
+            t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0, run_mark: 0,
         };
         let cur = app.cfg.current_chat.clone();
         if cur.is_empty() || !app.load_chat(&cur) {
@@ -309,6 +359,8 @@ impl KryptxApp {
                     }
                     if let Some(e) = err {
                         self.push(Kind::Error, &format!("! {e}"));
+                    } else if self.lines.len() <= self.run_mark {
+                        self.push(Kind::Error, "! The AI returned nothing. Check API key, model and endpoint in Settings > AI > Test connection.");
                     }
                     self.busy = false;
                     self.persist();
@@ -402,6 +454,16 @@ impl KryptxApp {
                     _ => "try /inspect or /hex",
                 };
                 self.push(Kind::Info, hint);
+                let mut p = p;
+                if self.cfg.sandbox_copy && size < 300 << 20 && !p.starts_with(config::sandbox_dir()) {
+                    let dir = config::sandbox_dir().join("inputs");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let dest = dir.join(p.file_name().unwrap_or_default());
+                    if std::fs::copy(&p, &dest).is_ok() {
+                        self.push(Kind::Info, &format!("copied into app sandbox: {}", dest.display()));
+                        p = dest;
+                    }
+                }
                 let s = p.display().to_string();
                 self.cfg.recent.retain(|r| r != &s);
                 self.cfg.recent.insert(0, s);
@@ -435,6 +497,7 @@ impl KryptxApp {
         }
         self.busy = true;
         self.transcript.clear();
+        self.run_mark = self.lines.len();
         self.page = Page::Chat;
         let session = chats::session_path(&self.chat_id);
         let (cfg, file, tx, ctx, g) = (self.cfg.clone(), self.file.clone(), self.tx.clone(), ctx.clone(), self.gen);
@@ -541,7 +604,7 @@ impl KryptxApp {
                     Err(e) => self.push(Kind::Error, &format!("! {e}")),
                 }
             }
-            "copy" => { ctx.copy_text(self.transcript.clone()); self.push(Kind::Info, "copied last output"); }
+            "copy" => { copy(ctx, self.transcript.clone()); self.push(Kind::Info, "copied last output"); }
             "provider" => match rest.first() {
                 Some(p) => {
                     let (e, m) = config::preset(p);
@@ -609,6 +672,9 @@ impl KryptxApp {
                 // keyboard height already includes the navigation bar
                 (t.max(8.0), b.max(8.0), (k - b).max(0.0))
             };
+        } else {
+            // insets unavailable: fall back to the manual values
+            self.inset = (self.cfg.safe_top, self.cfg.safe_bottom, if self.input_focused { self.cfg.kb_lift } else { 0.0 });
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
@@ -637,7 +703,7 @@ impl KryptxApp {
                             ui.label(RichText::new(if lang.is_empty() { "code" } else { lang.as_str() }).small().color(p.dim));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.small_button("Copy").clicked() {
-                                    ctx.copy_text(body.clone());
+                                    copy(&ctx, body.clone());
                                 }
                             });
                         });
@@ -686,7 +752,7 @@ impl KryptxApp {
         let text = l.text.clone();
         r.context_menu(|ui| {
             if ui.button("Copy line").clicked() {
-                ctx.copy_text(text.clone());
+                copy(ctx, text.clone());
                 ui.close_menu();
             }
         });
@@ -704,9 +770,30 @@ impl KryptxApp {
         });
         ui.horizontal(|ui| {
             ui.label(RichText::new(">").monospace().size(16.0).strong().color(p.accent));
-            let w = (ui.available_width() - 70.0).max(80.0);
+            let w = (ui.available_width() - 140.0).max(80.0);
             let r = ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
             self.input_focused = r.has_focus();
+            let mut paste = ui.button("Paste").clicked();
+            let ctx2 = ui.ctx().clone();
+            r.context_menu(|ui| {
+                if ui.button("Paste").clicked() {
+                    paste = true;
+                    ui.close_menu();
+                }
+                if ui.button("Copy").clicked() {
+                    copy(&ctx2, self.input.clone());
+                    ui.close_menu();
+                }
+                if ui.button("Clear").clicked() {
+                    self.input.clear();
+                    ui.close_menu();
+                }
+            });
+            if paste {
+                if let Some(t) = crate::android_perm::clipboard_text() {
+                    self.input.push_str(t.trim());
+                }
+            }
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 submit = true;
                 r.request_focus();

@@ -25,6 +25,7 @@ pub struct Config {
     pub model: String,
     pub api_key: String,
     pub allow_install: bool,
+    pub sandbox_copy: bool,
 }
 
 impl Default for Config {
@@ -49,6 +50,7 @@ impl Default for Config {
             model: model.into(),
             api_key: String::new(),
             allow_install: false,
+            sandbox_copy: true,
         }
     }
 }

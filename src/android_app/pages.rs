@@ -1,6 +1,6 @@
 //! Drawer menu and the non-chat pages of Kryptx.
 
-use super::{KryptxApp, Kind, Page, HELP, VERSION};
+use super::{field, KryptxApp, Kind, Page, HELP, VERSION};
 use crate::{ai_bridge, calc, chats, config, legal, tools};
 use egui::{Color32, RichText};
 use std::path::PathBuf;
@@ -214,7 +214,7 @@ impl KryptxApp {
         let sandbox = config::sandbox_dir().display().to_string();
         let output = config::export_dir().display().to_string();
         ui.horizontal_wrapped(|ui| {
-            for (label, path) in [("Download", "/sdcard/Download"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())] {
+            for (label, path) in [("Download", "/sdcard/Download"), ("Documents", "/sdcard/Documents"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())] {
                 if ui.button(label).clicked() {
                     self.dir = PathBuf::from(path);
                     self.path_edit = path.to_string();
@@ -228,7 +228,7 @@ impl KryptxApp {
                     self.path_edit = self.dir.display().to_string();
                 }
             }
-            let r = ui.add(egui::TextEdit::singleline(&mut self.path_edit).desired_width(f32::INFINITY));
+            let r = field(ui, &mut self.path_edit, "path", false, 1, true);
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 let pb = PathBuf::from(self.path_edit.trim());
                 if pb.is_dir() {
@@ -238,6 +238,20 @@ impl KryptxApp {
                 }
             }
         });
+        if ui.add(egui::Button::new("Paste code as a file")).on_hover_text("Saves the clipboard text as a .lua file in the app sandbox and attaches it").clicked() {
+            match crate::android_perm::clipboard_text() {
+                Some(t) if !t.trim().is_empty() => {
+                    let dir = config::sandbox_dir().join("inputs");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let dest = dir.join(format!("pasted_{}.lua", chats::now()));
+                    match std::fs::write(&dest, t) {
+                        Ok(_) => self.open_file(dest),
+                        Err(e) => self.push(Kind::Error, &format!("! {e}")),
+                    }
+                }
+                _ => self.push(Kind::Error, "! clipboard is empty"),
+            }
+        }
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search").desired_width(140.0));
             ui.checkbox(&mut self.only_interesting, "APK/Lua/DEX/SO/ZIP");
@@ -250,6 +264,14 @@ impl KryptxApp {
             }
             Ok(list) => {
                 let q = self.fsearch.to_lowercase();
+                let shown = list.iter().filter(|e| (!self.only_interesting || e.is_dir || matches!(e.badge, "APK" | "LUA" | "DEX" | "SO" | "ZIP")) && (q.is_empty() || e.name.to_lowercase().contains(&q))).count();
+                if shown == 0 {
+                    let msg = if list.is_empty() { "This folder is empty or Android hides it. Grant All files access, or use 'Paste code as a file'." } else { "No APK/Lua/DEX/SO/ZIP files here. Untick the filter to see everything." };
+                    ui.label(RichText::new(msg).color(p.gold));
+                    if !list.is_empty() && self.only_interesting && ui.button("Show all files").clicked() {
+                        self.only_interesting = false;
+                    }
+                }
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     for e in list.into_iter().filter(|e| (!self.only_interesting || e.is_dir || matches!(e.badge, "APK" | "LUA" | "DEX" | "SO" | "ZIP")) && (q.is_empty() || e.name.to_lowercase().contains(&q))) {
                         ui.horizontal(|ui| {
@@ -303,7 +325,7 @@ impl KryptxApp {
                                         attach = Some(e.path.clone());
                                     }
                                     if ui.button("Copy path").clicked() {
-                                        ctx.copy_text(e.path.display().to_string());
+                                        super::copy(&ctx, e.path.display().to_string());
                                     }
                                     if ui.button("Delete").clicked() {
                                         del = Some(e.path.clone());
@@ -348,8 +370,8 @@ impl KryptxApp {
             }
             ui.add_space(10.0);
             ui.label(RichText::new("New prompt").strong().color(p.gold));
-            ui.add(egui::TextEdit::singleline(&mut self.p_title).hint_text("title").desired_width(f32::INFINITY));
-            ui.add(egui::TextEdit::multiline(&mut self.p_body).hint_text("what should the AI do?").desired_rows(3).desired_width(f32::INFINITY));
+            field(ui, &mut self.p_title, "title", false, 1, true);
+            field(ui, &mut self.p_body, "what should the AI do?", false, 3, false);
             if ui.add(egui::Button::new("Save prompt").fill(p.accent)).clicked() && !self.p_title.trim().is_empty() && !self.p_body.trim().is_empty() {
                 self.cfg.prompts.push((self.p_title.trim().to_string(), self.p_body.trim().to_string()));
                 self.p_title.clear();
@@ -376,10 +398,10 @@ impl KryptxApp {
                     ui.selectable_value(&mut self.t_op, i, *name);
                 }
             });
-            ui.add(egui::TextEdit::multiline(&mut self.t_in).hint_text("input text").desired_rows(5).desired_width(f32::INFINITY).font(egui::FontId::monospace(13.0)));
+            field(ui, &mut self.t_in, "input text (paste here)", false, 5, false);
             let op = calc::OPS[self.t_op].0;
             if matches!(op, "xor" | "rc4") {
-                ui.add(egui::TextEdit::singleline(&mut self.t_key).hint_text("key (text, or 0xHEX)").desired_width(f32::INFINITY));
+                field(ui, &mut self.t_key, "key (text, or 0xHEX)", false, 1, true);
             }
             ui.checkbox(&mut self.t_hex, "Input is hex bytes");
             ui.horizontal(|ui| {
@@ -403,7 +425,7 @@ impl KryptxApp {
                 });
                 ui.horizontal(|ui| {
                     if ui.button("Copy").clicked() {
-                        ctx.copy_text(self.t_out.clone());
+                        super::copy(&ctx, self.t_out.clone());
                     }
                     if ui.button("Send to chat").clicked() {
                         self.input = format!("Analyse this decoded data:\n{}", crate::util::short(&self.t_out, 1500));
@@ -437,13 +459,14 @@ impl KryptxApp {
                 self.model_msg.clear();
             }
             ui.label("Endpoint");
-            ui.add(egui::TextEdit::singleline(&mut self.cfg.endpoint).desired_width(f32::INFINITY));
+            field(ui, &mut self.cfg.endpoint, "https://…", false, 1, true);
             ui.label("API key");
-            ui.add(egui::TextEdit::singleline(&mut self.cfg.api_key).password(true).hint_text("paste key").desired_width(f32::INFINITY));
+            field(ui, &mut self.cfg.api_key, "paste API key", false, 1, true);
+            ui.label(RichText::new(if self.cfg.api_key.is_empty() { "No key saved".to_string() } else { format!("Key saved in app storage ({} chars)", self.cfg.api_key.len()) }).small().color(p.dim));
             ui.label("Model");
-            ui.add(egui::TextEdit::singleline(&mut self.cfg.model).desired_width(f32::INFINITY));
+            field(ui, &mut self.cfg.model, "model id", false, 1, true);
             ui.horizontal(|ui| {
-                if ui.button("Load model list").clicked() {
+                if ui.button("Test connection / load models").clicked() {
                     self.fetch_models(ctx);
                 }
                 ui.label(RichText::new(&self.model_msg).small().color(p.dim));
@@ -459,6 +482,7 @@ impl KryptxApp {
                     }
                 });
             }
+            ui.checkbox(&mut self.cfg.sandbox_copy, "Copy attached files into the app sandbox (works even without storage access)");
             ui.checkbox(&mut self.cfg.allow_install, "Let the AI install tools/packages (asks nothing else - leave off unless needed)");
 
             // --- Appearance ---
@@ -522,7 +546,7 @@ impl KryptxApp {
             ui.label(format!("Installed: v{VERSION}"));
             ui.checkbox(&mut self.cfg.auto_update, "Check for updates when the app starts");
             ui.label("GitHub repository (owner/name)");
-            ui.add(egui::TextEdit::singleline(&mut self.cfg.repo).desired_width(f32::INFINITY));
+            field(ui, &mut self.cfg.repo, "owner/name", false, 1, true);
             ui.horizontal(|ui| {
                 if ui.add_enabled(!self.checking, egui::Button::new("Check now")).clicked() {
                     self.check_update(ctx, true);
