@@ -3,7 +3,7 @@
 
 use crate::config::{self, Config};
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -14,19 +14,19 @@ pub fn cancel() {
     crate::python_rt::cancel();
 }
 
-fn engine_args(cfg: &Config, prompt: &str, file: Option<&Path>, session: &Path) -> Vec<String> {
+fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), cfg.provider.clone(), "-e".into(), cfg.endpoint.clone(), "-m".into(), cfg.model.clone()];
     if !cfg.api_key.is_empty() {
         a.extend(["-k".into(), cfg.api_key.clone()]);
     }
-    if let Some(f) = file {
+    for f in files.iter().take(40) {
         a.extend(["-f".into(), f.display().to_string()]);
     }
     a.extend(["--agent".into(), "--sandbox".into(), config::sandbox_dir().display().to_string(), "--session".into(), session.display().to_string()]);
     if cfg.allow_install {
         a.push("--allow-install".into());
     }
-    a.extend(["--timeout".into(), cfg.timeout_secs.to_string(), "--max-tokens".into(), cfg.max_tokens.to_string(), "--retries".into(), cfg.retries.to_string()]);
+    a.extend(["--timeout".into(), cfg.timeout_secs.to_string(), "--max-tokens".into(), cfg.max_tokens.to_string(), "--retries".into(), cfg.retries.to_string(), "--max-steps".into(), cfg.max_steps.clamp(4, 60).to_string()]);
     if !cfg.fallback_model.trim().is_empty() {
         a.extend(["--fallback".into(), cfg.fallback_model.trim().to_string()]);
     }
@@ -55,14 +55,14 @@ pub fn runtime_name() -> &'static str {
     }
 }
 
-pub fn run_agent<F>(cfg: &Config, prompt: &str, file: Option<&Path>, session: &Path, on_out: F) -> Result<(), String>
+pub fn run_agent<F>(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path, on_out: F) -> Result<(), String>
 where
     F: Fn(String) + Send + Sync + 'static,
 {
     if prompt.trim().is_empty() {
         return Err("empty prompt".into());
     }
-    let args = engine_args(cfg, prompt, file, session);
+    let args = engine_args(cfg, prompt, files, session);
     let sink: Arc<dyn Fn(String) + Send + Sync> = Arc::new(on_out);
     #[cfg(feature = "embedded-python")]
     {
@@ -74,7 +74,7 @@ where
         let script = config::data_dir().join("ai_engine.py");
         std::fs::write(&script, ENGINE).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(py);
-        cmd.arg("-u").arg(&script).args(&args).env("KRYPTX_SANDBOX", config::sandbox_dir()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.arg("-u").arg(&script).args(&args).env("KRYPTX_SANDBOX", config::sandbox_dir()).env("KRYPTX_USAGE", "1").stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Ok(exe) = std::env::current_exe() {
             cmd.env("KRYPTX_BIN", exe);
         }
@@ -127,9 +127,9 @@ mod t {
     fn args_are_agent_with_session() {
         let mut c = Config::default();
         c.allow_install = true;
-        let a = engine_args(&c, "go", Some(Path::new("/x/a.lua")), Path::new("/s/session.json"));
+        let a = engine_args(&c, "go", &[PathBuf::from("/x/a.lua"), PathBuf::from("/x/b.lua")], Path::new("/s/session.json"));
         assert!(a.contains(&"--agent".to_string()) && a.contains(&"--session".to_string()) && a.contains(&"--allow-install".to_string()));
-        assert!(a.windows(2).any(|w| w[0] == "-f" && w[1] == "/x/a.lua"));
+        assert!(a.windows(2).any(|w| w[0] == "-f" && w[1] == "/x/a.lua") && a.windows(2).any(|w| w[0] == "-f" && w[1] == "/x/b.lua"));
         assert_eq!(a.last().unwrap(), "go");
     }
 }

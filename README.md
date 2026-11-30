@@ -43,3 +43,16 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 ## v1.3 highlights
 - **Hooked Lua runner** (`/run`, CLI `kryptx run file.lua`): real Lua 5.4 (vendored C source, cargo feature `lua-runner`), sandboxed, time + memory limits, captures every `loadstring` layer and traces URL / API calls - built for MoonSec, IronBrew, Prometheus, Luraph loaders. The AI's `lua_hook` action uses it automatically.
 - **Compare page** (`/diff`): line diff of original vs deobfuscated output.
+
+
+## v1.4 highlights
+- **Auto-try**: network/API errors, empty or cut-off replies, silent connection drops, the step limit and app-closed-mid-run are retried / continued automatically (Settings > Auto-try).
+- **Usage page**: estimated tokens, requests, time and cost; daily / monthly / per-chat limits (warn at 80%, stop at 100%); meter in the Chat header.
+- **Termux-style copy & paste**: line-range select mode, Copy last, extra keys row (/ - _ | ~ .), command history (Prev / Next), Paste everywhere.
+
+
+## v1.5 highlights
+- **Multi-file chats**: `+` on any file, *Attach whole folder*, `/attach`, `/detach`; the AI sees every attached file.
+- **Search across files** (`/search`, `kryptx search`): text or `--hex` bytes through folders and inside APK/ZIP entries.
+- **Reports** (`/report [--run]`, `kryptx report`): one Markdown file per attached file (hashes, analysis, recovered source, strings).
+- **Export**: *Zip all outputs*, *Copy to Download*, `/bundle`; **Share** text of answers, selections and text outputs through the Android share sheet.

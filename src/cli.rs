@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.3.1", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.5.0", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -59,6 +59,29 @@ pub enum Cmd {
         file: PathBuf,
         #[arg(long, default_value_t = 10)]
         secs: u64,
+    },
+    /// Search text (or --hex bytes) across files, folders and inside APK/ZIP archives
+    Search {
+        query: String,
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        hex: bool,
+        #[arg(long, default_value_t = 200)]
+        max: usize,
+    },
+    /// Write a Markdown report (<name>.report.md) for a file
+    Report {
+        file: PathBuf,
+        /// also run the hooked Lua runner and include its trace
+        #[arg(long)]
+        run: bool,
+    },
+    /// Zip the output folder (--sandbox adds the AI sandbox) or copy it to Download (--copy)
+    Bundle {
+        #[arg(long)]
+        sandbox: bool,
+        #[arg(long)]
+        copy: bool,
     },
     /// Native ELF report (.so): hardening, JNI exports, imports
     Elf { file: PathBuf },
@@ -140,13 +163,26 @@ pub fn run(cli: Cli) -> Result<String, String> {
             }
             Ok(s.trim_end().to_string())
         }
+        Cmd::Search { query, paths, hex, max } => {
+            let roots = if paths.is_empty() { vec![config::sandbox_dir()] } else { paths };
+            Ok(crate::search::render(&crate::search::run(&roots, &query, hex, max), &query))
+        }
+        Cmd::Report { file, run } => {
+            let md = crate::report::build(&file, run)?;
+            let p = write_out(&file, ".report.md", md.as_bytes())?;
+            Ok(format!("report: {} lines\nwrote {} ({} bytes)", md.lines().count(), p.display(), md.len()))
+        }
+        Cmd::Bundle { sandbox, copy } => crate::bundle::run(sandbox, copy),
         Cmd::Strings { file, min } => Ok(binfo::strings_report(&util::read_file(&file)?, min, 300)),
         Cmd::Hex { file, offset, len } => Ok(binfo::hexdump(&util::read_file(&file)?, offset, len)),
         Cmd::Elf { file } => native::elf_report(&util::read_file(&file)?),
         Cmd::Apk { file } => apk::report(&file),
         Cmd::Ai { prompt, file } => {
             let files: Vec<PathBuf> = file.into_iter().collect();
-            ai_bridge::run_agent(&config::Config::load(), &prompt.join(" "), files.first().map(|p| p.as_path()), &config::sandbox_dir().join("session_cli.json"), |c| {
+            ai_bridge::run_agent(&config::Config::load(), &prompt.join(" "), &files, &config::sandbox_dir().join("session_cli.json"), |c| {
+                if c.starts_with('\u{5}') {
+                    return;
+                }
                 print!("{c}");
                 let _ = std::io::stdout().flush();
             })?;

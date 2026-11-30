@@ -1,7 +1,7 @@
 //! Drawer menu and the non-chat pages of Kryptx.
 
 use super::{field, KryptxApp, Kind, Page, HELP, VERSION};
-use crate::{ai_bridge, calc, chats, config, diff, legal, tools};
+use crate::{ai_bridge, calc, chats, config, diff, legal, tools, usage};
 use egui::{Color32, RichText};
 use std::path::PathBuf;
 
@@ -107,7 +107,7 @@ impl KryptxApp {
                 let key_ok = !self.cfg.api_key.is_empty() || self.cfg.provider == "custom";
                 ui.label(format!("AI: {} · {}", self.cfg.provider, crate::util::short(&self.cfg.model, 36)));
                 ui.label(RichText::new(if key_ok { "API key: set" } else { "API key: missing - open Settings" }).color(if key_ok { p.green } else { p.red }));
-                ui.label(format!("File: {}", self.file.as_ref().map_or("none".to_string(), |f| f.display().to_string())));
+                ui.label(format!("Files: {}", match (self.file.as_ref(), self.extra.len()) { (None, _) => "none".to_string(), (Some(f), 0) => f.display().to_string(), (Some(f), n) => format!("{} +{n} more", f.display()) }));
                 ui.label(format!("Engine: {}", ai_bridge::runtime_name()));
                 if !self.all_files {
                     ui.label(RichText::new("All-files access is off - APK/Lua files in /sdcard stay hidden.").color(p.gold));
@@ -117,6 +117,22 @@ impl KryptxApp {
                 }
             });
 
+            {
+                let d = self.usage.day(&usage::today());
+                ui.add_space(8.0);
+                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Usage today").strong().color(p.gold));
+                    ui.label(format!("{} tokens · {} requests", usage::human(d.tokens()), d.reqs));
+                    if self.cfg.lim_day_tokens > 0 {
+                        let f = (d.tokens() as f32 / self.cfg.lim_day_tokens as f32).min(1.0);
+                        ui.add(egui::ProgressBar::new(f).fill(if f >= 0.8 { p.gold } else { p.green }).text(format!("{} / {}", usage::human(d.tokens()), usage::human(self.cfg.lim_day_tokens))));
+                    }
+                    if ui.small_button("Open usage").clicked() {
+                        self.page = Page::Usage;
+                    }
+                });
+            }
             if !self.cfg.recent.is_empty() {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Recent files").strong().color(p.gold));
@@ -253,6 +269,15 @@ impl KryptxApp {
                 }
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Attach whole folder").on_hover_text("adds every APK/Lua/DEX/SO/ZIP here").clicked() {
+                let d = self.dir.clone();
+                self.attach_folder(&d);
+            }
+            if !self.attached().is_empty() && ui.button(format!("Detach all ({})", self.attached().len())).clicked() {
+                self.detach_all();
+            }
+        });
         if ui.add(egui::Button::new("Paste code as a file")).on_hover_text("Saves the clipboard text as a .lua file in the app sandbox and attaches it").clicked() {
             match crate::android_perm::clipboard_text() {
                 Some(t) if !t.trim().is_empty() => {
@@ -273,6 +298,7 @@ impl KryptxApp {
         });
         ui.separator();
         let mut go: Option<(PathBuf, bool)> = None;
+        let mut add: Option<PathBuf> = None;
         match tools::list_dir(&self.dir) {
             Err(e) => {
                 ui.colored_label(p.red, e);
@@ -295,10 +321,16 @@ impl KryptxApp {
                             if ui.link(&e.name).clicked() {
                                 go = Some((e.path.clone(), e.is_dir));
                             }
+                            if !e.is_dir && ui.small_button("+").on_hover_text("add to this chat (multi-file)").clicked() {
+                                add = Some(e.path.clone());
+                            }
                         });
                     }
                 });
             }
+        }
+        if let Some(pb) = add {
+            self.add_file(pb);
         }
         if let Some((pb, is_dir)) = go {
             if is_dir {
@@ -318,6 +350,19 @@ impl KryptxApp {
         let mut del = None;
         let mut set_a: Option<PathBuf> = None;
         let mut set_b: Option<PathBuf> = None;
+        let mut share_p: Option<PathBuf> = None;
+        let mut job: Option<Vec<String>> = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(egui::Button::new("Zip all outputs").fill(p.accent)).clicked() {
+                job = Some(vec!["bundle".into()]);
+            }
+            if ui.button("Copy to Download").clicked() {
+                job = Some(vec!["bundle".into(), "--copy".into()]);
+            }
+            if ui.button("Zip + AI sandbox").clicked() {
+                job = Some(vec!["bundle".into(), "--sandbox".into()]);
+            }
+        });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for (title, dir) in [("Output folder (saved results)", config::export_dir()), ("AI sandbox (files the AI wrote)", config::sandbox_dir())] {
                 ui.label(RichText::new(title).strong().color(p.gold));
@@ -341,6 +386,9 @@ impl KryptxApp {
                                     if ui.button("Attach").clicked() {
                                         attach = Some(e.path.clone());
                                     }
+                                    if ui.button("Share text").clicked() {
+                                        share_p = Some(e.path.clone());
+                                    }
                                     if ui.button("Compare A").clicked() {
                                         set_a = Some(e.path.clone());
                                     }
@@ -361,6 +409,20 @@ impl KryptxApp {
                 ui.add_space(10.0);
             }
         });
+        if let Some(a) = job {
+            self.page = Page::Chat;
+            self.run_local_pub(ui.ctx(), a);
+        }
+        if let Some(pb) = share_p {
+            match std::fs::read(&pb) {
+                Ok(b) if crate::util::printable_ratio(&b[..b.len().min(4096)]) > 0.85 => {
+                    let t = String::from_utf8_lossy(&b).into_owned();
+                    self.share(&t);
+                }
+                Ok(_) => self.push(Kind::Error, "! only text files can be shared as text; use Copy to Download and share the file from your file manager"),
+                Err(e) => self.push(Kind::Error, &format!("! {e}")),
+            }
+        }
         if let Some(pb) = set_a {
             self.cmp_a = pb.display().to_string();
             self.page = Page::Compare;
@@ -442,6 +504,90 @@ impl KryptxApp {
                 let shown: String = text.chars().take(400).collect();
                 ui.add(egui::Label::new(RichText::new(format!("{prefix}{shown}")).monospace().size(12.0).color(col).background_color(bg)).extend());
             }
+        });
+    }
+
+    // ---------------- Usage ----------------
+    pub(super) fn page_usage(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let today = usage::today();
+        let d = self.usage.day(&today);
+        let month = self.usage.sum(&today[..7]);
+        let all = self.usage.sum("");
+        let price = self.cfg.price_per_m as f64;
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.label(RichText::new("Token counts are estimates (about 4 characters per token). Your provider's dashboard has the exact numbers.").small().color(p.dim));
+            ui.add_space(6.0);
+            for (title, u) in [("Today", d.clone()), ("This month", month.clone()), ("All time", all)] {
+                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new(title).strong().color(p.gold));
+                    ui.label(format!("{} tokens  ({} in · {} out)", usage::human(u.tokens()), usage::human(u.tok_in), usage::human(u.tok_out)));
+                    ui.label(format!("{} requests · {}m {}s working", u.reqs, u.secs / 60, u.secs % 60));
+                    if price > 0.0 {
+                        ui.label(RichText::new(format!("≈ ${:.4} at ${price}/1M tokens", u.tokens() as f64 / 1e6 * price)).color(p.dim));
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            ui.label(format!("This chat: {} tokens", usage::human(self.usage.chat_tokens(&self.chat_id))));
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(RichText::new("Limits (0 = no limit)").strong().size(17.0).color(p.accent));
+            ui.label(RichText::new("Warns at 80% and stops the AI at 100%.").small().color(p.dim));
+            ui.horizontal(|ui| {
+                ui.label("Daily tokens");
+                ui.add(egui::DragValue::new(&mut self.cfg.lim_day_tokens).speed(1000.0).range(0..=2_000_000_000u64));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Daily requests");
+                ui.add(egui::DragValue::new(&mut self.cfg.lim_day_reqs).speed(1.0).range(0..=100_000u32));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Monthly tokens");
+                ui.add(egui::DragValue::new(&mut self.cfg.lim_month_tokens).speed(5000.0).range(0..=2_000_000_000u64));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Per-chat tokens");
+                ui.add(egui::DragValue::new(&mut self.cfg.lim_chat_tokens).speed(1000.0).range(0..=2_000_000_000u64));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Price per 1M tokens ($)");
+                ui.add(egui::DragValue::new(&mut self.cfg.price_per_m).speed(0.05).range(0.0..=1000.0));
+            });
+            for (label, used, lim) in self.limits() {
+                let f = (used as f32 / lim as f32).min(1.0);
+                ui.add(egui::ProgressBar::new(f).fill(if f >= 1.0 { p.red } else if f >= 0.8 { p.gold } else { p.green }).text(format!("{label}: {} / {}", usage::human(used), usage::human(lim))));
+            }
+            ui.horizontal_wrapped(|ui| {
+                if self.override_day == today {
+                    ui.label(RichText::new("Limits are allowed for today.").color(p.gold));
+                } else if ui.button("Allow anyway for today").clicked() {
+                    self.override_day = today.clone();
+                }
+                if ui.button("Reset today").clicked() {
+                    self.usage.days.remove(&today);
+                    self.usage.save();
+                }
+                if ui.button("Clear all usage").clicked() {
+                    self.usage = usage::Usage::default();
+                    self.usage.save();
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(RichText::new("Last 14 days").strong().size(17.0).color(p.accent));
+            let rows: Vec<(String, u64)> = self.usage.days.iter().rev().take(14).map(|(k, v)| (k.clone(), v.tokens())).collect();
+            let max = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
+            if rows.is_empty() {
+                ui.label(RichText::new("No usage recorded yet.").color(p.dim));
+            }
+            for (k, t) in rows {
+                ui.add(egui::ProgressBar::new(t as f32 / max as f32).fill(p.accent).text(format!("{k}   {}", usage::human(t))));
+            }
+            ui.add_space(20.0);
         });
     }
 
@@ -620,6 +766,18 @@ impl KryptxApp {
                 ui.add(egui::Slider::new(&mut self.cfg.kb_lift, 0.0..=400.0).text("keyboard lift"));
             }
 
+            // --- Auto-try ---
+            ui.add_space(10.0);
+            ui.separator();
+            ui.label(RichText::new("Auto-try").strong().size(17.0).color(p.accent));
+            ui.checkbox(&mut self.cfg.auto_try, "Try again automatically when a run fails or stops");
+            ui.add(egui::Slider::new(&mut self.cfg.auto_tries, 0..=10).text("tries per request"));
+            ui.add(egui::Slider::new(&mut self.cfg.auto_pause, 1..=60).text("first pause (s), doubles each try"));
+            ui.add(egui::Slider::new(&mut self.cfg.max_steps, 6..=40).text("agent steps per run"));
+            ui.add(egui::Slider::new(&mut self.cfg.auto_steps_times, 0..=6).text("auto-continue when steps run out (times)"));
+            ui.checkbox(&mut self.cfg.auto_resume, "Resume automatically after the app was closed or slept during a run");
+            ui.label(RichText::new("Covers network/API errors, empty or cut-off replies, the step limit and silent connection drops. Stop cancels a pending try.").small().color(p.dim));
+
             // --- Permissions & storage ---
             ui.add_space(10.0);
             ui.separator();
@@ -715,6 +873,12 @@ impl KryptxApp {
             });
             egui::CollapsingHeader::new("YOLO and Thinking modes").show(ui, |ui| {
                 ui.add(egui::Label::new("Both are ON by default. Thinking shows the AI's reasoning and a one-line thought before each step. YOLO lets the AI download, install and run its own scripts without asking; it still cannot leave the app sandbox. Toggle with /yolo and /thinking or in Settings > AI > Behaviour.").wrap());
+            });
+            egui::CollapsingHeader::new("Auto-try and usage limits").show(ui, |ui| {
+                ui.add(egui::Label::new("When the AI fails (network drop, rate limit, empty or cut-off reply, no response, step limit) Kryptx tries again with growing pauses and continues from where it stopped. Stop cancels it. Settings > Auto-try sets how many tries. The Usage page shows estimated tokens, requests and time, and can warn at 80% and stop at 100% of daily, monthly or per-chat limits.").wrap());
+            });
+            egui::CollapsingHeader::new("Copy and paste (Termux style)").show(ui, |ui| {
+                ui.add(egui::Label::new("Select: tap Select, tap the first line, then the last line, then Copy. Or long-press a message and choose 'Select from here'. Copy last copies the latest answer; code blocks have their own Copy. Every text box has a Paste button and a long-press Paste/Copy/Clear menu. Prev / Next recall earlier commands, and the / - _ | ~ keys sit above the input.").wrap());
             });
             egui::CollapsingHeader::new("Slow or failing AI").show(ui, |ui| {
                 ui.add(egui::Label::new("Replies stream live. On errors Kryptx retries automatically and can switch to a fallback model. Set the wait time, reply length, retries and fallback model in Settings > AI > Behaviour. Large models can be slow - try a smaller one.").wrap());

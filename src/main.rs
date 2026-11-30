@@ -80,7 +80,10 @@ fn interactive(first: Option<PathBuf>) {
             _ => {
                 let cfg = config::Config::load();
                 let session = config::sandbox_dir().join("session_cli.json");
-                if let Err(e) = ai_bridge::run_agent(&cfg, line, file.as_deref(), &session, |c| {
+                if let Err(e) = ai_bridge::run_agent(&cfg, line, &file.iter().cloned().collect::<Vec<_>>(), &session, |c| {
+                    if c.starts_with('\u{5}') {
+                        return;
+                    }
                     print!("{c}");
                     let _ = io::stdout().flush();
                 }) {

@@ -336,7 +336,7 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
      inspect <f>   auto-detects Lua/APK/DEX/ELF/other and reports
      deobf <f>     peel loadstring layers + decrypt + deobfuscate Lua -> writes <f>.deobf.lua
      decrypt <f> --auto | --method xor|rc4|xor-b64|rc4-b64 --key K     encrypt <f> --method xor|rc4 --key K
-     strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>      run <f> --secs 10 (same as lua_hook)
+     strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>      run <f> --secs 10 (same as lua_hook)      search <query> <paths...> [--hex] [--max 200] (text/bytes across files, folders, inside APK/ZIP)      report <f> (Markdown report)      bundle [--sandbox] [--copy]
 {"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}  {"action":"list_files"}
 {"action":"grep","name":"x.lua","pattern":"loadstring|http"}
 {"action":"run_python","name":"x.py"}                    run a script you wrote (inside the sandbox)
@@ -543,6 +543,10 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         if _cancelled():
             log.write("! stopped\n")
             break
+        # usage mark for the app (estimated tokens: ~4 chars each)
+        if kryptx_native or os.environ.get("KRYPTX_USAGE"):
+            tin = sum(len(str(m.get("content", ""))) for m in msgs) // 4
+            log.write("\x05%d %d\x03\n" % (tin, (len(reply) + len(reasoning)) // 4))
         if cfg.thinking and reasoning.strip():
             for ln in [x for x in reasoning.strip().splitlines() if x.strip()][:3]:
                 log.write("~ %s\n" % ln.strip()[:160])

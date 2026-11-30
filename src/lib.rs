@@ -3,6 +3,7 @@
 pub mod ai_bridge;
 pub mod apk;
 pub mod binfo;
+pub mod bundle;
 pub mod calc;
 pub mod chats;
 pub mod cli;
@@ -17,7 +18,10 @@ pub mod lua_unwrap;
 pub mod native;
 pub mod net;
 pub mod python_rt;
+pub mod report;
+pub mod search;
 pub mod tools;
+pub mod usage;
 pub mod util;
 
 #[cfg(target_os = "android")]

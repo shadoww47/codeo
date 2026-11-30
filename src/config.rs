@@ -32,6 +32,18 @@ pub struct Config {
     pub fallback_model: String,
     pub thinking: bool,
     pub yolo: bool,
+    pub auto_try: bool,
+    pub auto_tries: u32,
+    pub auto_pause: u32,
+    pub auto_steps_times: u32,
+    pub auto_resume: bool,
+    pub max_steps: u32,
+    pub run_pending: bool,
+    pub lim_day_tokens: u64,
+    pub lim_day_reqs: u32,
+    pub lim_month_tokens: u64,
+    pub lim_chat_tokens: u64,
+    pub price_per_m: f32,
 }
 
 impl Default for Config {
@@ -63,6 +75,18 @@ impl Default for Config {
             fallback_model: String::new(),
             thinking: true,
             yolo: true,
+            auto_try: true,
+            auto_tries: 3,
+            auto_pause: 5,
+            auto_steps_times: 3,
+            auto_resume: true,
+            max_steps: 12,
+            run_pending: false,
+            lim_day_tokens: 0,
+            lim_day_reqs: 0,
+            lim_month_tokens: 0,
+            lim_chat_tokens: 0,
+            price_per_m: 0.0,
         }
     }
 }

@@ -128,3 +128,36 @@ pub fn set_clipboard(text: &str) -> bool {
     })
     .is_some()
 }
+
+/// Phone's current UTC offset in seconds (includes daylight saving).
+pub fn tz_offset_secs() -> i64 {
+    with_env(|env, _| {
+        let tz = env.call_static_method("java/util/TimeZone", "getDefault", "()Ljava/util/TimeZone;", &[])?.l()?;
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let off = env.call_method(&tz, "getOffset", "(J)I", &[JValue::Long(now_ms)])?.i()?;
+        Ok(off as i64 / 1000)
+    })
+    .unwrap_or(0)
+}
+
+/// Opens the Android share sheet with plain text (Discord, Telegram, WhatsApp, mail ...).
+pub fn share_text(title: &str, text: &str) -> bool {
+    let text: String = text.chars().take(90_000).collect(); // Intent size limit
+    with_env(|env, act| {
+        let action = env.new_string("android.intent.action.SEND")?;
+        let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::from(&action)])?;
+        let mime = env.new_string("text/plain")?;
+        env.call_method(&intent, "setType", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::from(&mime)])?;
+        let key = env.new_string("android.intent.extra.TEXT")?;
+        let val = env.new_string(&text)?;
+        env.call_method(&intent, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;", &[JValue::from(&key), JValue::from(&val)])?;
+        let t = env.new_string(title)?;
+        let chooser = env
+            .call_static_method("android/content/Intent", "createChooser", "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;", &[JValue::from(&intent), JValue::from(&t)])?
+            .l()?;
+        env.call_method(&chooser, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0000)])?;
+        env.call_method(act, "startActivity", "(Landroid/content/Intent;)V", &[JValue::from(&chooser)])?;
+        Ok(())
+    })
+    .is_some()
+}

@@ -5,7 +5,7 @@
 mod pages;
 mod render;
 
-use crate::{ai_bridge, binfo, chats, cli, config::{self, Config}, net};
+use crate::{ai_bridge, binfo, chats, cli, config::{self, Config}, net, tools};
 use egui::{Color32, FontId, RichText, Rounding};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -132,6 +132,8 @@ impl Pal {
 pub const HELP: &str = "Just type to talk to the AI agent - it reads the attached file, runs tools and answers.\n\
 Pages:    /home /chat /chats /files /outputs /prompts /tools /settings /terms /help /about\n\
 Chat:     /new  /clear  /stop  /retry  /find <text>  /export  /open <path|last>\n\
+Files:    /attach <file|folder>  /detach  /attached  /search [--hex] <text>  /report [--run]  /bundle [--sandbox] [--copy]  /share\n\
+Usage:    /usage (tokens, requests, limits)   Auto-try: Settings > Auto-try\n\
 Modes:    /yolo [on|off]  /thinking [on|off]  (both ON by default)\n\
 Analyse:  /run [secs] (hooked Lua 5.4: captures layers + API trace)  /diff (compare)  /inspect  /deobf  /decrypt [xor|rc4|xor-b64|rc4-b64 KEY]  /encrypt <xor|rc4> KEY\n\
           /strings [min]  /hex [offset len]  /elf  /apk\n\
@@ -143,12 +145,12 @@ App:      /update (check + open download page)   /zoom 1.2   /status   /privacy"
 const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("Run", "/run"), ("New", "/new")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Home, Chat, Chats, Files, Outputs, Compare, Prompts, Tools, Settings, Terms, Help, About }
+pub enum Page { Home, Chat, Chats, Files, Outputs, Compare, Usage, Prompts, Tools, Settings, Terms, Help, About }
 
 impl Page {
-    pub const ALL: [(Page, &'static str); 12] = [
+    pub const ALL: [(Page, &'static str); 13] = [
         (Page::Home, "Home"), (Page::Chat, "Chat"), (Page::Chats, "Saved chats"), (Page::Files, "Files"),
-        (Page::Outputs, "Outputs"), (Page::Compare, "Compare"), (Page::Prompts, "Prompts"), (Page::Tools, "Tools"), (Page::Settings, "Settings"),
+        (Page::Outputs, "Outputs"), (Page::Compare, "Compare"), (Page::Usage, "Usage"), (Page::Prompts, "Prompts"), (Page::Tools, "Tools"), (Page::Settings, "Settings"),
         (Page::Terms, "Terms & Privacy"), (Page::Help, "Help"), (Page::About, "About"),
     ];
     pub fn title(self) -> &'static str {
@@ -193,6 +195,8 @@ pub struct KryptxApp {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pub(crate) file: Option<PathBuf>,
+    /// more attached files (multi-file chats)
+    pub(crate) extra: Vec<PathBuf>,
     transcript: String,
     pub(crate) last_written: Option<PathBuf>,
     pub(crate) chat_id: String,
@@ -237,6 +241,24 @@ pub struct KryptxApp {
     pub(crate) cmp_b: String,
     pub(crate) cmp_rows: Vec<(Option<crate::diff::Op>, String)>,
     pub(crate) cmp_msg: String,
+    // usage + limits
+    pub(crate) usage: crate::usage::Usage,
+    warned: u8,
+    warned_day: String,
+    pub(crate) override_day: String,
+    // auto-try
+    last_activity: std::time::Instant,
+    user_stopped: bool,
+    auto_left: u32,
+    steps_left: u32,
+    auto_at: Option<(std::time::Instant, String)>,
+    auto_run: bool,
+    // termux-like selection + history
+    pub(crate) sel_mode: bool,
+    sel_a: Option<usize>,
+    sel_b: Option<usize>,
+    hist: Vec<String>,
+    hist_i: Option<usize>,
 }
 
 fn classify(l: &str) -> Kind {
@@ -286,12 +308,15 @@ impl KryptxApp {
         let auto_update = cfg.auto_update && !cfg.repo.is_empty();
         let mut app = Self {
             saved_cfg: cfg.clone(), cfg, pal, page: Page::Home, drawer: false, lines: vec![], partial: String::new(), input: String::new(),
-            busy: false, gen: 0, tx, rx, file: None, transcript: String::new(), last_written: None, chat_id: String::new(), chat_title: String::new(),
+            busy: false, gen: 0, tx, rx, file: None, extra: Vec::new(), transcript: String::new(), last_written: None, chat_id: String::new(), chat_title: String::new(),
             input_focused: false, path_edit: start.display().to_string(), dir: start, fsearch: String::new(), only_interesting: true,
             all_files: crate::android_perm::has_all_files_access(), release: None, update_msg: String::new(), checking: false, models: vec![],
             model_msg: String::new(), model_filter: String::new(), t_op: 0, t_in: String::new(), t_key: String::new(), t_hex: false,
             t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0, run_mark: 0, live: String::new(), live_think: String::new(), run_start: None, last_prompt: String::new(), in_fence: false, search_open: false, search: String::new(),
             cmp_a: String::new(), cmp_b: String::new(), cmp_rows: vec![], cmp_msg: String::new(),
+            usage: crate::usage::Usage::load(), warned: 0, warned_day: String::new(), override_day: String::new(),
+            last_activity: std::time::Instant::now(), user_stopped: false, auto_left: 0, steps_left: 0, auto_at: None, auto_run: false,
+            sel_mode: false, sel_a: None, sel_b: None, hist: vec![], hist_i: None,
         };
         let cur = app.cfg.current_chat.clone();
         if cur.is_empty() || !app.load_chat(&cur) {
@@ -299,6 +324,17 @@ impl KryptxApp {
         }
         if auto_update {
             app.check_update(&cc.egui_ctx, false);
+        }
+        if app.cfg.run_pending {
+            app.cfg.run_pending = false;
+            let key_ok = !app.cfg.api_key.is_empty() || app.cfg.provider == "custom";
+            if app.cfg.auto_resume && key_ok && app.lines.iter().any(|l| l.kind == Kind::User) {
+                app.push(Kind::Info, "~ the app was closed or went to sleep during a run - resuming automatically");
+                app.auto_left = app.cfg.auto_tries;
+                app.steps_left = app.cfg.auto_steps_times;
+                app.auto_run = true;
+                app.ask_ai(&cc.egui_ctx, "Continue where you stopped (the app was closed or went to sleep). Finish the task and give the final answer.".to_string());
+            }
         }
         app
     }
@@ -375,9 +411,18 @@ impl KryptxApp {
     }
 
     pub(crate) fn stop(&mut self) {
+        if self.auto_at.take().is_some() {
+            self.user_stopped = true;
+            self.push(Kind::Error, "! auto-try cancelled");
+            if !self.busy {
+                return;
+            }
+        }
         if !self.busy {
             return;
         }
+        self.user_stopped = true;
+        self.cfg.run_pending = false;
         ai_bridge::cancel();
         self.gen += 1; // late output from the old run is ignored
         self.busy = false;
@@ -394,6 +439,14 @@ impl KryptxApp {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Chunk(g, s) if g == self.gen => {
+                    self.last_activity = std::time::Instant::now();
+                    if let Some(rest) = s.strip_prefix('\u{5}') {
+                        let mut it = rest.trim_end_matches(['\u{3}', '\n', '\r']).split_whitespace();
+                        let tin: u64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                        let tout: u64 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+                        self.record_usage(tin, tout, 1, 0);
+                        continue;
+                    }
                     if s.starts_with('\u{1}') || s.starts_with('\u{2}') {
                         // live preview frame from the HTTP stream
                         let body = s[1..].trim_end_matches('\u{3}');
@@ -452,8 +505,11 @@ impl KryptxApp {
                     if let Some(t0) = self.run_start.take() {
                         let toks = self.transcript.chars().count() / 4;
                         self.push(Kind::Info, &format!("· {:.1}s · ≈{} tokens", t0.elapsed().as_secs_f32(), toks));
+                        self.record_usage(0, 0, 0, t0.elapsed().as_secs());
                     }
+                    self.cfg.run_pending = false;
                     self.persist();
+                    self.after_run();
                 }
                 Msg::Release(r, manual) => {
                     self.checking = false;
@@ -483,11 +539,36 @@ impl KryptxApp {
         }
     }
 
+    /// Text of the latest AI answer block.
+    pub(crate) fn last_answer(&self) -> String {
+        let mut j = self.lines.len();
+        while j > 0 && self.lines[j - 1].kind != Kind::Text {
+            j -= 1;
+        }
+        let end = j;
+        while j > 0 && self.lines[j - 1].kind == Kind::Text {
+            j -= 1;
+        }
+        self.lines[j..end].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n").trim().to_string()
+    }
+
+    pub(crate) fn share(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            self.push(Kind::Error, "! nothing to share yet");
+        } else if !crate::android_perm::share_text("Kryptx", text) {
+            self.push(Kind::Error, "! could not open the share sheet");
+        } else if text.chars().count() > 90_000 {
+            self.push(Kind::Info, "shared the first 90,000 characters (Android size limit)");
+        }
+    }
+
     pub(crate) fn retry_last(&mut self, ctx: &egui::Context) {
         if self.busy || self.last_prompt.is_empty() {
             return;
         }
         let p = self.last_prompt.clone();
+        self.auto_left = self.cfg.auto_tries;
+        self.steps_left = self.cfg.auto_steps_times;
         self.push(Kind::User, &p);
         self.ask_ai(ctx, p);
     }
@@ -498,6 +579,155 @@ impl KryptxApp {
         match export_md(&title, &self.chat_id, &rows) {
             Ok(p) => self.push(Kind::Info, &format!("exported {}", p.display())),
             Err(e) => self.push(Kind::Error, &format!("! export failed: {e}")),
+        }
+    }
+
+    // ---------- usage, limits, auto-try ----------
+
+    pub(crate) fn record_usage(&mut self, tin: u64, tout: u64, reqs: u32, secs: u64) {
+        let day = crate::usage::today();
+        self.usage.add(&day, &self.chat_id, tin, tout, reqs, secs);
+        self.usage.save();
+        if tin + tout > 0 && self.check_limits(true) {
+            ai_bridge::cancel();
+            self.gen += 1;
+            self.busy = false;
+            self.user_stopped = true;
+            self.partial.clear();
+            self.live.clear();
+            self.live_think.clear();
+            self.run_start = None;
+            self.cfg.run_pending = false;
+            self.push(Kind::Error, "! usage limit reached - stopped. Open ☰ > Usage to raise the limit or allow it for today.");
+            self.persist();
+        }
+    }
+
+    /// Active limits as (label, used, limit).
+    pub(crate) fn limits(&self) -> Vec<(&'static str, u64, u64)> {
+        let today = crate::usage::today();
+        let d = self.usage.day(&today);
+        let month = self.usage.sum(&today[..7]);
+        let mut v = Vec::new();
+        if self.cfg.lim_day_tokens > 0 {
+            v.push(("daily tokens", d.tokens(), self.cfg.lim_day_tokens));
+        }
+        if self.cfg.lim_day_reqs > 0 {
+            v.push(("daily requests", d.reqs as u64, self.cfg.lim_day_reqs as u64));
+        }
+        if self.cfg.lim_month_tokens > 0 {
+            v.push(("monthly tokens", month.tokens(), self.cfg.lim_month_tokens));
+        }
+        if self.cfg.lim_chat_tokens > 0 {
+            v.push(("this chat's tokens", self.usage.chat_tokens(&self.chat_id), self.cfg.lim_chat_tokens));
+        }
+        v
+    }
+
+    /// Warns at 80%. Returns true when a limit is exceeded and not overridden for today.
+    fn check_limits(&mut self, _running: bool) -> bool {
+        let today = crate::usage::today();
+        if self.warned_day != today {
+            self.warned_day = today.clone();
+            self.warned = 0;
+        }
+        let mut blocked = false;
+        for (i, (label, used, lim)) in self.limits().into_iter().enumerate() {
+            if used >= lim {
+                if self.override_day != today {
+                    blocked = true;
+                }
+            } else if used * 10 >= lim * 8 && self.warned & (1 << i) == 0 {
+                self.warned |= 1 << i;
+                self.push(Kind::Error, &format!("! warning: {label} at {}% ({} of {})", used * 100 / lim, crate::usage::human(used), crate::usage::human(lim)));
+            }
+        }
+        blocked
+    }
+
+    fn limit_blocked(&mut self) -> bool {
+        if self.check_limits(false) {
+            self.push(Kind::Error, "! usage limit reached - not sent. Open ☰ > Usage to raise the limit or tap 'Allow anyway for today'.");
+            self.page = Page::Chat;
+            return true;
+        }
+        false
+    }
+
+    /// Called when a run ends: decides whether to try again or continue automatically.
+    fn after_run(&mut self) {
+        if !self.cfg.auto_try || self.user_stopped {
+            return;
+        }
+        let start = self.run_mark.min(self.lines.len());
+        let new_lines: Vec<&Line> = self.lines[start..].iter().collect();
+        let progress = new_lines.iter().any(|l| l.kind == Kind::Tool);
+        let step_limit = new_lines.iter().any(|l| l.text.contains("step limit reached"));
+        let errs: Vec<&str> = new_lines.iter().filter(|l| l.kind == Kind::Error && l.text.starts_with("! ") && !l.text.starts_with("! stopped")).map(|l| l.text.as_str()).collect();
+        let fatal = errs.iter().any(|e| ["HTTP 400", "HTTP 401", "HTTP 403", "HTTP 404", "No API key", "usage limit"].iter().any(|k| e.contains(k)));
+        let reason = errs.last().map(|e| crate::util::short(e.trim_start_matches("! "), 70));
+        let base = self.last_prompt.clone();
+        if let (Some(reason), false) = (reason, fatal) {
+            let prompt = if progress {
+                format!("Continue the task from where you stopped (the last attempt failed). Original request: {base}")
+            } else {
+                base
+            };
+            self.schedule_auto(prompt, &reason, false);
+        } else if step_limit && !fatal && self.steps_left > 0 {
+            self.steps_left -= 1;
+            let n = self.cfg.auto_steps_times - self.steps_left;
+            self.push(Kind::Info, &format!("~ step limit reached - continuing automatically ({n}/{})", self.cfg.auto_steps_times));
+            self.auto_at = Some((std::time::Instant::now() + std::time::Duration::from_secs(1), "Continue the task from where you stopped and finish it. Give the final answer.".to_string()));
+        }
+    }
+
+    fn schedule_auto(&mut self, prompt: String, reason: &str, _step: bool) {
+        if self.auto_left == 0 {
+            self.push(Kind::Error, "! auto-try gave up. Press Retry to try again, or check Settings > Auto-try.");
+            return;
+        }
+        let attempt = self.cfg.auto_tries.saturating_sub(self.auto_left);
+        let delay = (self.cfg.auto_pause.max(1) as u64 * (1u64 << attempt.min(5))).min(120);
+        self.auto_left -= 1;
+        self.push(Kind::Info, &format!("~ auto-try {}/{} in {delay}s ({reason}). Stop cancels.", attempt + 1, self.cfg.auto_tries));
+        self.auto_at = Some((std::time::Instant::now() + std::time::Duration::from_secs(delay), prompt));
+    }
+
+    /// No output for too long: the connection probably died while the app slept.
+    fn watchdog(&mut self, ctx: &egui::Context) {
+        if self.busy {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+            let limit = self.cfg.timeout_secs as u64 + 60;
+            if self.last_activity.elapsed().as_secs() > limit {
+                let secs = self.last_activity.elapsed().as_secs();
+                ai_bridge::cancel();
+                self.gen += 1;
+                self.busy = false;
+                self.partial.clear();
+                self.live.clear();
+                self.live_think.clear();
+                self.run_start = None;
+                self.in_fence = false;
+                self.push(Kind::Error, &format!("! no response for {secs}s - the connection probably dropped"));
+                self.persist();
+                if self.cfg.auto_try && !self.user_stopped {
+                    let base = self.last_prompt.clone();
+                    self.schedule_auto(base, "no response", false);
+                }
+            }
+        }
+        if let Some((t, _)) = &self.auto_at {
+            if !self.busy {
+                if std::time::Instant::now() >= *t {
+                    if let Some((_, p)) = self.auto_at.take() {
+                        self.auto_run = true;
+                        self.ask_ai(ctx, p);
+                    }
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(500));
+                }
+            }
         }
     }
 
@@ -577,6 +807,7 @@ impl KryptxApp {
                 self.cfg.recent.insert(0, s);
                 self.cfg.recent.truncate(8);
                 self.file = Some(p);
+                self.extra.clear();
                 self.page = Page::Chat;
             }
             Err(e) => {
@@ -584,6 +815,79 @@ impl KryptxApp {
                 self.page = Page::Chat;
             }
         }
+    }
+
+    /// All attached files (primary first).
+    pub(crate) fn attached(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = self.file.iter().cloned().collect();
+        v.extend(self.extra.iter().cloned());
+        v
+    }
+
+    /// Add a file to the chat without replacing the current ones (multi-file chats).
+    pub(crate) fn add_file(&mut self, p: PathBuf) {
+        if self.attached().len() >= 40 {
+            self.push(Kind::Error, "! at most 40 files per chat");
+            return;
+        }
+        let mut p = p;
+        if self.cfg.sandbox_copy && !p.starts_with(config::sandbox_dir()) && std::fs::metadata(&p).map(|m| m.len() < 300 << 20).unwrap_or(false) {
+            let dir = config::sandbox_dir().join("inputs");
+            let _ = std::fs::create_dir_all(&dir);
+            let dest = dir.join(p.file_name().unwrap_or_default());
+            if std::fs::copy(&p, &dest).is_ok() {
+                p = dest;
+            }
+        }
+        if self.attached().contains(&p) {
+            return;
+        }
+        if self.file.is_none() {
+            self.file = Some(p.clone());
+        } else {
+            self.extra.push(p.clone());
+        }
+        let n = self.attached().len();
+        self.push(Kind::Info, &format!("added {} ({n} file(s) attached)", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    }
+
+    /// Attach every interesting file of a folder (APK, Lua, DEX, .so, zip, text) - up to 40.
+    pub(crate) fn attach_folder(&mut self, dir: &Path) {
+        let mut n = 0;
+        match tools::list_dir(dir) {
+            Ok(list) => {
+                for e in list.into_iter().filter(|e| !e.is_dir && matches!(e.badge, "APK" | "LUA" | "DEX" | "SO" | "ZIP")).take(40) {
+                    self.add_file(e.path);
+                    n += 1;
+                }
+            }
+            Err(e) => self.push(Kind::Error, &format!("! {e}")),
+        }
+        if n == 0 {
+            self.push(Kind::Error, "! no APK/Lua/DEX/SO/ZIP files in that folder");
+        }
+        self.page = Page::Chat;
+    }
+
+    pub(crate) fn detach_all(&mut self) {
+        self.file = None;
+        self.extra.clear();
+        self.push(Kind::Info, "all files detached");
+    }
+
+    pub(crate) fn run_local_pub(&mut self, ctx: &egui::Context, args: Vec<String>) {
+        self.run_local(ctx, args);
+    }
+
+    fn run_local_many(&mut self, ctx: &egui::Context, jobs: Vec<Vec<String>>) {
+        crate::python_rt::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.busy = true;
+        let (tx, ctx, g) = (self.tx.clone(), ctx.clone(), self.gen);
+        std::thread::spawn(move || {
+            let out = jobs.iter().map(|a| cli::exec_args(a)).collect::<Vec<_>>().join("\n");
+            let _ = tx.send(Msg::Local(g, out));
+            ctx.request_repaint();
+        });
     }
 
     fn run_local(&mut self, ctx: &egui::Context, args: Vec<String>) {
@@ -601,23 +905,34 @@ impl KryptxApp {
             self.push(Kind::Error, "! No API key. Open ☰ > Settings (or /key <key>, or /provider custom for a local server).");
             return;
         }
+        if self.limit_blocked() {
+            return;
+        }
         if self.chat_title.is_empty() {
             self.chat_title = crate::util::short(prompt.lines().next().unwrap_or("Chat"), 40);
         }
         self.busy = true;
+        self.user_stopped = false;
+        self.cfg.run_pending = true;
+        self.last_activity = std::time::Instant::now();
         self.transcript.clear();
         self.run_mark = self.lines.len();
         self.run_start = Some(std::time::Instant::now());
-        self.last_prompt = prompt.clone();
+        if !self.auto_run {
+            self.last_prompt = prompt.clone();
+        }
+        self.auto_run = false;
         self.live.clear();
         self.live_think.clear();
         self.in_fence = false;
         self.page = Page::Chat;
         let session = chats::session_path(&self.chat_id);
-        let (cfg, file, tx, ctx, g) = (self.cfg.clone(), self.file.clone(), self.tx.clone(), ctx.clone(), self.gen);
+        let mut file: Vec<PathBuf> = self.file.iter().cloned().collect();
+        file.extend(self.extra.iter().cloned());
+        let (cfg, tx, ctx, g) = (self.cfg.clone(), self.tx.clone(), ctx.clone(), self.gen);
         std::thread::spawn(move || {
             let (t2, c2) = (tx.clone(), ctx.clone());
-            let r = ai_bridge::run_agent(&cfg, &prompt, file.as_deref(), &session, move |chunk| {
+            let r = ai_bridge::run_agent(&cfg, &prompt, &file, &session, move |chunk| {
                 let _ = t2.send(Msg::Chunk(g, chunk));
                 c2.request_repaint();
             });
@@ -633,6 +948,15 @@ impl KryptxApp {
         }
         self.input.clear();
         self.page = Page::Chat;
+        self.auto_left = self.cfg.auto_tries;
+        self.steps_left = self.cfg.auto_steps_times;
+        if self.hist.last() != Some(&text) {
+            self.hist.push(text.clone());
+            if self.hist.len() > 60 {
+                self.hist.remove(0);
+            }
+        }
+        self.hist_i = None;
         if text != "/retry" {
             self.push(Kind::User, &text);
         }
@@ -665,6 +989,54 @@ impl KryptxApp {
             "files" | "f" => self.page = Page::Files,
             "outputs" => self.page = Page::Outputs,
             "compare" => self.page = Page::Compare,
+            "attach" => match rest.first() {
+                Some(_) => {
+                    let mut pb = PathBuf::from(rest.join(" ").trim().to_string());
+                    if !pb.is_absolute() { pb = self.dir.join(&pb); }
+                    if pb.is_dir() { self.attach_folder(&pb); } else if pb.is_file() { self.add_file(pb); } else { self.push(Kind::Error, "! not found"); }
+                }
+                None => self.push(Kind::Error, "! usage: /attach <file or folder>  (adds to the chat)"),
+            },
+            "detach" => self.detach_all(),
+            "attached" => {
+                let l = self.attached();
+                if l.is_empty() { self.push(Kind::Info, "no files attached"); }
+                for f in l { self.push(Kind::Info, &format!("  {}", f.display())); }
+            }
+            "search" | "grep" => {
+                let hex = rest.first() == Some(&"--hex");
+                let words: Vec<&str> = if hex { rest[1..].to_vec() } else { rest.to_vec() };
+                if words.is_empty() {
+                    self.push(Kind::Error, "! usage: /search [--hex] <text>   (searches attached files, or the current folder)");
+                } else {
+                    let mut a = vec![s("search"), words.join(" ")];
+                    let roots = self.attached();
+                    if roots.is_empty() { a.push(self.dir.display().to_string()); } else { a.extend(roots.iter().map(|p| p.display().to_string())); }
+                    if hex { a.push(s("--hex")); }
+                    self.run_local(ctx, a);
+                }
+            }
+            "report" => {
+                let files = self.attached();
+                if files.is_empty() {
+                    self.push(Kind::Error, "! No file attached. Use /open <path>.");
+                } else {
+                    let run = rest.first() == Some(&"--run");
+                    let jobs = files.iter().map(|f| { let mut a = vec![s("report"), f.display().to_string()]; if run { a.push(s("--run")); } a }).collect();
+                    self.run_local_many(ctx, jobs);
+                }
+            }
+            "bundle" | "zip" => {
+                let mut a = vec![s("bundle")];
+                if rest.contains(&"--sandbox") { a.push(s("--sandbox")); }
+                if rest.contains(&"--copy") { a.push(s("--copy")); }
+                self.run_local(ctx, a);
+            }
+            "share" => {
+                let t = self.last_answer();
+                self.share(&t);
+            }
+            "usage" => self.page = Page::Usage,
             "prompts" => self.page = Page::Prompts,
             "tools" => self.page = Page::Tools,
             "settings" => self.page = Page::Settings,
@@ -836,7 +1208,32 @@ impl KryptxApp {
             });
         }
         let q = self.search.to_lowercase();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(q.is_empty()).show(ui, |ui| {
+        let mut sel_req: Option<usize> = None;
+        let mut sel_click: Option<usize> = None;
+        let sel_mode = self.sel_mode;
+        let (lo, hi) = match (self.sel_a, self.sel_b) {
+            (Some(a), Some(b)) => (a.min(b), a.max(b)),
+            _ => (usize::MAX, 0),
+        };
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(q.is_empty() && !sel_mode).show(ui, |ui| {
+            if sel_mode {
+                ui.label(RichText::new("Select mode: tap a line to start, tap another to end. Then Copy.").small().color(p.gold));
+                for (i, l) in self.lines.iter().enumerate() {
+                    let bg = if i >= lo && i <= hi { Color32::from_rgba_unmultiplied(239, 92, 44, 70) } else { Color32::TRANSPARENT };
+                    let col = match l.kind {
+                        Kind::User => p.accent,
+                        Kind::Tool => p.gold,
+                        Kind::Error => p.red,
+                        Kind::Result | Kind::Info | Kind::Think => p.dim,
+                        _ => p.cream,
+                    };
+                    let r = ui.add(egui::Label::new(RichText::new(&l.text).monospace().size(fs).color(col).background_color(bg)).wrap().sense(egui::Sense::click()));
+                    if r.clicked() {
+                        sel_click = Some(i);
+                    }
+                }
+                return;
+            }
             if !q.is_empty() {
                 let hits: Vec<&Line> = self.lines.iter().filter(|l| l.text.to_lowercase().contains(&q)).collect();
                 ui.label(RichText::new(format!("{} matching lines", hits.len())).small().color(p.dim));
@@ -859,6 +1256,10 @@ impl KryptxApp {
                             r.context_menu(|ui| {
                                 if ui.button("Copy").clicked() {
                                     copy(&ctx, t.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.button("Select from here").clicked() {
+                                    sel_req = Some(i);
                                     ui.close_menu();
                                 }
                             });
@@ -946,6 +1347,19 @@ impl KryptxApp {
                 });
             }
         });
+        if let Some(i) = sel_req {
+            self.sel_mode = true;
+            self.sel_a = Some(i);
+            self.sel_b = Some(i);
+        }
+        if let Some(i) = sel_click {
+            if self.sel_a.is_none() || self.sel_a != self.sel_b {
+                self.sel_a = Some(i);
+                self.sel_b = Some(i);
+            } else {
+                self.sel_b = Some(i);
+            }
+        }
     }
 
     /// A run of AI answer lines: Markdown text with fenced code blocks (syntax coloured, Copy button).
@@ -1063,6 +1477,55 @@ impl KryptxApp {
                 chip = Some("/export");
             }
         });
+        // Termux-style extra keys
+        ui.horizontal_wrapped(|ui| {
+            for k in ["/", "-", "_", "|", "~", "."] {
+                if ui.small_button(RichText::new(k).monospace()).clicked() {
+                    self.input.push_str(k);
+                }
+            }
+            if ui.small_button("Prev").clicked() && !self.hist.is_empty() {
+                let i = match self.hist_i {
+                    None => self.hist.len() - 1,
+                    Some(i) => i.saturating_sub(1),
+                };
+                self.hist_i = Some(i);
+                self.input = self.hist[i].clone();
+            }
+            if ui.small_button("Next").clicked() {
+                match self.hist_i {
+                    Some(i) if i + 1 < self.hist.len() => {
+                        self.hist_i = Some(i + 1);
+                        self.input = self.hist[i + 1].clone();
+                    }
+                    _ => {
+                        self.hist_i = None;
+                        self.input.clear();
+                    }
+                }
+            }
+            if ui.small_button("Copy last").clicked() {
+                let mut j = self.lines.len();
+                while j > 0 && self.lines[j - 1].kind != Kind::Text {
+                    j -= 1;
+                }
+                let end = j;
+                while j > 0 && self.lines[j - 1].kind == Kind::Text {
+                    j -= 1;
+                }
+                let t = self.lines[j..end].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                copy(ui.ctx(), t.trim().to_string());
+            }
+            if ui.small_button("Share").clicked() {
+                let t = self.last_answer();
+                self.share(&t);
+            }
+            if ui.small_button("Select").clicked() {
+                self.sel_mode = true;
+                self.sel_a = None;
+                self.sel_b = None;
+            }
+        });
         ui.horizontal(|ui| {
             ui.label(RichText::new(">").monospace().size(16.0).strong().color(p.accent));
             let w = (ui.available_width() - 140.0).max(80.0);
@@ -1093,7 +1556,7 @@ impl KryptxApp {
                 submit = true;
                 r.request_focus();
             }
-            if self.busy {
+            if self.busy || self.auto_at.is_some() {
                 if ui.add(egui::Button::new("Stop").fill(p.red)).clicked() {
                     self.stop();
                 }
@@ -1108,6 +1571,45 @@ impl KryptxApp {
             }
         }
         submit
+    }
+
+    fn selection_bar(&mut self, ui: &mut egui::Ui) {
+        let p = self.pal;
+        let n = self.lines.len();
+        let (lo, hi) = match (self.sel_a, self.sel_b) {
+            (Some(a), Some(b)) => (a.min(b).min(n.saturating_sub(1)), a.max(b).min(n.saturating_sub(1))),
+            _ => (0, 0),
+        };
+        let has = self.sel_a.is_some() && n > 0;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(if has { format!("{} line(s) selected", hi - lo + 1) } else { "nothing selected".to_string() }).color(p.gold));
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(has, egui::Button::new("Copy").fill(p.accent)).clicked() {
+                let t = self.lines[lo..=hi].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                copy(ui.ctx(), t);
+                self.sel_mode = false;
+                self.push(Kind::Info, "copied selection");
+            }
+            if ui.button("Select all").clicked() && n > 0 {
+                self.sel_a = Some(0);
+                self.sel_b = Some(n - 1);
+            }
+            if ui.add_enabled(has, egui::Button::new("Share")).clicked() {
+                let t = self.lines[lo..=hi].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                self.share(&t);
+            }
+            if ui.button("Copy all").clicked() {
+                let t = self.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                copy(ui.ctx(), t);
+                self.sel_mode = false;
+            }
+            if ui.button("Cancel").clicked() {
+                self.sel_mode = false;
+                self.sel_a = None;
+                self.sel_b = None;
+            }
+        });
     }
 
     fn apply_style(&self, ctx: &egui::Context) {
@@ -1132,6 +1634,7 @@ impl KryptxApp {
 impl eframe::App for KryptxApp {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
         self.pump(ctx);
+        self.watchdog(ctx);
         self.pal = Pal::of(&self.cfg.theme);
         self.apply_style(ctx);
         self.refresh_insets(ctx);
@@ -1180,9 +1683,23 @@ impl eframe::App for KryptxApp {
                     if self.release.is_some() && ui.small_button(RichText::new("Update").color(p.green)).clicked() {
                         self.page = Page::Settings;
                     }
+                    if self.page == Page::Chat || self.page == Page::Home {
+                        let d = self.usage.day(&crate::usage::today());
+                        let lim = self.cfg.lim_day_tokens;
+                        let (txt, col) = if lim > 0 {
+                            let f = d.tokens() as f64 / lim as f64;
+                            (format!("{}/{}", crate::usage::human(d.tokens()), crate::usage::human(lim)), if f >= 1.0 { p.red } else if f >= 0.8 { p.gold } else { p.dim })
+                        } else {
+                            (format!("{} today", crate::usage::human(d.tokens())), p.dim)
+                        };
+                        if ui.add(egui::Label::new(RichText::new(txt).small().color(col)).sense(egui::Sense::click())).clicked() {
+                            self.page = Page::Usage;
+                        }
+                    }
                     if let Some(f) = &self.file {
                         let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        ui.label(RichText::new(crate::util::short(&name, 18)).small().color(p.gold));
+                        let more = if self.extra.is_empty() { String::new() } else { format!(" +{}", self.extra.len()) };
+                        ui.label(RichText::new(format!("{}{more}", crate::util::short(&name, 16))).small().color(p.gold));
                     }
                 });
             });
@@ -1192,7 +1709,13 @@ impl eframe::App for KryptxApp {
         if self.page == Page::Chat {
             egui::TopBottomPanel::bottom("input")
                 .frame(egui::Frame::none().fill(p.panel).inner_margin(egui::Margin { left: 10.0, right: 10.0, top: 6.0, bottom: bottom + kb }))
-                .show(ctx, |ui| submit = self.input_bar(ui));
+                .show(ctx, |ui| {
+                    if self.sel_mode {
+                        self.selection_bar(ui);
+                    } else {
+                        submit = self.input_bar(ui);
+                    }
+                });
         } else {
             egui::TopBottomPanel::bottom("pad").exact_height(bottom).frame(egui::Frame::none().fill(p.bg)).show(ctx, |_| {});
         }
@@ -1230,6 +1753,7 @@ impl eframe::App for KryptxApp {
             Page::Files => self.page_files(ui),
             Page::Outputs => self.page_outputs(ui),
             Page::Compare => self.page_compare(ui),
+            Page::Usage => self.page_usage(ui),
             Page::Prompts => self.page_prompts(ui),
             Page::Tools => self.page_tools(ui),
             Page::Settings => self.page_settings(ui, ctx),
