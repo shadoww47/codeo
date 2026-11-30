@@ -56,3 +56,14 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - **Search across files** (`/search`, `kryptx search`): text or `--hex` bytes through folders and inside APK/ZIP entries.
 - **Reports** (`/report [--run]`, `kryptx report`): one Markdown file per attached file (hashes, analysis, recovered source, strings).
 - **Export**: *Zip all outputs*, *Copy to Download*, `/bundle`; **Share** text of answers, selections and text outputs through the Android share sheet.
+
+## v1.5.1 highlights
+- **Black & Red outline theme** (new default): pure black background, red outlines on cards, buttons and bubbles. Switch in Settings > Text size & theme.
+- **Termux-style key rows**: ESC (clear input / leave select), TAB (completes /commands), sticky CTRL + C/V/A/L/Z, arrows, HOME/END, and a symbols row `: = " ' ( ) { } [ ] < > $ & * #`.
+- New **apinex** provider preset (OpenAI-compatible endpoint, editable in Settings > AI).
+
+## Website (GitHub Pages)
+`site/` is a static website: **TypeScript** UI plus a dependency-free **Rust → WebAssembly** decoder (Base64, hex, Lua escapes, XOR, ROT13, plus a QR code generator).
+- Test the Rust part: `cargo test --manifest-path site/wasm/Cargo.toml`
+- Build locally: `cd site && npm install && npm run all` (needs the `wasm32-unknown-unknown` target), output in `site/dist/`
+- Deploy: in the GitHub repo go to Settings > Pages > Source = **GitHub Actions**, then push to `main`. The `Website` workflow builds and publishes it.

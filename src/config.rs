@@ -50,7 +50,7 @@ impl Default for Config {
     fn default() -> Self {
         let (endpoint, model) = preset("nvidia");
         Self {
-            theme: "oled".into(),
+            theme: "redline".into(),
             font_size: 13.0,
             auto_fit: true,
             auto_update: true,
@@ -150,6 +150,7 @@ pub fn preset(provider: &str) -> (&'static str, &'static str) {
         "groq" => ("https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
         "openrouter" => ("https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct"),
         "openai" => ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
+        "apinex" => ("https://apinex.bond/v1/chat/completions", "gpt-4o-mini"),
         _ => ("http://127.0.0.1:11434/v1/chat/completions", "llama3"),
     }
 }

@@ -1,6 +1,6 @@
 //! Drawer menu and the non-chat pages of Kryptx.
 
-use super::{field, KryptxApp, Kind, Page, HELP, VERSION};
+use super::{field, ol, KryptxApp, Kind, Page, HELP, VERSION};
 use crate::{ai_bridge, calc, chats, config, diff, legal, tools, usage};
 use egui::{Color32, RichText};
 use std::path::PathBuf;
@@ -75,7 +75,7 @@ impl KryptxApp {
             ui.add_space(10.0);
 
             if let Some(r) = self.release.clone() {
-                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.label(RichText::new(format!("Update {} is available", r.tag)).strong().color(p.green));
                     if ui.button("Open download page").clicked() {
                         self.open_download();
@@ -101,7 +101,7 @@ impl KryptxApp {
             });
             ui.add_space(10.0);
 
-            egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+            egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new("Status").strong().color(p.gold));
                 let key_ok = !self.cfg.api_key.is_empty() || self.cfg.provider == "custom";
@@ -120,7 +120,7 @@ impl KryptxApp {
             {
                 let d = self.usage.day(&usage::today());
                 ui.add_space(8.0);
-                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("Usage today").strong().color(p.gold));
                     ui.label(format!("{} tokens · {} requests", usage::human(d.tokens()), d.reqs));
@@ -179,7 +179,7 @@ impl KryptxApp {
         let mut exp: Option<String> = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for m in &list {
-                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let cur = m.id == self.chat_id;
                     let title = if m.title.is_empty() { "Untitled".to_string() } else { m.title.clone() };
@@ -377,7 +377,7 @@ impl KryptxApp {
                             ui.label(RichText::new("empty").color(p.dim));
                         }
                         for e in files {
-                            egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(8.0).show(ui, |ui| {
+                            egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(8.0).show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 let size = std::fs::metadata(&e.path).map(|m| size_label(m.len())).unwrap_or_default();
                                 ui.label(RichText::new(&e.name).strong());
@@ -519,7 +519,7 @@ impl KryptxApp {
             ui.label(RichText::new("Token counts are estimates (about 4 characters per token). Your provider's dashboard has the exact numbers.").small().color(p.dim));
             ui.add_space(6.0);
             for (title, u) in [("Today", d.clone()), ("This month", month.clone()), ("All time", all)] {
-                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(title).strong().color(p.gold));
                     ui.label(format!("{} tokens  ({} in · {} out)", usage::human(u.tokens()), usage::human(u.tok_in), usage::human(u.tok_out)));
@@ -599,7 +599,7 @@ impl KryptxApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.label(RichText::new("Tap a prompt to put it in the chat box.").color(p.dim));
             for (i, (t, b)) in self.cfg.prompts.iter().enumerate() {
-                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(t).strong().color(p.accent));
                     ui.add(egui::Label::new(RichText::new(crate::util::short(b, 160)).small().color(p.dim)).wrap());
@@ -664,7 +664,7 @@ impl KryptxApp {
             if !self.t_out.is_empty() {
                 ui.separator();
                 ui.label(RichText::new("Result").strong().color(p.gold));
-                egui::Frame::none().fill(p.card).rounding(8.0).inner_margin(8.0).show(ui, |ui| {
+                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(8.0).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.add(egui::Label::new(RichText::new(&self.t_out).monospace().size(13.0)).wrap());
                 });
@@ -692,7 +692,7 @@ impl KryptxApp {
             ui.label(RichText::new("AI").strong().size(17.0).color(p.accent));
             let before = self.cfg.provider.clone();
             egui::ComboBox::from_label("Provider").selected_text(self.cfg.provider.clone()).show_ui(ui, |ui| {
-                for pr in ["nvidia", "groq", "openrouter", "openai", "custom"] {
+                for pr in ["nvidia", "groq", "openrouter", "openai", "apinex", "custom"] {
                     ui.selectable_value(&mut self.cfg.provider, pr.to_string(), pr);
                 }
             });
@@ -756,6 +756,7 @@ impl KryptxApp {
                 ctx.set_zoom_factor(self.cfg.zoom);
             }
             ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.cfg.theme, "redline".to_string(), "Black & Red");
                 ui.selectable_value(&mut self.cfg.theme, "oled".to_string(), "OLED black");
                 ui.selectable_value(&mut self.cfg.theme, "graphite".to_string(), "Graphite");
             });

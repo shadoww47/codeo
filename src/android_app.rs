@@ -97,6 +97,12 @@ pub fn field(ui: &mut egui::Ui, buf: &mut String, hint: &str, password: bool, ro
     .inner
 }
 
+/// Slash commands for TAB completion.
+const SLASH_CMDS: &[&str] = &[
+    "/home", "/chat", "/chats", "/files", "/outputs", "/compare", "/usage", "/prompts", "/tools", "/settings", "/terms", "/help", "/about", "/new", "/clear", "/stop", "/retry", "/find", "/export", "/open",
+    "/attach", "/detach", "/attached", "/search", "/report", "/bundle", "/share", "/yolo", "/thinking", "/run", "/diff", "/endpoint", "/key", "/install",
+];
+
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub bg: Color32,
@@ -110,8 +116,26 @@ pub struct Pal {
     pub green: Color32,
 }
 
+/// Red outline for the Black & Red theme (none for the other themes).
+pub fn ol(p: Pal) -> egui::Stroke {
+    if p.bg == Color32::BLACK { egui::Stroke::new(1.2, p.accent) } else { egui::Stroke::NONE }
+}
+
 impl Pal {
     fn of(theme: &str) -> Pal {
+        if theme == "redline" {
+            return Pal {
+                bg: Color32::BLACK,
+                panel: Color32::from_rgb(0x07, 0x00, 0x00),
+                card: Color32::from_rgb(0x0E, 0x02, 0x02),
+                accent: Color32::from_rgb(0xFF, 0x1E, 0x1E),
+                gold: Color32::from_rgb(0xFF, 0x8A, 0x7A),
+                cream: Color32::from_rgb(0xF4, 0xEC, 0xEC),
+                dim: Color32::from_rgb(0x9A, 0x7A, 0x7A),
+                red: Color32::from_rgb(0xFF, 0x4D, 0x4D),
+                green: Color32::from_rgb(0x3D, 0xDC, 0x84),
+            };
+        }
         let (bg, panel, card) = if theme == "graphite" {
             (Color32::from_rgb(0x1E, 0x1F, 0x22), Color32::from_rgb(0x2B, 0x2D, 0x31), Color32::from_rgb(0x34, 0x37, 0x3C))
         } else {
@@ -197,6 +221,8 @@ pub struct KryptxApp {
     pub(crate) file: Option<PathBuf>,
     /// more attached files (multi-file chats)
     pub(crate) extra: Vec<PathBuf>,
+    ctrl: bool,
+    undo: String,
     transcript: String,
     pub(crate) last_written: Option<PathBuf>,
     pub(crate) chat_id: String,
@@ -308,7 +334,7 @@ impl KryptxApp {
         let auto_update = cfg.auto_update && !cfg.repo.is_empty();
         let mut app = Self {
             saved_cfg: cfg.clone(), cfg, pal, page: Page::Home, drawer: false, lines: vec![], partial: String::new(), input: String::new(),
-            busy: false, gen: 0, tx, rx, file: None, extra: Vec::new(), transcript: String::new(), last_written: None, chat_id: String::new(), chat_title: String::new(),
+            busy: false, gen: 0, tx, rx, file: None, extra: Vec::new(), ctrl: false, undo: String::new(), transcript: String::new(), last_written: None, chat_id: String::new(), chat_title: String::new(),
             input_focused: false, path_edit: start.display().to_string(), dir: start, fsearch: String::new(), only_interesting: true,
             all_files: crate::android_perm::has_all_files_access(), release: None, update_msg: String::new(), checking: false, models: vec![],
             model_msg: String::new(), model_filter: String::new(), t_op: 0, t_in: String::new(), t_key: String::new(), t_hex: false,
@@ -1249,7 +1275,7 @@ impl KryptxApp {
                 match kind {
                     Kind::User => {
                         ui.add_space(8.0);
-                        egui::Frame::none().fill(Color32::from_rgba_unmultiplied(239, 92, 44, 38)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
+                        egui::Frame::none().fill(Color32::from_rgba_unmultiplied(239, 92, 44, 38)).stroke(ol(p)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let r = ui.add(egui::Label::new(RichText::new(&self.lines[i].text).size(fs + 1.0).color(p.cream)).wrap().sense(egui::Sense::click()));
                             let t = self.lines[i].text.clone();
@@ -1297,7 +1323,7 @@ impl KryptxApp {
                             continue;
                         }
                         ui.add_space(4.0);
-                        egui::Frame::none().fill(p.card).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
+                        egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             Self::render_run(ui, &ctx, &self.lines[i..j], p, fs);
                         });
@@ -1309,7 +1335,7 @@ impl KryptxApp {
                             j += 1;
                         }
                         let body = self.lines[i..j].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
-                        egui::Frame::none().fill(p.card).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                        egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("output").small().color(p.dim));
@@ -1398,7 +1424,7 @@ impl KryptxApp {
                     j += 1;
                 }
                 let body = code.join("\n");
-                egui::Frame::none().fill(p.bg).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                egui::Frame::none().fill(p.bg).stroke(ol(p)).rounding(Rounding::same(8.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(if lang.is_empty() { "code" } else { lang.as_str() }).small().color(p.dim));
@@ -1526,10 +1552,123 @@ impl KryptxApp {
                 self.sel_b = None;
             }
         });
+        // Termux-style key rows 2 and 3: ESC TAB CTRL arrows HOME END + symbols
+        let kid = egui::Id::new("kx_input");
+        let ctx3 = ui.ctx().clone();
+        ui.horizontal_wrapped(|ui| {
+            let big = |s: &str| egui::Button::new(RichText::new(s).monospace().size(15.0).strong()).min_size(egui::vec2(42.0, 34.0));
+            if ui.add(big("ESC")).clicked() {
+                if self.sel_mode {
+                    self.sel_mode = false;
+                    self.sel_a = None;
+                    self.sel_b = None;
+                } else {
+                    self.undo = self.input.clone();
+                    self.input.clear();
+                }
+                self.ctrl = false;
+            }
+            if ui.add(big("TAB")).clicked() && self.input.starts_with('/') && !self.input.contains(' ') {
+                let hits: Vec<&&str> = SLASH_CMDS.iter().filter(|c| c.starts_with(self.input.as_str())).collect();
+                match hits.len() {
+                    0 => {}
+                    1 => self.input = format!("{} ", hits[0]),
+                    _ => {
+                        let first = hits[0];
+                        let mut n = self.input.len();
+                        while hits.iter().all(|h| h.len() > n && h.as_bytes()[n] == first.as_bytes()[n]) {
+                            n += 1;
+                        }
+                        self.input = first[..n].to_string();
+                        let list = hits.iter().map(|h| h.to_string()).collect::<Vec<_>>().join("  ");
+                        self.push(Kind::Info, &list);
+                    }
+                }
+            }
+            let ctrl_label = if self.ctrl { "CTRL●" } else { "CTRL" };
+            if ui.add(big(ctrl_label)).clicked() {
+                self.ctrl = !self.ctrl;
+            }
+            let n = self.input.chars().count();
+            let cur = egui::TextEdit::load_state(&ctx3, kid).and_then(|s| s.cursor.char_range()).map(|r| r.primary.index).unwrap_or(n).min(n);
+            let mut goto = None::<(usize, usize)>;
+            if ui.add(big("←")).clicked() {
+                goto = Some((cur.saturating_sub(1), cur.saturating_sub(1)));
+            }
+            if ui.add(big("→")).clicked() {
+                goto = Some(((cur + 1).min(n), (cur + 1).min(n)));
+            }
+            if ui.add(big("HOME")).clicked() {
+                goto = Some((0, 0));
+            }
+            if ui.add(big("END")).clicked() {
+                goto = Some((n, n));
+            }
+            if ui.add(big("↑")).clicked() && !self.hist.is_empty() {
+                let i = match self.hist_i {
+                    None => self.hist.len() - 1,
+                    Some(i) => i.saturating_sub(1),
+                };
+                self.hist_i = Some(i);
+                self.input = self.hist[i].clone();
+            }
+            if ui.add(big("↓")).clicked() {
+                match self.hist_i {
+                    Some(i) if i + 1 < self.hist.len() => {
+                        self.hist_i = Some(i + 1);
+                        self.input = self.hist[i + 1].clone();
+                    }
+                    _ => {
+                        self.hist_i = None;
+                        self.input.clear();
+                    }
+                }
+            }
+            if let Some((a, b)) = goto {
+                if let Some(mut st) = egui::TextEdit::load_state(&ctx3, kid) {
+                    let r = egui::text::CCursorRange::two(egui::text::CCursor::new(a), egui::text::CCursor::new(b));
+                    st.cursor.set_char_range(Some(r));
+                    st.store(&ctx3, kid);
+                }
+            }
+            if self.ctrl {
+                let mut used = true;
+                if ui.add(big("C")).clicked() {
+                    copy(&ctx3, self.input.clone());
+                } else if ui.add(big("V")).clicked() {
+                    if let Some(t) = crate::android_perm::clipboard_text() {
+                        self.undo = self.input.clone();
+                        self.input.push_str(t.trim());
+                    }
+                } else if ui.add(big("A")).clicked() {
+                    if let Some(mut st) = egui::TextEdit::load_state(&ctx3, kid) {
+                        let r = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n));
+                        st.cursor.set_char_range(Some(r));
+                        st.store(&ctx3, kid);
+                    }
+                } else if ui.add(big("L")).clicked() {
+                    chip = Some("/clear");
+                } else if ui.add(big("Z")).clicked() {
+                    std::mem::swap(&mut self.input, &mut self.undo);
+                } else {
+                    used = false;
+                }
+                if used {
+                    self.ctrl = false;
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for k in [":", "=", "\"", "'", "(", ")", "{", "}", "[", "]", "<", ">", "$", "&", "*", "#"] {
+                if ui.add(egui::Button::new(RichText::new(k).monospace().size(15.0)).min_size(egui::vec2(34.0, 32.0))).clicked() {
+                    self.input.push_str(k);
+                }
+            }
+        });
         ui.horizontal(|ui| {
             ui.label(RichText::new(">").monospace().size(16.0).strong().color(p.accent));
             let w = (ui.available_width() - 140.0).max(80.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut self.input).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
+            let r = ui.add(egui::TextEdit::singleline(&mut self.input).id(kid).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
             self.input_focused = r.has_focus();
             let mut paste = ui.button("Paste").clicked();
             let ctx2 = ui.ctx().clone();
@@ -1622,6 +1761,25 @@ impl KryptxApp {
         v.widgets.inactive.rounding = Rounding::same(6.0);
         v.widgets.inactive.weak_bg_fill = p.card;
         v.selection.bg_fill = p.accent;
+        if self.cfg.theme == "redline" {
+            let line = egui::Stroke::new(1.5, p.accent);
+            let soft = egui::Stroke::new(1.0, Color32::from_rgb(0x7A, 0x14, 0x14));
+            v.window_stroke = line;
+            v.window_rounding = Rounding::same(10.0);
+            v.widgets.noninteractive.bg_stroke = soft;
+            v.widgets.noninteractive.rounding = Rounding::same(8.0);
+            for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                w.bg_stroke = line;
+                w.rounding = Rounding::same(8.0);
+                w.fg_stroke = egui::Stroke::new(1.5, p.cream);
+            }
+            v.widgets.inactive.weak_bg_fill = Color32::BLACK;
+            v.widgets.inactive.bg_fill = Color32::BLACK;
+            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x2A, 0x04, 0x04);
+            v.widgets.active.weak_bg_fill = Color32::from_rgb(0x55, 0x08, 0x08);
+            v.selection.stroke = egui::Stroke::new(1.5, p.cream);
+            v.selection.bg_fill = Color32::from_rgb(0x8A, 0x10, 0x10);
+        }
         ctx.set_visuals(v);
         let mut st = (*ctx.style()).clone();
         st.spacing.item_spacing = egui::vec2(8.0, 8.0);
