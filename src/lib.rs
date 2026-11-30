@@ -1,0 +1,44 @@
+//! Kryptx v1.0 - Pure Rust Lua decrypt / deobfuscation lab.
+
+pub mod ai_bridge;
+pub mod apk;
+pub mod binfo;
+pub mod bundle;
+pub mod calc;
+pub mod chats;
+pub mod cli;
+pub mod config;
+pub mod deobf;
+pub mod diff;
+pub mod legal;
+pub mod lua_crypto;
+pub mod lua_inspector;
+pub mod lua_run;
+pub mod lua_unwrap;
+pub mod native;
+pub mod net;
+pub mod python_rt;
+pub mod report;
+pub mod search;
+pub mod tools;
+pub mod usage;
+pub mod util;
+
+#[cfg(target_os = "android")]
+pub mod android_app;
+#[cfg(target_os = "android")]
+pub mod android_perm;
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: android_activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    let opts = eframe::NativeOptions {
+        event_loop_builder: Some(Box::new(move |b| {
+            b.with_android_app(app);
+        })),
+        ..Default::default()
+    };
+    let _ = eframe::run_native("Kryptx", opts, Box::new(|cc| Ok(Box::new(android_app::KryptxApp::new(cc)))));
+}

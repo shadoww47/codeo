@@ -1,0 +1,14 @@
+{
+  "name": "kryptx-site",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "wasm": "cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown && cp wasm/target/wasm32-unknown-unknown/release/kryptx_web.wasm dist/kryptx_web.wasm",
+    "build": "tsc && node scripts/assemble.mjs",
+    "all": "npm run build && npm run wasm"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.0"
+  }
+}
