@@ -1,0 +1,803 @@
+#!/usr/bin/env python3
+"""Kryptx AI Engine v1.0 - zero-dependency (standard library only).
+
+Usage
+  ai_engine.py "prompt"                       one-shot answer
+  ai_engine.py --stream "prompt"              live SSE streaming
+  ai_engine.py --chat                         interactive chat
+  ai_engine.py -f script.lua "explain this"   attach file context (.lua/.smali/report.json ...)
+  ai_engine.py --agent -f x.lua "decrypt it"  agent: tools + scripts in the sandbox folder (Kryptx default)
+
+Agent safety: every file operation is confined to the sandbox directory
+(KRYPTX_SANDBOX, default ./kryptx_sandbox); scripts run with a timeout and
+capped output; package installs need --allow-install.
+"""
+import argparse
+import json
+import os
+import re
+import io
+import sys
+import time
+try:
+    import subprocess
+except ImportError:  # embedded RustPython has no subprocess
+    subprocess = None
+import html as _html
+import shutil
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+
+try:
+    import kryptx_native  # provided by the Rust host inside the embedded interpreter
+except ImportError:
+    kryptx_native = None
+
+
+_TIMEOUT = [120]
+
+
+def _native(req, stream):
+    r = json.loads(kryptx_native.http_post(json.dumps(dict(req, stream=stream, timeout=_TIMEOUT[0]))))
+    if "error" in r:
+        raise RuntimeError(r["error"])
+    return r["lines"]
+
+
+def _cancelled():
+    """True when the app's Stop button was pressed (embedded interpreter only)."""
+    try:
+        return bool(kryptx_native and kryptx_native.cancelled(""))
+    except Exception:
+        return False
+
+
+PRESETS = {
+    "nvidia": ("https://integrate.api.nvidia.com/v1/chat/completions", "meta/llama-3.3-70b-instruct", "NVIDIA_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", "GROQ_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct", "OPENROUTER_API_KEY"),
+    "openai": ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "OPENAI_API_KEY"),
+    "apinex": ("https://apinex.bond/v1/chat/completions", "gpt-4o-mini", "APINEX_API_KEY"),
+    "custom": ("http://127.0.0.1:11434/v1/chat/completions", "llama3", "KRYPTX_API_KEY"),
+}
+SYSTEM = ("You are Kryptx AI, an expert in Lua reverse engineering, deobfuscation, encryption/decryption schemes "
+          "(XOR, RC4, Base64, custom VMs), Android APK analysis and Termux scripting. Be concise and concrete; "
+          "show code in fenced blocks. Only help with software the user owns or is authorised to analyse.")
+MAX_FILE_CHARS = 60000
+
+
+@dataclass
+class Config:
+    provider: str = "nvidia"
+    endpoint: str = ""
+    model: str = ""
+    api_key: str = ""
+    temperature: float = 0.2
+    max_tokens: int = 4096
+    timeout: int = 120
+    retries: int = 2
+    fallback: str = ""
+    thinking: bool = True
+    yolo: bool = False
+    history: list = field(default_factory=list)
+
+    def resolve(self):
+        ep, model, env = PRESETS.get(self.provider, PRESETS["custom"])
+        self.endpoint = self.endpoint or ep
+        self.model = self.model or model
+        self.api_key = self.api_key or os.environ.get(env, "") or os.environ.get("KRYPTX_API_KEY", "")
+        return self
+
+
+# --------------------------------------------------------------- transport
+def _headers(cfg):
+    h = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "kryptx-ai/1.0"}
+    if cfg.api_key:
+        h["Authorization"] = "Bearer " + cfg.api_key
+    return h
+
+
+def _post(cfg, payload, stream):
+    """Yield raw response lines. Uses the Rust-provided `kryptx_native` HTTP
+    bridge when running inside the embedded RustPython (no `ssl` there)."""
+    body = json.dumps(payload).encode()
+    if kryptx_native:
+        for line in _native({"url": cfg.endpoint, "method": "POST", "headers": _headers(cfg), "body": body.decode()}, stream):
+            yield line
+        return
+    req = urllib.request.Request(cfg.endpoint, data=body, headers=_headers(cfg), method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            if stream:
+                for raw in r:
+                    yield raw.decode("utf-8", "replace").rstrip("\r\n")
+            else:
+                yield r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("HTTP %s: %s" % (e.code, e.read().decode("utf-8", "replace")[:500]))
+    except urllib.error.URLError as e:
+        raise RuntimeError("network error: %s" % e.reason)
+
+
+def _payload(cfg, messages, stream, model=None):
+    return {"model": model or cfg.model, "messages": messages, "temperature": cfg.temperature,
+            "max_tokens": cfg.max_tokens, "stream": stream}
+
+
+# --------------------------------------------------------------- resilient chat call
+def _retryable(msg):
+    m = msg.lower()
+    if "cancelled" in m:
+        return False
+    return any(x in m for x in ("http 429", "http 5", "network error", "timed out", "timeout", "empty reply", "connection", "unexpected response"))
+
+
+def _sleep(sec):
+    t = 0.0
+    while t < sec and not _cancelled():
+        time.sleep(0.25)
+        t += 0.25
+
+
+def _parse_reply(lines):
+    """Return (content, reasoning) from SSE lines or one plain JSON reply."""
+    content, reasoning, saw = [], [], False
+    for ln in lines:
+        if not ln.startswith("data:"):
+            continue
+        saw = True
+        d = ln[5:].strip()
+        if d == "[DONE]":
+            break
+        try:
+            ch = json.loads(d)["choices"][0]
+        except (ValueError, KeyError, IndexError, TypeError):
+            continue
+        delta = ch.get("delta") or ch.get("message") or {}
+        if delta.get("content"):
+            content.append(delta["content"])
+        r = delta.get("reasoning_content") or delta.get("reasoning")
+        if r:
+            reasoning.append(r)
+    if saw:
+        return "".join(content), "".join(reasoning)
+    raw = "".join(lines)
+    try:
+        m = json.loads(raw)["choices"][0]["message"]
+        return m.get("content") or "", m.get("reasoning_content") or ""
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError("unexpected response: " + raw[:300])
+
+
+def _chat_once(cfg, model, msgs):
+    _TIMEOUT[0] = cfg.timeout
+    if kryptx_native:
+        lines = list(_post(cfg, _payload(cfg, msgs, True, model), True))
+    else:
+        lines = list(_post(cfg, _payload(cfg, msgs, False, model), False))
+    content, reasoning = _parse_reply(lines)
+    if not content.strip():
+        raise RuntimeError("empty reply from %s" % model)
+    return content, reasoning
+
+
+def chat(cfg, msgs, log):
+    """One model call with retries and optional fallback model. Returns (content, reasoning)."""
+    models = [cfg.model] + ([cfg.fallback] if cfg.fallback and cfg.fallback != cfg.model else [])
+    last = None
+    for mi, model in enumerate(models):
+        for attempt in range(cfg.retries + 1):
+            if _cancelled():
+                raise RuntimeError("cancelled")
+            try:
+                return _chat_once(cfg, model, msgs)
+            except RuntimeError as e:
+                last = e
+                if not _retryable(str(e)):
+                    raise
+                if attempt < cfg.retries:
+                    log.write("~ %s - retry %d/%d\n" % (str(e)[:120], attempt + 1, cfg.retries))
+                    _sleep(1.5 * (attempt + 1))
+        if mi + 1 < len(models):
+            log.write("~ switching to fallback model %s\n" % models[mi + 1])
+    raise last
+
+
+
+# --------------------------------------------------------------- API
+def ask(cfg, prompt, system=SYSTEM, keep=False):
+    msgs = [{"role": "system", "content": system}] + (cfg.history if keep else []) + [{"role": "user", "content": prompt}]
+    raw = "".join(_post(cfg, _payload(cfg, msgs, False), False))
+    try:
+        text = json.loads(raw)["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, ValueError):
+        raise RuntimeError("unexpected response: " + raw[:300])
+    if keep:
+        cfg.history += [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
+    return text
+
+
+def ask_stream(cfg, prompt, system=SYSTEM, keep=False, out=None):
+    out = out or sys.stdout
+    msgs = [{"role": "system", "content": system}] + (cfg.history if keep else []) + [{"role": "user", "content": prompt}]
+    full = []
+    for line in _post(cfg, _payload(cfg, msgs, True), True):
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            delta = json.loads(data)["choices"][0].get("delta", {}).get("content") or ""
+        except (ValueError, KeyError, IndexError):
+            continue
+        if delta:
+            full.append(delta)
+            out.write(delta)
+            out.flush()
+    out.write("\n")
+    text = "".join(full)
+    if keep:
+        cfg.history += [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
+    return text
+
+
+def file_context(paths):
+    parts = []
+    for p in paths:
+        try:
+            with open(p, "rb") as f:
+                data = f.read(MAX_FILE_CHARS * 2)
+        except OSError as e:
+            parts.append("[could not read %s: %s]" % (p, e))
+            continue
+        if data.startswith(b"\x1bLua") or data.startswith(b"\x1bLJ") or data.count(b"\x00") > len(data) // 20:
+            txt = "[binary %d bytes, hex head] " % len(data) + data[:256].hex()
+        else:
+            txt = data.decode("utf-8", "replace")[:MAX_FILE_CHARS]
+        parts.append("=== FILE: %s ===\n%s\n=== END FILE ===" % (os.path.basename(p), txt))
+    return "\n\n".join(parts)
+
+
+# --------------------------------------------------------------- web tools
+def _http(url, method="GET", headers=None, body=None, timeout=30, limit=2000000):
+    if not re.match(r"^https?://", url):
+        raise ValueError("only http(s) URLs are allowed")
+    h = {"User-Agent": "Mozilla/5.0 kryptx-ai/1.0"}
+    h.update(headers or {})
+    if kryptx_native:
+        return "".join(_native({"url": url, "method": method, "headers": h, "body": body or ""}, False))[:limit]
+    req = urllib.request.Request(url, data=body.encode() if body else None, headers=h, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(limit).decode("utf-8", "replace")
+
+
+def _strip(s):
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", s)
+    return re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+
+
+def web_search(query, n=6):
+    """DuckDuckGo HTML search (no API key). Override with KRYPTX_SEARCH_URL."""
+    base = os.environ.get("KRYPTX_SEARCH_URL", "https://html.duckduckgo.com/html/")
+    page = _http(base, "POST", {"Content-Type": "application/x-www-form-urlencoded"}, urllib.parse.urlencode({"q": query}))
+    out = []
+    for m in re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=class="result__a"|\Z)', page, re.S):
+        u = re.search(r"uddg=([^&\"]+)", m.group(1))
+        url = urllib.parse.unquote(u.group(1)) if u else m.group(1)
+        sn = re.search(r'class="result__snippet"[^>]*>(.*?)</a>', m.group(3), re.S)
+        out.append("%d. %s\n   %s\n   %s" % (len(out) + 1, _strip(m.group(2)), url, _strip(sn.group(1)) if sn else ""))
+        if len(out) >= n:
+            break
+    return "\n".join(out) or "no results"
+
+
+# Lua harness: hooks load/loadstring to dump every decoded layer; removes io/os/debug/require.
+HOOK_LUA = """-- kryptx_hook.lua  usage: lua kryptx_hook.lua target.lua
+local target = arg[1]
+local n = 0
+local real_load = loadstring or load
+local sethook, _setfenv = debug and debug.sethook, setfenv
+local function dump(s, tag)
+  n = n + 1
+  local f = io.open("dump_" .. n .. ".lua", "wb"); f:write(s); f:close()
+  print("[hook] " .. tag .. " -> dump_" .. n .. ".lua (" .. #s .. " bytes)")
+end
+local env = {}
+for k, v in pairs(_G) do env[k] = v end
+env._G = env
+local function hooked(s, ...)
+  if type(s) == "string" then dump(s, "load") end
+  local fn, err = real_load(s, ...)
+  if fn and _setfenv then _setfenv(fn, env) end
+  return fn, err
+end
+env.loadstring, env.load = hooked, hooked
+env.io, env.os, env.debug, env.require, env.dofile, env.loadfile, env.package = nil, {clock = os.clock, time = os.time, date = os.date}, nil, nil, nil, nil, nil
+local stub; stub = setmetatable({}, {__index = function() return stub end, __call = function() return stub end})
+env.game, env.workspace, env.script = stub, stub, stub
+local src = io.open(target, "rb"):read("*a")
+local fn, err = real_load(src, "=target")
+if not fn then print("[hook] cannot load target: " .. tostring(err)); os.exit(1) end
+if _setfenv then _setfenv(fn, env) end
+if sethook then sethook(function() error("kryptx: instruction limit") end, "", 20000000) end
+local ok, e = pcall(fn)
+print("[hook] finished: " .. tostring(ok) .. " " .. tostring(e) .. " ; layers dumped: " .. n)
+"""
+
+# --------------------------------------------------------------- agent sandbox
+AGENT_SYSTEM = SYSTEM + """
+
+You are Kryptx, a terminal reverse-engineering agent (like Claude Code) working in a private sandbox folder.
+Specialities: Lua (source/bytecode, MoonSec, IronBrew, Prometheus, Luraph loaders), APK/DEX/smali, native ELF .so, any binary.
+Each turn reply with EXACTLY ONE JSON object and nothing else:
+{"action":"kryptx","args":["inspect","file.bin"]}   built-in Rust engines, ALWAYS try first:
+     inspect <f>   auto-detects Lua/APK/DEX/ELF/other and reports
+     deobf <f>     peel loadstring layers + decrypt + deobfuscate Lua, auto-runs the hooked Lua runner when code is still loaded at runtime -> <f>.deobf.lua
+     beautify <f> / minify <f>   pretty-print or minify Lua      dex <f> [--filter text]   list classes of a .dex or APK      patch <f> --offset N --bytes "90 90"   hex-patch bytes
+     decrypt <f> --auto | --method xor|rc4|xor-b64|rc4-b64 --key K     encrypt <f> --method xor|rc4 --key K
+     strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>      run <f> --secs 10 (same as lua_hook)      search <query> <paths...> [--hex] [--max 200] (text/bytes across files, folders, inside APK/ZIP)      report <f> (Markdown report)      bundle [--sandbox] [--copy]
+{"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}  {"action":"list_files"}
+{"action":"grep","name":"x.lua","pattern":"loadstring|http"}
+{"action":"run_python","name":"x.py"}                    run a script you wrote (inside the sandbox)
+{"action":"lua_hook","name":"x.lua"}                     run the target in a hooked, sandboxed real Lua 5.4: captures every loadstring layer (<f>.layerN_*.lua) and traces URLs/API calls (<f>.trace.txt). Best for VM loaders (MoonSec, IronBrew, Prometheus, Luraph) and for any script whose payload only appears at runtime
+{"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
+{"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/), then import it in run_python scripts
+{"action":"sh","cmd":"ls -la; python3 x.py","secs":30}  run a shell command inside the sandbox folder (like Termux; needs YOLO mode). Tools you download into bin/ are on PATH
+   On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL, monkey -p com.termux 1 (open an app)
+{"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/kryptx_out). Files you create or change are also exported automatically at the end
+{"action":"final","answer":"short summary for the user, name any output files"}
+Format the final answer in Markdown (short headings, bullets, fenced code blocks).
+Rules: be efficient, prefer built-in engines, then lua_hook for VM loaders, then web_search + your own script.
+Write big outputs to files; never print huge data. Always finish with a final answer."""
+
+KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex"}
+
+
+class Sandbox:
+    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True, allow_shell=False, export_dir=""):
+        self.root = os.path.abspath(root)
+        os.makedirs(self.root, exist_ok=True)
+        self.allow_install, self.timeout, self.allow_exec = allow_install, timeout, allow_exec
+        self.allow_shell, self.export_dir = allow_shell, export_dir
+        self.downloaded = set()
+        self.base = {}
+        pk = os.path.join(self.root, "pkgs")  # installed packages are importable from scripts the agent runs
+        if pk not in sys.path:
+            sys.path.insert(0, pk)
+
+    _SKIP_TOP = ("pkgs", "tmp", "bin")
+
+    def _snapshot(self):
+        snap = {}
+        for dp, dn, fn in os.walk(self.root):
+            rel = os.path.relpath(dp, self.root)
+            if rel.split(os.sep)[0] in self._SKIP_TOP:
+                dn[:] = []
+                continue
+            for f in fn:
+                if f.startswith(".") or (f.startswith("session") and f.endswith(".json")):
+                    continue
+                fp = os.path.join(dp, f)
+                try:
+                    st = os.stat(fp)
+                    snap[os.path.relpath(fp, self.root)] = (int(st.st_mtime), st.st_size)
+                except OSError:
+                    pass
+        return snap
+
+    def mark(self):
+        """Remember the files that exist now; whatever changes afterwards counts as the agent's output."""
+        self.base = self._snapshot()
+
+    def _export_target(self):
+        return self.export_dir or os.path.join(os.getcwd(), "kryptx_out")
+
+    def export(self, rels):
+        dst = self._export_target()
+        os.makedirs(dst, exist_ok=True)
+        done = []
+        for rel in rels:
+            src = self.path(rel)
+            if os.path.isdir(src):
+                continue
+            name = os.path.basename(rel)
+            out = os.path.join(dst, name)
+            try:
+                if os.path.exists(out) and open(out, "rb").read() != open(src, "rb").read():
+                    stem, ext = os.path.splitext(name)
+                    out = os.path.join(dst, "%s_%d%s" % (stem, int(time.time()), ext))
+                shutil.copyfile(src, out)
+                done.append(out)
+            except OSError as e:
+                done.append("! %s: %s" % (name, e))
+        return done
+
+    def auto_export(self):
+        if not self.export_dir:
+            return []
+        now = self._snapshot()
+        new = sorted(r for r, v in now.items() if self.base.get(r) != v)
+        return self.export(new[:60]) if new else []
+
+    def _pypi_install(self, pkg, depth=0, done=None):
+        done = done if done is not None else set()
+        key = pkg.lower().replace("_", "-")
+        if key in done or len(done) >= 8:
+            return []
+        done.add(key)
+        try:
+            meta = json.loads(_http("https://pypi.org/pypi/%s/json" % pkg, limit=3000000))
+        except Exception as e:
+            return ["%s: not found on PyPI (%s)" % (pkg, e)]
+        whl = next((u for u in meta.get("urls", []) if u.get("filename", "").endswith("-none-any.whl")), None)
+        if not whl:
+            return ["%s: no pure-Python wheel (native packages cannot run on the phone)" % pkg]
+        pk = self.path("pkgs")
+        os.makedirs(pk, exist_ok=True)
+        tmp = os.path.join(pk, "_" + whl["filename"])
+        r = kryptx_native.fetch_file(json.dumps({"url": whl["url"], "path": tmp, "limit": 30000000}))
+        if not r.startswith("ok"):
+            return ["%s: %s" % (pkg, r)]
+        u = kryptx_native.unzip(json.dumps({"zip": tmp, "dest": pk}))
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        out = ["%s %s: %s files" % (pkg, meta.get("info", {}).get("version", "?"), u.replace("ok ", ""))]
+        if depth < 2:
+            for req in meta.get("info", {}).get("requires_dist") or []:
+                if ";" in req:  # skip environment markers and extras
+                    continue
+                m = re.match(r"[A-Za-z0-9._-]+", req)
+                if m:
+                    out += self._pypi_install(m.group(0), depth + 1, done)
+        return out
+
+    def path(self, name):
+        p = os.path.abspath(os.path.join(self.root, name))
+        if p != self.root and not p.startswith(self.root + os.sep):
+            raise ValueError("path escapes sandbox: %r" % name)
+        return p
+
+    def _inproc(self, name):
+        """Fallback when no subprocess/OS python exists (embedded RustPython): exec inside the sandbox cwd."""
+        old, cwd, buf = sys.stdout, os.getcwd(), io.StringIO()
+        sys.stdout = buf
+        try:
+            os.chdir(self.root)
+            with open(self.path(name), encoding="utf-8") as f:
+                exec(compile(f.read(), name, "exec"), {"__name__": "__main__"})
+            return "exit 0 (in-process, no timeout)\n" + buf.getvalue()[:4000]
+        except BaseException as e:
+            return "error: %s: %s\n%s" % (type(e).__name__, e, buf.getvalue()[:2000])
+        finally:
+            sys.stdout = old
+            os.chdir(cwd)
+
+    def _run(self, argv):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.path.join(self.root, "pkgs")
+        try:
+            r = subprocess.run(argv, cwd=self.root, capture_output=True, timeout=self.timeout, env=env)
+            return ("exit %d\n" % r.returncode + (r.stdout + r.stderr).decode("utf-8", "replace"))[:4000]
+        except subprocess.TimeoutExpired:
+            return "timeout after %ds" % self.timeout
+
+    def act(self, a):
+        k = a.get("action")
+        if k == "write_file":
+            with open(self.path(a["name"]), "w", encoding="utf-8") as f:
+                f.write(a.get("content", ""))
+            return "wrote %s (%d chars)" % (a["name"], len(a.get("content", "")))
+        if k == "read_file":
+            with open(self.path(a["name"]), "rb") as f:
+                return f.read(6000).decode("utf-8", "replace")
+        if k == "list_files":
+            return "\n".join(sorted(os.listdir(self.root))) or "(empty)"
+        if k == "grep":
+            pat = re.compile(str(a.get("pattern", "")), re.I)
+            with open(self.path(a["name"]), "rb") as f:
+                hits = ["%d: %s" % (i, ln.strip()[:200]) for i, ln in enumerate(f.read(8000000).decode("utf-8", "replace").splitlines(), 1) if pat.search(ln)]
+            return "\n".join(hits[:60]) + ("\n… %d matches" % len(hits) if len(hits) > 60 else "") if hits else "no matches"
+        if k == "web_search":
+            return web_search(str(a.get("query", "")))[:4000]
+        if k == "fetch_url":
+            page = _http(str(a.get("url", "")))
+            txt = (_strip(page) if "<" in page[:500] else page)[:6000]
+            if len(txt) < 200 and "<" in page[:500]:
+                txt += "\n(hint: this page is mostly JavaScript, so its content is not available through fetch_url. Do not keep fetching its scripts; use another source or answer with what you have.)"
+            return txt
+        if k == "sh":
+            if not self.allow_shell:
+                return "denied: shell commands need YOLO mode (turn it on with /yolo)"
+            cmd = str(a.get("cmd", "")).strip()
+            if not cmd:
+                return "error: empty cmd"
+            secs = max(1, min(int(a.get("secs", 30)), 300))
+            low = " %s " % re.sub(r"[\n;&|]", " ", cmd.lower())
+            for bad in (" rm -rf /", " rm -fr /", " mkfs", " dd if=", " reboot ", " su ", " pm uninstall", " pm clear", "/data/data"):
+                if bad in low:
+                    return "denied: blocked command pattern %r" % bad.strip()
+            if kryptx_native is not None and hasattr(kryptx_native, "sh"):
+                return kryptx_native.sh(json.dumps({"cmd": cmd, "cwd": self.root, "secs": secs}))[:8000]
+            if subprocess is None:
+                return "error: no shell available in this build"
+            old = self.timeout
+            self.timeout = secs
+            try:
+                return self._run(["sh", "-c", cmd])
+            finally:
+                self.timeout = old
+        if k == "unzip":
+            if kryptx_native is None:
+                return self._run(["unzip", "-o", self.path(a["name"]), "-d", self.path(str(a.get("dest", "out")))])
+            return kryptx_native.unzip(json.dumps({"zip": self.path(a["name"]), "dest": self.path(str(a.get("dest", "out")))}))
+        if k == "export":
+            names = a.get("names") or [a.get("name")]
+            res = self.export([str(n) for n in names if n])
+            return "exported to %s:\n%s" % (self._export_target(), "\n".join(res)) if res else "nothing to export"
+        if k == "download" and kryptx_native is not None and hasattr(kryptx_native, "fetch_file"):
+            name = str(a.get("name") or os.path.basename(urllib.parse.urlparse(str(a.get("url", ""))).path) or "download.bin")
+            r = kryptx_native.fetch_file(json.dumps({"url": str(a.get("url", "")), "path": self.path(name), "limit": 50000000}))
+            if r.startswith("ok"):
+                self.downloaded.add(name)
+                return "downloaded %s (%s bytes). Use sh / run_python / unzip on it." % (name, r[3:])
+            return r
+        if k == "download":
+            name = str(a.get("name") or os.path.basename(urllib.parse.urlparse(str(a.get("url", ""))).path) or "download.txt")
+            data = _http(str(a.get("url", "")), limit=5000000)
+            with open(self.path(name), "w", encoding="utf-8") as f:
+                f.write(data)
+            self.downloaded.add(name)
+            return "downloaded %s (%d chars). Run it with run_python if you need it." % (name, len(data))
+        if k == "lua_hook":
+            args = ["--out", self.root, "run", self.path(a["name"]), "--secs", str(min(int(a.get("secs", 10)), 60))]
+            if subprocess is None:  # embedded: the Rust host has real Lua inside
+                os.chdir(self.root)
+                return kryptx_native.kryptx(args)[:4000]
+            return self._run([os.environ.get("KRYPTX_BIN", "kryptx")] + args)
+        if k == "run_python":
+            if subprocess is None:
+                return self._inproc(a["name"])
+            return self._run([sys.executable or "python3", self.path(a["name"])])
+        if k == "kryptx":
+            args = [str(x) for x in a.get("args", [])]
+            if not args or args[0] not in KRYPTX_SUBCMDS:
+                return "denied: subcommand must be one of %s" % sorted(KRYPTX_SUBCMDS)
+            for x in args[1:]:  # keep file args inside the sandbox
+                if not x.startswith("-") and os.path.sep in x:
+                    self.path(x)
+            args = ["--out", self.root] + args
+            if subprocess is None:  # embedded: call the Rust engines directly
+                os.chdir(self.root)
+                return kryptx_native.kryptx(args)[:4000]
+            return self._run([os.environ.get("KRYPTX_BIN", "kryptx")] + args)
+        if k == "install":
+            pkg = str(a.get("package", ""))
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,60}", pkg):
+                return "denied: bad package name"
+            ok = self.allow_install
+            if not ok and sys.stdin and sys.stdin.isatty():
+                ok = input("AI wants to install %r into the sandbox. Allow? [y/N] " % pkg).strip().lower() == "y"
+            if not ok:
+                return "denied: install needs approval (run with --allow-install)"
+            if subprocess is None or not sys.executable:
+                if kryptx_native is None or not hasattr(kryptx_native, "fetch_file"):
+                    return "install unavailable in this build"
+                return "\n".join(self._pypi_install(pkg))[:3000] + "\n(import it from a run_python script; native packages are not supported)"
+            return self._run([sys.executable or "python3", "-m", "pip", "install", "--target", os.path.join(self.root, "pkgs"), pkg])
+        return "unknown action %r" % k
+
+
+def extract_json(text):
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
+        try:
+            obj, _ = dec.raw_decode(text[m.start():])
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and "action" in obj:
+            return obj
+    raise ValueError("no JSON action found")
+
+
+SESSION_KEEP = 40
+
+
+def _brief(act):
+    k = act.get("action")
+    if k == "kryptx":
+        return " ".join(str(x) for x in act.get("args", []))
+    for key in ("name", "query", "url", "package", "pattern"):
+        if act.get(key):
+            return str(act[key])[:80]
+    return ""
+
+
+def _print_result(log, text, max_lines=14):
+    lines = (text or "(no output)").rstrip().split("\n")
+    for i, ln in enumerate(lines[:max_lines]):
+        log.write(("  └ " if i == 0 else "    ") + ln[:200] + "\n")
+    if len(lines) > max_lines:
+        log.write("    … +%d more lines\n" % (len(lines) - max_lines))
+
+
+def _load_session(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return [m for m in data if m.get("role") in ("user", "assistant")][-SESSION_KEEP:]
+    except (OSError, ValueError):
+        return []
+
+
+def _save_session(path, msgs):
+    keep = [{"role": m["role"], "content": m["content"][:4000]} for m in msgs if m["role"] != "system"][-SESSION_KEEP:]
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(keep, f)
+    except OSError:
+        pass
+
+
+def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None):
+    log = log or sys.stdout
+    names = []
+    for f in files:
+        dst = sandbox.path(os.path.basename(f))
+        try:
+            if os.path.abspath(f) != dst:
+                with open(f, "rb") as s, open(dst, "wb") as d:
+                    d.write(s.read())
+            names.append("%s (%d bytes)" % (os.path.basename(f), os.path.getsize(dst)))
+        except OSError as e:
+            log.write("! cannot copy %s: %s\n" % (f, e))
+    sandbox.mark()
+    system = AGENT_SYSTEM
+    if cfg.thinking:
+        system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
+    if cfg.yolo:
+        system += "\nYOLO mode: the user pre-approved downloads, package installs and running scripts you write. Never ask for confirmation; just do the work."
+    msgs = [{"role": "system", "content": system}] + (_load_session(session) if session else [])
+    msgs.append({"role": "user", "content": task + ("\n\n[Current file in sandbox: %s]" % ", ".join(names) if names else "")})
+    answer = None
+    seen = {}
+    for step in range(1, max_steps + 1):
+        if _cancelled():
+            log.write("! stopped\n")
+            break
+        try:
+            reply, reasoning = chat(cfg, msgs, log)
+        except RuntimeError as e:
+            if _cancelled() or "cancelled" in str(e):
+                log.write("! stopped\n")
+            else:
+                log.write("! %s\n" % e)
+            break
+        if _cancelled():
+            log.write("! stopped\n")
+            break
+        # usage mark for the app (estimated tokens: ~4 chars each)
+        if kryptx_native or os.environ.get("KRYPTX_USAGE"):
+            tin = sum(len(str(m.get("content", ""))) for m in msgs) // 4
+            log.write("\x05%d %d\x03\n" % (tin, (len(reply) + len(reasoning)) // 4))
+        if cfg.thinking and reasoning.strip():
+            for ln in [x for x in reasoning.strip().splitlines() if x.strip()][:3]:
+                log.write("~ %s\n" % ln.strip()[:160])
+        msgs.append({"role": "assistant", "content": reply})
+        try:
+            act = extract_json(reply)
+        except ValueError:
+            if reply.lstrip().startswith("{") and '"action"' in reply[:80]:
+                # a JSON action that never closed = the reply hit the token limit
+                cfg.max_tokens = min(max(cfg.max_tokens * 2, 4096), 8192)
+                log.write("~ reply was cut off by the token limit - asking for a smaller step (limit now %d)\n" % cfg.max_tokens)
+                msgs.pop()
+                msgs.append({"role": "assistant", "content": reply[:300] + " ...[cut off]"})
+                msgs.append({"role": "user", "content": "Your JSON was cut off by the token limit. Reply again with ONE short valid JSON action. If you were writing a big file, write it in several small files or parts (under 120 lines each)."})
+                continue
+            answer = reply  # plain prose = the model is answering directly
+            break
+        if cfg.thinking and act.get("thought") and act.get("action") != "final":
+            log.write("~ %s\n" % str(act["thought"]).strip()[:200])
+        if act.get("action") == "final":
+            answer = act.get("answer", "")
+            break
+        log.write("● %s(%s)\n" % (act.get("action"), _brief(act)))
+        key = json.dumps(act, sort_keys=True)[:400]
+        seen[key] = seen.get(key, 0) + 1
+        try:
+            if seen[key] > 1:
+                result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
+            else:
+                result = sandbox.act(act)
+        except Exception as e:  # report to the model so it can self-correct
+            result = "error: %s" % e
+        _print_result(log, result)
+        msgs.append({"role": "user", "content": "Result:\n" + result})
+    else:
+        answer = "(stopped: step limit reached - ask me to continue)"
+    try:
+        exported = sandbox.auto_export()
+    except Exception as e:  # never lose the answer over an export problem
+        exported = ["! export failed: %s" % e]
+    if exported:
+        log.write("✔ saved %d file(s) to %s\n" % (len(exported), sandbox._export_target()))
+        for x in exported[:12]:
+            log.write("  └ %s\n" % x)
+    if answer is not None:
+        log.write("\n" + answer.strip() + "\n")
+    if session:
+        _save_session(session, msgs)
+    return answer
+
+
+# --------------------------------------------------------------- CLI
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="kryptx-ai", description="Kryptx AI Engine")  # prog: embedded Python has no sys.argv[0]
+    ap.add_argument("prompt", nargs="*")
+    ap.add_argument("-p", "--provider", default=os.environ.get("KRYPTX_PROVIDER", "nvidia"), choices=sorted(PRESETS))
+    ap.add_argument("-m", "--model", default="")
+    ap.add_argument("-e", "--endpoint", default="")
+    ap.add_argument("-k", "--key", default="")
+    ap.add_argument("-f", "--file", action="append", default=[])
+    ap.add_argument("--stream", action="store_true")
+    ap.add_argument("--chat", action="store_true")
+    ap.add_argument("--agent", action="store_true")
+    ap.add_argument("--sandbox", default=os.environ.get("KRYPTX_SANDBOX", "kryptx_sandbox"))
+    ap.add_argument("--allow-install", action="store_true")
+    ap.add_argument("--max-steps", type=int, default=12)
+    ap.add_argument("--timeout", type=int, default=120)
+    ap.add_argument("--max-tokens", type=int, default=4096)
+    ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--fallback", default="")
+    ap.add_argument("--thinking", action="store_true")
+    ap.add_argument("--yolo", action="store_true")
+    ap.add_argument("--session", default="", help="JSON file keeping the conversation between runs")
+    ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
+    a = ap.parse_args(argv)
+    cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
+    cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
+    cfg.fallback, cfg.thinking, cfg.yolo = a.fallback, a.thinking, a.yolo
+    if not cfg.api_key and a.provider != "custom":
+        sys.exit("No API key: pass -k, set %s, or save it in Kryptx → AI tab." % PRESETS[a.provider][2])
+    prompt = " ".join(a.prompt)
+    ctx = file_context(a.file) if a.file else ""
+    try:
+        if a.agent:
+            if not prompt:
+                sys.exit("agent needs a task")
+            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export), a.file, a.max_steps, session=a.session or None)
+        elif a.chat:
+            print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
+            if ctx:
+                cfg.history.append({"role": "user", "content": "Context:\n" + ctx})
+                cfg.history.append({"role": "assistant", "content": "Context received."})
+            while True:
+                try:
+                    q = input("you> ").strip()
+                except EOFError:
+                    break
+                if q in ("/exit", "/quit"):
+                    break
+                if q:
+                    (ask_stream if a.stream else lambda c, p, keep: print(ask(c, p, keep=keep)))(cfg, q, keep=True)
+        else:
+            if not prompt and not ctx:
+                ap.print_help()
+                return
+            full = (ctx + "\n\n" if ctx else "") + (prompt or "Analyse this file.")
+            if a.stream:
+                ask_stream(cfg, full)
+            else:
+                print(ask(cfg, full))
+    except RuntimeError as e:
+        sys.exit("error: " + str(e))
+
+
+if __name__ == "__main__":
+    main()

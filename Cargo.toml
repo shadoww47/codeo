@@ -1,0 +1,101 @@
+[package]
+name = "kryptx"
+version = "1.7.6"
+edition = "2021"
+description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
+license = "MIT"
+
+[lib]
+name = "kryptx"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "kryptx"
+path = "src/main.rs"
+
+[features]
+default = []
+# Embeds the RustPython interpreter so Android users need no python3 / Termux.
+# Build with: cargo apk build --release --lib --features embedded-python
+embedded-python = ["dep:rustpython-vm", "dep:rustpython-stdlib", "dep:rustpython-pylib"]
+# Real Lua 5.4 (vendored C source built by the NDK/cc) for the hooked Lua runner.
+lua-runner = ["dep:mlua"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+goblin = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+colored = "2"
+sha2 = "0.10"
+md-5 = "0.10"
+hex = "0.4"
+
+# RustPython: pure-Rust Python interpreter (no C toolchain, no system python)
+mlua = { version = "0.10", optional = true, features = ["lua54", "vendored"] }
+rustpython-vm = { version = "0.4", optional = true, default-features = false, features = ["compiler", "freeze-stdlib", "threading"] }
+rustpython-pylib = { version = "0.4", optional = true, default-features = false, features = ["freeze-stdlib"] }
+rustpython-stdlib = { version = "0.4", optional = true, default-features = false }
+# HTTPS for update checks / model list, and for the embedded interpreter (RustPython has no usable `ssl`)
+ureq = { version = "2", features = ["tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.29", default-features = false, features = ["android-native-activity", "glow", "default_fonts"] }
+egui = "0.29"
+winit = "0.30"
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.14"
+log = "0.4"
+jni = "0.21"
+ndk-context = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[package.metadata.android]
+package = "com.kryptx.analyzer"
+apk_name = "kryptx"
+build_targets = ["aarch64-linux-android"]
+resources = "res"
+
+[package.metadata.android.sdk]
+min_sdk_version = 24
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "Kryptx"
+icon = "@mipmap/ic_launcher"
+
+[package.metadata.android.signing.release]
+path = "kryptx-release.keystore"
+keystore_password = "kryptx-release"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WRITE_EXTERNAL_STORAGE"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.QUERY_ALL_PACKAGES"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
+[[package.metadata.android.uses_permission]]
+name = "com.termux.permission.RUN_COMMAND"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT"]
+data = [{ mime_type = "*/*" }]
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.SEND"]
+categories = ["android.intent.category.DEFAULT"]
+data = [{ mime_type = "*/*" }]
