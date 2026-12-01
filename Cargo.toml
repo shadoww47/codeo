@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.5.2"
+version = "1.7.2"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"
@@ -85,6 +85,8 @@ name = "android.permission.WRITE_EXTERNAL_STORAGE"
 name = "android.permission.MANAGE_EXTERNAL_STORAGE"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.QUERY_ALL_PACKAGES"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
 
 [[package.metadata.android.application.activity.intent_filter]]
 actions = ["android.intent.action.VIEW"]

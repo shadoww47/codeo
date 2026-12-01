@@ -108,6 +108,79 @@ mod imp {
         }
     }
 
+    /// {"url","path","limit"} -> "ok <bytes>" | "error: ..."  (binary-safe download for the agent)
+    fn fetch_file(spec: &str) -> String {
+        use std::io::Read;
+        let v: serde_json::Value = match serde_json::from_str(spec) {
+            Ok(v) => v,
+            Err(e) => return format!("error: {e}"),
+        };
+        let (url, path) = (v["url"].as_str().unwrap_or_default(), v["path"].as_str().unwrap_or_default());
+        let limit = v["limit"].as_u64().unwrap_or(50 << 20);
+        let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(90)).build();
+        let resp = match agent.get(url).call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(c, _)) => return format!("error: HTTP {c}"),
+            Err(e) => return format!("error: {e}"),
+        };
+        let mut f = match std::fs::File::create(path) {
+            Ok(f) => f,
+            Err(e) => return format!("error: {path}: {e}"),
+        };
+        let mut rd = resp.into_reader().take(limit + 1);
+        match std::io::copy(&mut rd, &mut f) {
+            Ok(n) if n > limit => {
+                let _ = std::fs::remove_file(path);
+                format!("error: file is larger than {} MB", limit >> 20)
+            }
+            Ok(n) => format!("ok {n}"),
+            Err(e) => format!("error: {e}"),
+        }
+    }
+
+    /// {"zip","dest"} -> "ok <files>" | "error: ..."  (zip-slip safe, 300 MB cap)
+    fn unzip(spec: &str) -> String {
+        let v: serde_json::Value = match serde_json::from_str(spec) {
+            Ok(v) => v,
+            Err(e) => return format!("error: {e}"),
+        };
+        let (zp, dest) = (v["zip"].as_str().unwrap_or_default(), std::path::PathBuf::from(v["dest"].as_str().unwrap_or_default()));
+        let file = match std::fs::File::open(zp) {
+            Ok(f) => f,
+            Err(e) => return format!("error: {zp}: {e}"),
+        };
+        let mut z = match zip::ZipArchive::new(file) {
+            Ok(z) => z,
+            Err(e) => return format!("error: {e}"),
+        };
+        let (mut count, mut total) = (0u32, 0u64);
+        for i in 0..z.len() {
+            let mut f = match z.by_index(i) {
+                Ok(f) => f,
+                Err(_) => continue,
+            };
+            let Some(rel) = f.enclosed_name() else { continue };
+            let out = dest.join(rel);
+            if f.is_dir() {
+                let _ = std::fs::create_dir_all(&out);
+                continue;
+            }
+            total += f.size();
+            if total > 300 << 20 {
+                return "error: archive too large (300 MB cap)".into();
+            }
+            if let Some(par) = out.parent() {
+                let _ = std::fs::create_dir_all(par);
+            }
+            if let Ok(mut o) = std::fs::File::create(&out) {
+                if std::io::copy(&mut f, &mut o).is_ok() {
+                    count += 1;
+                }
+            }
+        }
+        format!("ok {count}")
+    }
+
     #[vm::pymodule]
     mod kryptx_native {
         use super::*;
@@ -125,6 +198,26 @@ mod imp {
         #[pyfunction]
         fn kryptx(args: Vec<String>) -> String {
             crate::cli::exec_args(&args)
+        }
+
+        /// sh(json) -> str : {"cmd","cwd","secs"} run a shell command (AI agent `sh` action).
+        #[pyfunction]
+        fn sh(spec: String) -> String {
+            let v: serde_json::Value = serde_json::from_str(&spec).unwrap_or_default();
+            let cwd = std::path::PathBuf::from(v["cwd"].as_str().unwrap_or("."));
+            crate::shell::run(v["cmd"].as_str().unwrap_or_default(), &cwd, v["secs"].as_u64().unwrap_or(30), &|| super::super::CANCEL.load(Ordering::SeqCst))
+        }
+
+        /// fetch_file(json) -> "ok N" | "error: ..."
+        #[pyfunction]
+        fn fetch_file(spec: String) -> String {
+            super::fetch_file(&spec)
+        }
+
+        /// unzip(json) -> "ok N" | "error: ..."
+        #[pyfunction]
+        fn unzip(spec: String) -> String {
+            super::unzip(&spec)
         }
 
         /// cancelled(_) -> "1" when the Stop button was pressed, else "".

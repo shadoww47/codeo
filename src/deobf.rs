@@ -152,51 +152,9 @@ pub fn find_base64_strings(src: &str) -> Vec<(String, String)> {
     res
 }
 
-/// Indent Lua by block keywords (good enough for minified scripts).
+/// Re-indent Lua (token based, see `lua_fmt`).
 pub fn beautify(src: &str) -> String {
-    // Break minified code at ';' and keyword boundaries first.
-    let mut flat = String::new();
-    let mut quote: Option<char> = None;
-    for ch in src.chars() {
-        match quote {
-            Some(q) => {
-                flat.push(ch);
-                if ch == q {
-                    quote = None;
-                }
-            }
-            None => {
-                if ch == '"' || ch == '\'' {
-                    quote = Some(ch);
-                }
-                if ch == ';' {
-                    flat.push('\n');
-                } else {
-                    flat.push(ch);
-                }
-            }
-        }
-    }
-    let (mut out, mut depth) = (String::new(), 0i32);
-    for raw in flat.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let words: Vec<&str> = line.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
-        let opens = words.iter().filter(|w| matches!(**w, "function" | "do" | "then" | "repeat")).count() as i32;
-        let closes = words.iter().filter(|w| matches!(**w, "end" | "until")).count() as i32;
-        let first = words.first().copied().unwrap_or("");
-        let dedent_first = matches!(first, "end" | "else" | "elseif" | "until");
-        // `while x do` / `for .. do` count `do` once; `if .. then` once. `elseif .. then` nets zero.
-        let d = if dedent_first { (depth - 1).max(0) } else { depth };
-        out.push_str(&"  ".repeat(d as usize));
-        out.push_str(line);
-        out.push('\n');
-        let elseif_adj = if first == "elseif" { 1 } else { 0 };
-        depth = (depth + opens - elseif_adj - closes).max(0);
-    }
-    out
+    crate::lua_fmt::beautify(src)
 }
 
 /// Run every safe transform until the text stops changing.

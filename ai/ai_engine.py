@@ -335,7 +335,8 @@ Specialities: Lua (source/bytecode, MoonSec, IronBrew, Prometheus, Luraph loader
 Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"kryptx","args":["inspect","file.bin"]}   built-in Rust engines, ALWAYS try first:
      inspect <f>   auto-detects Lua/APK/DEX/ELF/other and reports
-     deobf <f>     peel loadstring layers + decrypt + deobfuscate Lua -> writes <f>.deobf.lua
+     deobf <f>     peel loadstring layers + decrypt + deobfuscate Lua, auto-runs the hooked Lua runner when code is still loaded at runtime -> <f>.deobf.lua
+     beautify <f> / minify <f>   pretty-print or minify Lua      dex <f> [--filter text]   list classes of a .dex or APK      patch <f> --offset N --bytes "90 90"   hex-patch bytes
      decrypt <f> --auto | --method xor|rc4|xor-b64|rc4-b64 --key K     encrypt <f> --method xor|rc4 --key K
      strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>      run <f> --secs 10 (same as lua_hook)      search <query> <paths...> [--hex] [--max 200] (text/bytes across files, folders, inside APK/ZIP)      report <f> (Markdown report)      bundle [--sandbox] [--copy]
 {"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}  {"action":"list_files"}
@@ -343,21 +344,117 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"run_python","name":"x.py"}                    run a script you wrote (inside the sandbox)
 {"action":"lua_hook","name":"x.lua"}                     run the target in a hooked, sandboxed real Lua 5.4: captures every loadstring layer (<f>.layerN_*.lua) and traces URLs/API calls (<f>.trace.txt). Best for VM loaders (MoonSec, IronBrew, Prometheus, Luraph) and for any script whose payload only appears at runtime
 {"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
-{"action":"install","package":"name"}                    needs user approval (/install on)
+{"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/), then import it in run_python scripts
+{"action":"sh","cmd":"ls -la; python3 x.py","secs":30}  run a shell command inside the sandbox folder (like Termux; needs YOLO mode). Tools you download into bin/ are on PATH
+{"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/kryptx_out). Files you create or change are also exported automatically at the end
 {"action":"final","answer":"short summary for the user, name any output files"}
 Format the final answer in Markdown (short headings, bullets, fenced code blocks).
 Rules: be efficient, prefer built-in engines, then lua_hook for VM loaders, then web_search + your own script.
 Write big outputs to files; never print huge data. Always finish with a final answer."""
 
-KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk"}
+KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex"}
 
 
 class Sandbox:
-    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True):
+    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True, allow_shell=False, export_dir=""):
         self.root = os.path.abspath(root)
         os.makedirs(self.root, exist_ok=True)
         self.allow_install, self.timeout, self.allow_exec = allow_install, timeout, allow_exec
+        self.allow_shell, self.export_dir = allow_shell, export_dir
         self.downloaded = set()
+        self.base = {}
+        pk = os.path.join(self.root, "pkgs")  # installed packages are importable from scripts the agent runs
+        if pk not in sys.path:
+            sys.path.insert(0, pk)
+
+    _SKIP_TOP = ("pkgs", "tmp", "bin")
+
+    def _snapshot(self):
+        snap = {}
+        for dp, dn, fn in os.walk(self.root):
+            rel = os.path.relpath(dp, self.root)
+            if rel.split(os.sep)[0] in self._SKIP_TOP:
+                dn[:] = []
+                continue
+            for f in fn:
+                if f.startswith(".") or (f.startswith("session") and f.endswith(".json")):
+                    continue
+                fp = os.path.join(dp, f)
+                try:
+                    st = os.stat(fp)
+                    snap[os.path.relpath(fp, self.root)] = (int(st.st_mtime), st.st_size)
+                except OSError:
+                    pass
+        return snap
+
+    def mark(self):
+        """Remember the files that exist now; whatever changes afterwards counts as the agent's output."""
+        self.base = self._snapshot()
+
+    def _export_target(self):
+        return self.export_dir or os.path.join(os.getcwd(), "kryptx_out")
+
+    def export(self, rels):
+        dst = self._export_target()
+        os.makedirs(dst, exist_ok=True)
+        done = []
+        for rel in rels:
+            src = self.path(rel)
+            if os.path.isdir(src):
+                continue
+            name = os.path.basename(rel)
+            out = os.path.join(dst, name)
+            try:
+                if os.path.exists(out) and open(out, "rb").read() != open(src, "rb").read():
+                    stem, ext = os.path.splitext(name)
+                    out = os.path.join(dst, "%s_%d%s" % (stem, int(time.time()), ext))
+                shutil.copyfile(src, out)
+                done.append(out)
+            except OSError as e:
+                done.append("! %s: %s" % (name, e))
+        return done
+
+    def auto_export(self):
+        if not self.export_dir:
+            return []
+        now = self._snapshot()
+        new = sorted(r for r, v in now.items() if self.base.get(r) != v)
+        return self.export(new[:60]) if new else []
+
+    def _pypi_install(self, pkg, depth=0, done=None):
+        done = done if done is not None else set()
+        key = pkg.lower().replace("_", "-")
+        if key in done or len(done) >= 8:
+            return []
+        done.add(key)
+        try:
+            meta = json.loads(_http("https://pypi.org/pypi/%s/json" % pkg, limit=3000000))
+        except Exception as e:
+            return ["%s: not found on PyPI (%s)" % (pkg, e)]
+        whl = next((u for u in meta.get("urls", []) if u.get("filename", "").endswith("-none-any.whl")), None)
+        if not whl:
+            return ["%s: no pure-Python wheel (native packages cannot run on the phone)" % pkg]
+        pk = self.path("pkgs")
+        os.makedirs(pk, exist_ok=True)
+        tmp = os.path.join(pk, "_" + whl["filename"])
+        r = kryptx_native.fetch_file(json.dumps({"url": whl["url"], "path": tmp, "limit": 30000000}))
+        if not r.startswith("ok"):
+            return ["%s: %s" % (pkg, r)]
+        u = kryptx_native.unzip(json.dumps({"zip": tmp, "dest": pk}))
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        out = ["%s %s: %s files" % (pkg, meta.get("info", {}).get("version", "?"), u.replace("ok ", ""))]
+        if depth < 2:
+            for req in meta.get("info", {}).get("requires_dist") or []:
+                if ";" in req:  # skip environment markers and extras
+                    continue
+                m = re.match(r"[A-Za-z0-9._-]+", req)
+                if m:
+                    out += self._pypi_install(m.group(0), depth + 1, done)
+        return out
 
     def path(self, name):
         p = os.path.abspath(os.path.join(self.root, name))
@@ -413,6 +510,42 @@ class Sandbox:
             if len(txt) < 200 and "<" in page[:500]:
                 txt += "\n(hint: this page is mostly JavaScript, so its content is not available through fetch_url. Do not keep fetching its scripts; use another source or answer with what you have.)"
             return txt
+        if k == "sh":
+            if not self.allow_shell:
+                return "denied: shell commands need YOLO mode (turn it on with /yolo)"
+            cmd = str(a.get("cmd", "")).strip()
+            if not cmd:
+                return "error: empty cmd"
+            secs = max(1, min(int(a.get("secs", 30)), 300))
+            low = " %s " % re.sub(r"[\n;&|]", " ", cmd.lower())
+            for bad in (" rm -rf /", " rm -fr /", " mkfs", " dd if=", " reboot ", " su ", " pm uninstall", " pm clear", "/data/data"):
+                if bad in low:
+                    return "denied: blocked command pattern %r" % bad.strip()
+            if kryptx_native is not None and hasattr(kryptx_native, "sh"):
+                return kryptx_native.sh(json.dumps({"cmd": cmd, "cwd": self.root, "secs": secs}))[:8000]
+            if subprocess is None:
+                return "error: no shell available in this build"
+            old = self.timeout
+            self.timeout = secs
+            try:
+                return self._run(["sh", "-c", cmd])
+            finally:
+                self.timeout = old
+        if k == "unzip":
+            if kryptx_native is None:
+                return self._run(["unzip", "-o", self.path(a["name"]), "-d", self.path(str(a.get("dest", "out")))])
+            return kryptx_native.unzip(json.dumps({"zip": self.path(a["name"]), "dest": self.path(str(a.get("dest", "out")))}))
+        if k == "export":
+            names = a.get("names") or [a.get("name")]
+            res = self.export([str(n) for n in names if n])
+            return "exported to %s:\n%s" % (self._export_target(), "\n".join(res)) if res else "nothing to export"
+        if k == "download" and kryptx_native is not None and hasattr(kryptx_native, "fetch_file"):
+            name = str(a.get("name") or os.path.basename(urllib.parse.urlparse(str(a.get("url", ""))).path) or "download.bin")
+            r = kryptx_native.fetch_file(json.dumps({"url": str(a.get("url", "")), "path": self.path(name), "limit": 50000000}))
+            if r.startswith("ok"):
+                self.downloaded.add(name)
+                return "downloaded %s (%s bytes). Use sh / run_python / unzip on it." % (name, r[3:])
+            return r
         if k == "download":
             name = str(a.get("name") or os.path.basename(urllib.parse.urlparse(str(a.get("url", ""))).path) or "download.txt")
             data = _http(str(a.get("url", "")), limit=5000000)
@@ -451,8 +584,10 @@ class Sandbox:
                 ok = input("AI wants to install %r into the sandbox. Allow? [y/N] " % pkg).strip().lower() == "y"
             if not ok:
                 return "denied: install needs approval (run with --allow-install)"
-            if subprocess is None:
-                return "install unavailable in the embedded interpreter; use Termux (export runner) for extra packages"
+            if subprocess is None or not sys.executable:
+                if kryptx_native is None or not hasattr(kryptx_native, "fetch_file"):
+                    return "install unavailable in this build"
+                return "\n".join(self._pypi_install(pkg))[:3000] + "\n(import it from a run_python script; native packages are not supported)"
             return self._run([sys.executable or "python3", "-m", "pip", "install", "--target", os.path.join(self.root, "pkgs"), pkg])
         return "unknown action %r" % k
 
@@ -520,6 +655,7 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             names.append("%s (%d bytes)" % (os.path.basename(f), os.path.getsize(dst)))
         except OSError as e:
             log.write("! cannot copy %s: %s\n" % (f, e))
+    sandbox.mark()
     system = AGENT_SYSTEM
     if cfg.thinking:
         system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
@@ -584,6 +720,14 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         msgs.append({"role": "user", "content": "Result:\n" + result})
     else:
         answer = "(stopped: step limit reached - ask me to continue)"
+    try:
+        exported = sandbox.auto_export()
+    except Exception as e:  # never lose the answer over an export problem
+        exported = ["! export failed: %s" % e]
+    if exported:
+        log.write("✔ saved %d file(s) to %s\n" % (len(exported), sandbox._export_target()))
+        for x in exported[:12]:
+            log.write("  └ %s\n" % x)
     if answer is not None:
         log.write("\n" + answer.strip() + "\n")
     if session:
@@ -613,6 +757,7 @@ def main(argv=None):
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--yolo", action="store_true")
     ap.add_argument("--session", default="", help="JSON file keeping the conversation between runs")
+    ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
     cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
@@ -625,7 +770,7 @@ def main(argv=None):
         if a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
-            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo), a.file, a.max_steps, session=a.session or None)
+            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export), a.file, a.max_steps, session=a.session or None)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:

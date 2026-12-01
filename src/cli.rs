@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.5.2", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.7.2", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -83,6 +83,29 @@ pub enum Cmd {
         #[arg(long)]
         copy: bool,
     },
+    /// Pretty-print Lua (one statement per line, indented) -> <name>.pretty.lua
+    Beautify { file: PathBuf },
+    /// Strip comments and whitespace from Lua -> <name>.min.lua
+    Minify { file: PathBuf },
+    /// Hex editor: overwrite bytes at an offset (hex digits) -> <name>.patched
+    Patch {
+        file: PathBuf,
+        #[arg(long)]
+        offset: usize,
+        #[arg(long)]
+        bytes: String,
+    },
+    /// List classes of a DEX file (or all classes.dex inside an APK), optional --filter text
+    Dex {
+        file: PathBuf,
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long, default_value_t = 300)]
+        max: usize,
+        /// show fields and methods (with signatures) of classes whose name contains this text
+        #[arg(long)]
+        class: Option<String>,
+    },
     /// Native ELF report (.so): hardening, JNI exports, imports
     Elf { file: PathBuf },
     /// APK report: manifest, permissions, DEX findings, native libs, embedded Lua
@@ -93,6 +116,33 @@ pub enum Cmd {
         #[arg(short, long)]
         file: Option<PathBuf>,
     },
+}
+
+/// Static unwrap first; if the result still loads code at runtime, run the hooked Lua runner and
+/// continue from the deepest captured layer.
+fn auto_deobf(file: &Path, data: &[u8]) -> Result<String, String> {
+    let (mut rep, mut out) = tools::lua_lab_report(data);
+    let text = String::from_utf8_lossy(&out).into_owned();
+    if text.contains("loadstring") || text.contains("load(") || text.contains("getfenv") {
+        let r = lua_run::run(data, 6);
+        let layers: Vec<&(String, Vec<u8>)> = r.dumps.iter().filter(|d| d.0.chars().all(|c| c.is_ascii_digit())).collect();
+        if r.error.is_some() && r.dumps.is_empty() {
+            rep += "\n(the script still loads code at runtime; this build has no Lua runner)\n";
+        } else {
+            rep += &format!("\n── Auto-run (hooked Lua) ──\n{}\n", lua_run::report(&r, 6).trim_end());
+            if !r.log.is_empty() {
+                let p = write_out(file, ".trace.txt", r.log.join("\n").as_bytes())?;
+                rep += &format!("wrote {}\n", p.display());
+            }
+            if let Some((_, deepest)) = layers.last() {
+                let (rep2, out2) = tools::lua_lab_report(deepest);
+                rep += &format!("\n── Deepest layer ({} bytes) ──\n{}\n", deepest.len(), rep2.lines().take(25).collect::<Vec<_>>().join("\n"));
+                out = out2;
+            }
+        }
+    }
+    let p = write_out(file, ".deobf.lua", &out)?;
+    Ok(format!("{rep}\nwrote {}", p.display()))
 }
 
 fn out_file(file: &Path, suffix: &str) -> PathBuf {
@@ -126,11 +176,26 @@ pub fn run(cli: Cli) -> Result<String, String> {
             };
             Ok(s)
         }
-        Cmd::Deobf { file } => {
-            let (rep, out) = tools::lua_lab_report(&util::read_file(&file)?);
-            let p = write_out(&file, ".deobf.lua", &out)?;
-            Ok(format!("{rep}\nwrote {}", p.display()))
+        Cmd::Deobf { file } => auto_deobf(&file, &util::read_file(&file)?),
+        Cmd::Beautify { file } => {
+            let out = crate::lua_fmt::beautify(&String::from_utf8_lossy(&util::read_file(&file)?));
+            let p = write_out(&file, ".pretty.lua", out.as_bytes())?;
+            Ok(format!("formatted {} lines\nwrote {}", out.lines().count(), p.display()))
         }
+        Cmd::Minify { file } => {
+            let data = util::read_file(&file)?;
+            let out = crate::lua_fmt::minify(&String::from_utf8_lossy(&data));
+            let p = write_out(&file, ".min.lua", out.as_bytes())?;
+            Ok(format!("{} -> {} bytes\nwrote {}", data.len(), out.len(), p.display()))
+        }
+        Cmd::Patch { file, offset, bytes } => {
+            let mut data = util::read_file(&file)?;
+            let patch = crate::hexedit::parse_hex(&bytes)?;
+            crate::hexedit::patch(&mut data, offset, &patch)?;
+            let p = write_out(&file, ".patched", &data)?;
+            Ok(format!("patched {} byte(s) at 0x{offset:X}\n{}\nwrote {}", patch.len(), binfo::hexdump(&data, offset.saturating_sub(offset % 16), 48), p.display()))
+        }
+        Cmd::Dex { file, filter, max, class } => crate::dex::report(&file, filter.as_deref(), max, class.as_deref()),
         Cmd::Decrypt { file, auto, method, key } => {
             let data = util::read_file(&file)?;
             let (msg, plain) = match (method, key) {

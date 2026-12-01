@@ -13,6 +13,83 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Copy to the real Android clipboard (falls back to egui's).
+/// Selected character range of the TextEdit `id` (None when nothing is selected).
+fn sel_range(ctx: &egui::Context, id: egui::Id) -> Option<(usize, usize)> {
+    let r = egui::TextEdit::load_state(ctx, id)?.cursor.char_range()?;
+    let (a, b) = (r.primary.index.min(r.secondary.index), r.primary.index.max(r.secondary.index));
+    (a < b).then_some((a, b))
+}
+
+fn char_slice(s: &str, a: usize, b: usize) -> String {
+    s.chars().skip(a).take(b - a).collect()
+}
+
+/// Insert `t` at the text cursor of the TextEdit `id` (replacing a selection) and put the cursor after it.
+pub fn insert_at_cursor(ctx: &egui::Context, id: egui::Id, buf: &mut String, t: &str) {
+    let n = buf.chars().count();
+    let (a, b) = sel_range(ctx, id).or_else(|| egui::TextEdit::load_state(ctx, id).and_then(|s| s.cursor.char_range()).map(|r| (r.primary.index.min(n), r.primary.index.min(n)))).unwrap_or((n, n));
+    let (a, b) = (a.min(n), b.min(n));
+    let byte = |i: usize| buf.char_indices().nth(i).map(|(b, _)| b).unwrap_or(buf.len());
+    let (ba, bb) = (byte(a), byte(b));
+    buf.replace_range(ba..bb, t);
+    if let Some(mut st) = egui::TextEdit::load_state(ctx, id) {
+        st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(a + t.chars().count()))));
+        st.store(ctx, id);
+    }
+}
+
+/// Long-press menu for a text box: Paste, Cut, Copy, Select all, Clear. Sets `paste` when Paste is tapped.
+pub fn edit_menu(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, buf: &mut String, paste: &mut bool) {
+    if ui.button("Paste").clicked() {
+        *paste = true;
+        ui.close_menu();
+    }
+    let sel = sel_range(ctx, id);
+    if ui.button("Cut").clicked() {
+        match sel {
+            Some((a, b)) => {
+                copy(ctx, char_slice(buf, a, b));
+                insert_at_cursor(ctx, id, buf, "");
+            }
+            None => {
+                copy(ctx, buf.clone());
+                buf.clear();
+            }
+        }
+        ui.close_menu();
+    }
+    if ui.button("Copy").clicked() {
+        copy(ctx, sel.map(|(a, b)| char_slice(buf, a, b)).unwrap_or_else(|| buf.clone()));
+        ui.close_menu();
+    }
+    if ui.button("Select all").clicked() {
+        if let Some(mut st) = egui::TextEdit::load_state(ctx, id) {
+            let n = buf.chars().count();
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(n))));
+            st.store(ctx, id);
+        }
+        ui.close_menu();
+    }
+    if ui.button("Clear").clicked() {
+        buf.clear();
+        ui.close_menu();
+    }
+}
+
+/// One horizontally scrolling row of small buttons (swipe sideways for more).
+fn scroll_row(ui: &mut egui::Ui, id: &'static str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+        ui.horizontal(|ui| add(ui));
+    });
+}
+
+/// Ask the app to open the Select & copy sheet for `text` (works from any render function).
+pub fn req_select(ctx: &egui::Context, text: impl Into<String>) {
+    let t: String = text.into();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("kx_select_req"), t));
+    ctx.request_repaint();
+}
+
 pub fn copy(ctx: &egui::Context, text: impl Into<String>) {
     let t: String = text.into();
     if !crate::android_perm::set_clipboard(&t) {
@@ -68,27 +145,15 @@ pub fn field(ui: &mut egui::Ui, buf: &mut String, hint: &str, password: bool, ro
             ui.add(egui::TextEdit::multiline(buf).hint_text(hint).desired_rows(rows).desired_width(w).font(FontId::monospace(13.0)))
         };
         let mut paste = ui.button("Paste").clicked();
-        r.context_menu(|ui| {
-            if ui.button("Paste").clicked() {
-                paste = true;
-                ui.close_menu();
-            }
-            if ui.button("Copy").clicked() {
-                copy(&ctx, buf.clone());
-                ui.close_menu();
-            }
-            if ui.button("Clear").clicked() {
-                buf.clear();
-                ui.close_menu();
-            }
-        });
+        let rid = r.id;
+        r.context_menu(|ui| edit_menu(ui, &ctx, rid, buf, &mut paste));
         if paste {
             if let Some(t) = crate::android_perm::clipboard_text() {
                 let t = if rows <= 1 { t.trim().lines().next().unwrap_or("").to_string() } else { t };
                 if replace || password {
                     *buf = t;
                 } else {
-                    buf.push_str(&t);
+                    insert_at_cursor(&ctx, rid, buf, &t);
                 }
             }
         }
@@ -118,17 +183,46 @@ pub struct Pal {
 
 /// Red outline for the Black & Red theme (none for the other themes).
 pub fn ol(p: Pal) -> egui::Stroke {
-    if p.bg == Color32::BLACK { egui::Stroke::new(1.0, Color32::from_rgb(0x9A, 0x16, 0x16)) } else { egui::Stroke::NONE }
+    if p.bg == Color32::BLACK { egui::Stroke::new(1.0, dk(p.accent, 0.6)) } else { egui::Stroke::NONE }
 }
 
+/// Scale a colour's brightness (used to derive outline and fill shades from the accent).
+pub fn dk(c: Color32, f: f32) -> Color32 {
+    Color32::from_rgb((c.r() as f32 * f).min(255.0) as u8, (c.g() as f32 * f).min(255.0) as u8, (c.b() as f32 * f).min(255.0) as u8)
+}
+
+pub const ACCENTS: &[(&str, &str, [u8; 3])] = &[
+    ("red", "Red", [0xFF, 0x2A, 0x2A]),
+    ("orange", "Orange", [0xEF, 0x5C, 0x2C]),
+    ("green", "Green", [0x2E, 0xD4, 0x7A]),
+    ("blue", "Blue", [0x4D, 0xA3, 0xFF]),
+    ("purple", "Purple", [0xB1, 0x6C, 0xFF]),
+    ("pink", "Pink", [0xFF, 0x5F, 0xA2]),
+];
+
 impl Pal {
-    fn of(theme: &str) -> Pal {
+    /// `accent` is "auto" (theme default) or one of `ACCENTS`.
+    fn of(theme: &str, accent: &str) -> Pal {
+        let pick = ACCENTS.iter().find(|a| a.0 == accent).map(|a| Color32::from_rgb(a.2[0], a.2[1], a.2[2]));
+        if theme == "light" {
+            return Pal {
+                bg: Color32::from_rgb(0xF6, 0xF3, 0xF1),
+                panel: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                card: Color32::from_rgb(0xEC, 0xE7, 0xE4),
+                accent: pick.map(|c| dk(c, 0.85)).unwrap_or(Color32::from_rgb(0xD9, 0x48, 0x0F)),
+                gold: Color32::from_rgb(0x9A, 0x62, 0x00),
+                cream: Color32::from_rgb(0x1B, 0x1A, 0x19),
+                dim: Color32::from_rgb(0x6B, 0x64, 0x5F),
+                red: Color32::from_rgb(0xC6, 0x28, 0x28),
+                green: Color32::from_rgb(0x1E, 0x8E, 0x3E),
+            };
+        }
         if theme == "redline" {
             return Pal {
                 bg: Color32::BLACK,
                 panel: Color32::from_rgb(0x07, 0x00, 0x00),
                 card: Color32::from_rgb(0x0E, 0x02, 0x02),
-                accent: Color32::from_rgb(0xFF, 0x1E, 0x1E),
+                accent: pick.unwrap_or(Color32::from_rgb(0xFF, 0x2A, 0x2A)),
                 gold: Color32::from_rgb(0xFF, 0x8A, 0x7A),
                 cream: Color32::from_rgb(0xF4, 0xEC, 0xEC),
                 dim: Color32::from_rgb(0x9A, 0x7A, 0x7A),
@@ -143,7 +237,7 @@ impl Pal {
         };
         Pal {
             bg, panel, card,
-            accent: Color32::from_rgb(0xEF, 0x5C, 0x2C),
+            accent: pick.unwrap_or(Color32::from_rgb(0xEF, 0x5C, 0x2C)),
             gold: Color32::from_rgb(0xFF, 0xD0, 0x6B),
             cream: Color32::from_rgb(0xF8, 0xF8, 0xEC),
             dim: Color32::from_rgb(0x8E, 0x8E, 0x84),
@@ -158,9 +252,11 @@ Pages:    /home /chat /chats /files /outputs /prompts /tools /settings /terms /h
 Chat:     /new  /clear  /stop  /retry  /find <text>  /export  /open <path|last>\n\
 Files:    /attach <file|folder>  /detach  /attached  /search [--hex] <text>  /report [--run]  /bundle [--sandbox] [--copy]  /share\n\
 Usage:    /usage (tokens, requests, limits)   Auto-try: Settings > Auto-try\n\
-Modes:    /yolo [on|off]  /thinking [on|off]  (both ON by default)\n\
+Modes:    /yolo [on|off]  /thinking [on|off]  (both ON by default; YOLO lets the AI run shell commands, install pure-Python packages and save results to Download/kryptx_out)
+Termux:   /termux (open Termux + copy the path command)   Outputs > To Termux sends a text file
+Select:   long-press any message > Select text... (drag, double-tap word, triple-tap line, COPY / ALL / SHARE)   Keys: ESC TAB CTRL arrows\n\
 Analyse:  /run [secs] (hooked Lua 5.4: captures layers + API trace)  /diff (compare)  /inspect  /deobf  /decrypt [xor|rc4|xor-b64|rc4-b64 KEY]  /encrypt <xor|rc4> KEY\n\
-          /strings [min]  /hex [offset len]  /elf  /apk\n\
+          /strings [min]  /hex [offset len]  /elf  /apk  /beautify  /minify  /dex [filter]  /smali <class>  /termux  /patch <offset> <hex bytes>\n\
 Output:   /save [name]   /copy\n\
 AI:       /provider nvidia|groq|openrouter|openai|custom   /model <id>   /models (picker)\n\
           /endpoint <url>   /key <api key>   /install on|off\n\
@@ -278,6 +374,20 @@ pub struct KryptxApp {
     auto_left: u32,
     steps_left: u32,
     auto_at: Option<(std::time::Instant, String)>,
+    // app lock, backup
+    locked: bool,
+    pub(crate) sel_text: Option<String>,
+    keys_open: bool,
+    last_frame: std::time::Instant,
+    pub(crate) pin_entry: String,
+    pub(crate) pin_err: String,
+    pub(crate) pin_fail: u32,
+    pub(crate) pin_until: Option<std::time::Instant>,
+    pub(crate) pin_a: String,
+    pub(crate) pin_b: String,
+    pub(crate) pin_msg: String,
+    pub(crate) bk_secrets: bool,
+    pub(crate) bk_msg: String,
     auto_run: bool,
     // termux-like selection + history
     pub(crate) sel_mode: bool,
@@ -327,10 +437,16 @@ impl KryptxApp {
         if cfg.prompts.is_empty() {
             cfg.prompts = default_prompts();
         }
+        if cfg.theme_v < 2 {
+            // v1.5.x: the Black & Red theme becomes the default for existing installs once
+            cfg.theme = "redline".into();
+            cfg.theme_v = 2;
+        }
         cc.egui_ctx.set_zoom_factor(cfg.zoom);
         let (tx, rx) = channel();
         let start = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download") } else { PathBuf::from(".") };
-        let pal = Pal::of(&cfg.theme);
+        let pal = Pal::of(&cfg.theme, &cfg.accent);
+        let locked0 = !cfg.pin_hash.is_empty();
         let auto_update = cfg.auto_update && !cfg.repo.is_empty();
         let mut app = Self {
             saved_cfg: cfg.clone(), cfg, pal, page: Page::Home, drawer: false, lines: vec![], partial: String::new(), input: String::new(),
@@ -341,7 +457,7 @@ impl KryptxApp {
             t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0, run_mark: 0, live: String::new(), live_think: String::new(), run_start: None, last_prompt: String::new(), in_fence: false, search_open: false, search: String::new(),
             cmp_a: String::new(), cmp_b: String::new(), cmp_rows: vec![], cmp_msg: String::new(),
             usage: crate::usage::Usage::load(), warned: 0, warned_day: String::new(), override_day: String::new(),
-            last_activity: std::time::Instant::now(), user_stopped: false, auto_left: 0, steps_left: 0, auto_at: None, auto_run: false,
+            last_activity: std::time::Instant::now(), user_stopped: false, auto_left: 0, steps_left: 0, auto_at: None, auto_run: false, locked: locked0, sel_text: None, keys_open: true, last_frame: std::time::Instant::now(), pin_entry: String::new(), pin_err: String::new(), pin_fail: 0, pin_until: None, pin_a: String::new(), pin_b: String::new(), pin_msg: String::new(), bk_secrets: false, bk_msg: String::new(),
             sel_mode: false, sel_a: None, sel_b: None, hist: vec![], hist_i: None,
         };
         let cur = app.cfg.current_chat.clone();
@@ -962,6 +1078,9 @@ impl KryptxApp {
                 let _ = t2.send(Msg::Chunk(g, chunk));
                 c2.request_repaint();
             });
+            if cfg.notify && crate::android_perm::in_background() {
+                crate::android_perm::notify("Kryptx", if r.is_ok() { "The AI finished your request." } else { "The AI run stopped with an error." });
+            }
             let _ = tx.send(Msg::Done(g, r.err()));
             ctx.request_repaint();
         });
@@ -1111,6 +1230,35 @@ impl KryptxApp {
                 if let Some(n) = rest.first().and_then(|x| parse_num(x)) { a.extend([s("--secs"), n.to_string()]); }
                 self.run_local(ctx, a);
             },
+            "beautify" | "pretty" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("beautify"), f]) },
+            "minify" => if let Some(f) = self.need_file() { self.run_local(ctx, vec![s("minify"), f]) },
+            "dex" => if let Some(f) = self.need_file() {
+                let mut a = vec![s("dex"), f];
+                if let Some(q) = rest.first() { a.extend([s("--filter"), q.to_string()]); }
+                self.run_local(ctx, a);
+            },
+            "termux" => {
+                let cmd = "termux-setup-storage; cd ~/storage/downloads/kryptx_out && ls -l";
+                copy(ctx, cmd);
+                if crate::android_perm::open_package("com.termux") {
+                    self.push(Kind::Info, &format!("Opened Termux. The command is on your clipboard (paste it there):\n{cmd}\nFiles the AI saves in Download/kryptx_out appear in ~/storage/downloads/kryptx_out."));
+                } else {
+                    self.push(Kind::Error, "! Termux is not installed. Get it from F-Droid or GitHub, then run /termux again.");
+                }
+            }
+            "smali" | "methods" => if let Some(f) = self.need_file() {
+                match rest.first() {
+                    Some(c) => self.run_local(ctx, vec![s("dex"), f, s("--class"), c.to_string()]),
+                    None => self.push(Kind::Info, "usage: /smali <class name part>  (lists fields and methods with signatures)"),
+                }
+            },
+            "patch" => if rest.len() >= 2 {
+                if let (Some(f), Some(off)) = (self.need_file(), parse_num(&rest[0])) {
+                    self.run_local(ctx, vec![s("patch"), f, s("--offset"), off.to_string(), s("--bytes"), rest[1..].join(" ")]);
+                }
+            } else {
+                self.push(Kind::Info, "usage: /patch <offset> <hex bytes>   e.g. /patch 16 90 90 (offset in decimal)");
+            },
             "diff" => {
                 if let Some(f) = &self.file { self.cmp_a = f.display().to_string(); }
                 if let Some(l) = &self.last_written { self.cmp_b = l.display().to_string(); }
@@ -1212,6 +1360,9 @@ impl KryptxApp {
                 // keyboard height already includes the navigation bar
                 (t.max(8.0), b.max(8.0), (k - b).max(0.0))
             };
+            // manual nudge from Settings for devices where detection is slightly off
+            self.inset.0 = (self.inset.0 + self.cfg.adj_top).max(0.0);
+            self.inset.1 = (self.inset.1 + self.cfg.adj_bottom).max(0.0);
         } else {
             // insets unavailable: fall back to the manual values
             self.inset = (self.cfg.safe_top, self.cfg.safe_bottom, if self.input_focused { self.cfg.kb_lift } else { 0.0 });
@@ -1282,6 +1433,10 @@ impl KryptxApp {
                             r.context_menu(|ui| {
                                 if ui.button("Copy").clicked() {
                                     copy(&ctx, t.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.button("Select text…").clicked() {
+                                    req_select(&ctx, t.clone());
                                     ui.close_menu();
                                 }
                                 if ui.button("Select from here").clicked() {
@@ -1408,6 +1563,14 @@ impl KryptxApp {
                         copy(&c2, text.clone());
                         ui.close_menu();
                     }
+                    if ui.button("Select text…").clicked() {
+                        req_select(&c2, text.clone());
+                        ui.close_menu();
+                    }
+                    if ui.button("Share").clicked() {
+                        crate::android_perm::share_text("Kryptx", &text);
+                        ui.close_menu();
+                    }
                 });
                 prose.clear();
             }
@@ -1431,6 +1594,9 @@ impl KryptxApp {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("Copy").clicked() {
                                 copy(ctx, body.clone());
+                            }
+                            if ui.small_button("Select").clicked() {
+                                req_select(ctx, body.clone());
                             }
                         });
                     });
@@ -1476,13 +1642,23 @@ impl KryptxApp {
                 copy(ctx, text.clone());
                 ui.close_menu();
             }
+            if ui.button("Select text…").clicked() {
+                req_select(ctx, text.clone());
+                ui.close_menu();
+            }
         });
     }
 
     fn input_bar(&mut self, ui: &mut egui::Ui) -> bool {
         let (p, mut submit) = (self.pal, false);
         let mut chip = None::<&str>;
-        ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
+        ui.spacing_mut().button_padding = egui::vec2(8.0, 2.0);
+        ui.spacing_mut().interact_size.y = 26.0;
+        scroll_row(ui, "kx_row1", |ui| {
+            if ui.small_button(if self.keys_open { "⌨ hide" } else { "⌨ keys" }).clicked() {
+                self.keys_open = !self.keys_open;
+            }
             for (label, cmd) in CHIPS {
                 if ui.small_button(*label).clicked() {
                     chip = Some(*cmd);
@@ -1502,51 +1678,19 @@ impl KryptxApp {
             if ui.small_button("Export").clicked() {
                 chip = Some("/export");
             }
-        });
-        // Termux-style extra keys
-        ui.horizontal_wrapped(|ui| {
-            for k in ["/", "-", "_", "|", "~", "."] {
-                if ui.small_button(RichText::new(k).monospace()).clicked() {
-                    self.input.push_str(k);
-                }
-            }
-            if ui.small_button("Prev").clicked() && !self.hist.is_empty() {
-                let i = match self.hist_i {
-                    None => self.hist.len() - 1,
-                    Some(i) => i.saturating_sub(1),
-                };
-                self.hist_i = Some(i);
-                self.input = self.hist[i].clone();
-            }
-            if ui.small_button("Next").clicked() {
-                match self.hist_i {
-                    Some(i) if i + 1 < self.hist.len() => {
-                        self.hist_i = Some(i + 1);
-                        self.input = self.hist[i + 1].clone();
-                    }
-                    _ => {
-                        self.hist_i = None;
-                        self.input.clear();
-                    }
-                }
-            }
             if ui.small_button("Copy last").clicked() {
-                let mut j = self.lines.len();
-                while j > 0 && self.lines[j - 1].kind != Kind::Text {
-                    j -= 1;
-                }
-                let end = j;
-                while j > 0 && self.lines[j - 1].kind == Kind::Text {
-                    j -= 1;
-                }
-                let t = self.lines[j..end].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                let t = self.last_answer();
                 copy(ui.ctx(), t.trim().to_string());
+            }
+            if ui.small_button("Select text").clicked() {
+                let t = self.last_answer();
+                req_select(ui.ctx(), t);
             }
             if ui.small_button("Share").clicked() {
                 let t = self.last_answer();
                 self.share(&t);
             }
-            if ui.small_button("Select").clicked() {
+            if ui.small_button("Lines").clicked() {
                 self.sel_mode = true;
                 self.sel_a = None;
                 self.sel_b = None;
@@ -1555,8 +1699,9 @@ impl KryptxApp {
         // Termux-style key rows 2 and 3: ESC TAB CTRL arrows HOME END + symbols
         let kid = egui::Id::new("kx_input");
         let ctx3 = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            let big = |s: &str| egui::Button::new(RichText::new(s).monospace().size(15.0).strong()).min_size(egui::vec2(42.0, 34.0));
+        if self.keys_open {
+        scroll_row(ui, "kx_row2", |ui| {
+            let big = |s: &str| egui::Button::new(RichText::new(s).monospace().size(14.0).strong()).min_size(egui::vec2(34.0, 28.0));
             if ui.add(big("ESC")).clicked() {
                 if self.sel_mode {
                     self.sel_mode = false;
@@ -1658,13 +1803,17 @@ impl KryptxApp {
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            for k in [":", "=", "\"", "'", "(", ")", "{", "}", "[", "]", "<", ">", "$", "&", "*", "#"] {
-                if ui.add(egui::Button::new(RichText::new(k).monospace().size(15.0)).min_size(egui::vec2(34.0, 32.0))).clicked() {
+        scroll_row(ui, "kx_row3", |ui| {
+            for k in ["/", "-", "_", "|", "~", ".", ":", "=", "\"", "'", "(", ")", "{", "}", "[", "]", "<", ">", "$", "&", "*", "#"] {
+                if ui.add(egui::Button::new(RichText::new(k).monospace().size(14.0)).min_size(egui::vec2(30.0, 28.0))).clicked() {
                     self.input.push_str(k);
                 }
             }
         });
+        }
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+        ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
+        ui.spacing_mut().interact_size.y = 34.0;
         ui.horizontal(|ui| {
             ui.label(RichText::new(">").monospace().size(16.0).strong().color(p.accent));
             let w = (ui.available_width() - 140.0).max(80.0);
@@ -1672,23 +1821,11 @@ impl KryptxApp {
             self.input_focused = r.has_focus();
             let mut paste = ui.button("Paste").clicked();
             let ctx2 = ui.ctx().clone();
-            r.context_menu(|ui| {
-                if ui.button("Paste").clicked() {
-                    paste = true;
-                    ui.close_menu();
-                }
-                if ui.button("Copy").clicked() {
-                    copy(&ctx2, self.input.clone());
-                    ui.close_menu();
-                }
-                if ui.button("Clear").clicked() {
-                    self.input.clear();
-                    ui.close_menu();
-                }
-            });
+            r.context_menu(|ui| edit_menu(ui, &ctx2, kid, &mut self.input, &mut paste));
             if paste {
-                if let Some(t) = crate::android_perm::clipboard_text() {
-                    self.input.push_str(t.trim());
+                match crate::android_perm::clipboard_text() {
+                    Some(t) => insert_at_cursor(&ctx2, kid, &mut self.input, t.lines().collect::<Vec<_>>().join(" ").trim()),
+                    None => self.push(Kind::Error, "! Clipboard is empty or Android blocked reading it. Settings > Test clipboard shows why."),
                 }
             }
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -1753,7 +1890,7 @@ impl KryptxApp {
 
     fn apply_style(&self, ctx: &egui::Context) {
         let p = self.pal;
-        let mut v = egui::Visuals::dark();
+        let mut v = if self.cfg.theme == "light" { egui::Visuals::light() } else { egui::Visuals::dark() };
         v.panel_fill = p.bg;
         v.window_fill = p.panel;
         v.extreme_bg_color = p.card;
@@ -1763,12 +1900,12 @@ impl KryptxApp {
         v.selection.bg_fill = p.accent;
         if self.cfg.theme == "redline" {
             // thin, dark-red outlines only on interactive widgets and cards; separators stay almost invisible
-            let line = egui::Stroke::new(1.0, Color32::from_rgb(0x9A, 0x16, 0x16));
+            let line = egui::Stroke::new(1.0, dk(p.accent, 0.6));
             let hot = egui::Stroke::new(1.2, p.accent);
             v.window_stroke = line;
             v.window_rounding = Rounding::same(10.0);
             v.clip_rect_margin = 4.0;
-            v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x2A, 0x08, 0x08));
+            v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, dk(p.accent, 0.16));
             v.widgets.noninteractive.rounding = Rounding::same(8.0);
             v.widgets.inactive.bg_stroke = line;
             v.widgets.hovered.bg_stroke = hot;
@@ -1780,9 +1917,9 @@ impl KryptxApp {
             }
             v.widgets.inactive.weak_bg_fill = Color32::BLACK;
             v.widgets.inactive.bg_fill = Color32::BLACK;
-            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x22, 0x04, 0x04);
-            v.widgets.active.weak_bg_fill = Color32::from_rgb(0x44, 0x08, 0x08);
-            v.selection.bg_fill = Color32::from_rgb(0x8A, 0x10, 0x10);
+            v.widgets.hovered.weak_bg_fill = dk(p.accent, 0.14);
+            v.widgets.active.weak_bg_fill = dk(p.accent, 0.28);
+            v.selection.bg_fill = dk(p.accent, 0.55);
             v.selection.stroke = egui::Stroke::new(1.0, p.cream);
         }
         ctx.set_visuals(v);
@@ -1796,9 +1933,24 @@ impl KryptxApp {
 
 impl eframe::App for KryptxApp {
     fn update(&mut self, ctx: &egui::Context, _f: &mut eframe::Frame) {
+        crate::android_perm::touch_frame();
+        if self.page == Page::Chat {
+            // pinch with two fingers to change the text size
+            let z = ctx.input(|i| i.zoom_delta());
+            if (z - 1.0).abs() > 0.005 {
+                self.cfg.font_size = (self.cfg.font_size * z).clamp(9.0, 28.0);
+            }
+        }
+        // coming back after the UI was paused (app in background) re-locks when a PIN is set
+        if !self.cfg.pin_hash.is_empty() && self.last_frame.elapsed() > std::time::Duration::from_secs(45) {
+            self.locked = true;
+            self.pin_entry.clear();
+        }
+        self.last_frame = std::time::Instant::now();
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
         self.pump(ctx);
         self.watchdog(ctx);
-        self.pal = Pal::of(&self.cfg.theme);
+        self.pal = Pal::of(&self.cfg.theme, &self.cfg.accent);
         self.apply_style(ctx);
         self.refresh_insets(ctx);
         let p = self.pal;
@@ -1821,6 +1973,15 @@ impl eframe::App for KryptxApp {
             return;
         }
 
+        if self.locked && !self.cfg.pin_hash.is_empty() {
+            self.lock_screen(ctx);
+            self.autosave();
+            return;
+        }
+        if let Some(t) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("kx_select_req"))) {
+            self.sel_text = Some(t);
+        }
+        self.select_sheet(ctx);
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.clone()).into_iter().find_map(|f| f.path) {
             self.open_file(f);
         }

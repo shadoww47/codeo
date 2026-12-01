@@ -44,6 +44,17 @@ pub struct Config {
     pub lim_month_tokens: u64,
     pub lim_chat_tokens: u64,
     pub price_per_m: f32,
+    /// manual nudge (points) added to the detected status/navigation bar space
+    pub adj_top: f32,
+    pub adj_bottom: f32,
+    /// config migrations already applied
+    pub theme_v: u32,
+    pub accent: String,
+    /// app lock: FNV hash of the PIN (empty = off)
+    pub pin_hash: String,
+    pub notify: bool,
+    /// copy files the AI creates into the output folder when a run finishes
+    pub auto_export: bool,
 }
 
 impl Default for Config {
@@ -87,6 +98,13 @@ impl Default for Config {
             lim_month_tokens: 0,
             lim_chat_tokens: 0,
             price_per_m: 0.0,
+            adj_top: 0.0,
+            adj_bottom: 0.0,
+            theme_v: 2,
+            accent: "auto".into(),
+            pin_hash: String::new(),
+            notify: true,
+            auto_export: true,
         }
     }
 }

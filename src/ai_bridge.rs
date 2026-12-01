@@ -36,6 +36,9 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path) ->
     if cfg.yolo {
         a.push("--yolo".into());
     }
+    if cfg.auto_export {
+        a.extend(["--export".into(), config::export_dir().display().to_string()]);
+    }
     a.push(prompt.to_string());
     a
 }

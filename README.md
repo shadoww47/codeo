@@ -71,3 +71,34 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 ## v1.5.2
 - Black & Red theme: thinner, darker outlines; only buttons, inputs and cards are outlined (separators almost invisible); no hover growth, so outlines are never cut off.
 - Website: softer outlines, same fix.
+
+## v1.7.0 highlights
+**Lua (v1.6)**
+- Real token-based **Lua beautifier and minifier** (`/beautify`, `/minify`, `kryptx beautify|minify`); formatting never changes the code.
+- `deobf` now **auto-runs the hooked Lua runner** when the script still loads code at runtime and continues from the deepest captured layer.
+- **Hex patcher** (`/patch <offset> <hex>`, `kryptx patch`) and **DEX class browser** (`/dex [filter]`, `kryptx dex file.apk`).
+- Tools page: attached-file buttons (Beautify, Minify, Hex, DEX classes, Strings, Search).
+
+**AI shell (Termux-style)**
+- With YOLO on, the agent can run **shell commands** in its sandbox folder (`sh` action, time-limited, dangerous commands blocked), **download binary files**, **unzip**, and **install pure-Python packages from PyPI** into `pkgs/`.
+- Files the AI creates (decrypted scripts, reports) are **saved to `Download/kryptx_out`** automatically (Settings > Behaviour toggle) or on request (`export` action).
+- Android cannot execute downloaded native programs from app storage, so native packages are not supported.
+
+**Android (v1.7)**
+- **App lock (PIN, 4-8 digits)** with lock-out after repeated mistakes; re-locks after 45 s away.
+- **Notifications** when the AI finishes while the app is in the background.
+- **Backup / restore** of chats, usage and settings (API key and PIN excluded unless you opt in).
+- **Light theme** and six **accent colours**; Black & Red remains the default.
+- Top-bar fix for notch / punch-hole devices, manual top/bottom adjust sliders, stronger clipboard (retry + in-app fallback).
+- **Select & copy sheet**: long-press any message > Select text... for real character selection (drag, double-tap word, triple-tap line) with COPY / ALL / SHARE. Terms and Help pages have the same button.
+- Termux-style key rows: ESC, TAB, CTRL combos, arrows, symbols.
+
+## v1.7.1
+- DEX method viewer: `/smali <class>` or `kryptx dex app.apk --class Name` lists fields and methods with readable signatures (full smali instructions are not included).
+- Pinch with two fingers on the Chat page to change the text size.
+
+## v1.7.2
+- **Compact input area**: chips and Termux keys are now single swipeable rows (the old layout filled half the screen); a `⌨ hide/keys` button hides the key rows.
+- **Clipboard**: paste goes in at the cursor (replacing a selection); long-press menu in every text box has Paste / Cut / Copy / Select all / Clear; Settings > **Test clipboard** shows step by step what works on your phone.
+- **Termux**: `/termux` opens Termux and copies the command to reach `Download/kryptx_out`; **To Termux** button on each file in Outputs sends text files straight into Termux. Run `termux-setup-storage` once in Termux.
+- **Select**: new `Select text` button in the chat toolbar for the last reply.

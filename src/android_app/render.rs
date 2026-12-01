@@ -15,7 +15,7 @@ fn flush(job: &mut LayoutJob, buf: &mut String, bold: bool, code: bool, size: f3
     if buf.is_empty() {
         return;
     }
-    let mut f = if code { fmt(size - 1.0, p.gold, true) } else { fmt(size, if bold { Color32::WHITE } else { base }, false) };
+    let mut f = if code { fmt(size - 1.0, p.gold, true) } else { fmt(size, if bold { p.cream } else { base }, false) };
     if code {
         f.background = p.card;
     }
