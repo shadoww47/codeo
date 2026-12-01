@@ -2,7 +2,7 @@
 //! Without this grant Android 11+ returns an empty /sdcard, so no .apk/.lua is visible.
 
 use jni::{
-    objects::{JObject, JString, JValue},
+    objects::{JByteArray, JObject, JObjectArray, JString, JValue},
     JNIEnv, JavaVM,
 };
 
@@ -73,6 +73,27 @@ fn status_bar_px(env: &mut jni::JNIEnv, act: &jni::objects::JObject) -> i32 {
 /// Window insets in pixels: (status bar top, system bars bottom, keyboard bottom).
 /// The keyboard value is measured from the screen bottom (it includes the navigation bar).
 pub fn insets_px() -> Option<(i32, i32, i32)> {
+    let (t, b, k) = insets_raw()?;
+    // The real status bar height is the truth for the top: some devices report cutout/other
+    // insets that would leave a large empty gap. Never trust a reading far above it.
+    let st = with_env(|env, act| Ok(status_bar_px(env, act))).unwrap_or(0);
+    let top = if t <= 0 {
+        0
+    } else if st > 0 {
+        t.clamp(st, (st as f32 * 1.25) as i32)
+    } else {
+        t.min(rect_screen_h() / 14)
+    };
+    Some((top, b, k))
+}
+
+/// Raw numbers for diagnostics: JNI insets, content-rect insets, status-bar resource (all px).
+pub fn insets_debug() -> String {
+    let st = with_env(|env, act| Ok(status_bar_px(env, act))).unwrap_or(-1);
+    format!("jni {:?} · rect {:?} · status {st}", insets_jni(), rect_insets())
+}
+
+fn insets_raw() -> Option<(i32, i32, i32)> {
     let jni = insets_jni();
     let rect = rect_insets();
     match (jni, rect) {
@@ -396,4 +417,89 @@ pub fn send_to_package(pkg: &str, text: &str) -> bool {
 
 pub fn open_package(pkg: &str) -> bool {
     open_package_jni(pkg) || crate::devsh::open_package(pkg)
+}
+
+// ---------------------------------------------------------------- app integrity
+
+/// SHA-256 of the APK signing certificate (same value `apksigner verify --print-certs` shows).
+pub fn signer_sha256() -> Option<String> {
+    use sha2::{Digest, Sha256};
+    with_env(|env, act| {
+        let pm = env.call_method(act, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let pkg = env.call_method(act, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+        let sdk = env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()?;
+        let sig = if sdk >= 28 {
+            let pi = env.call_method(&pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", &[JValue::from(&pkg), JValue::Int(0x0800_0000)])?.l()?;
+            let si = env.get_field(&pi, "signingInfo", "Landroid/content/pm/SigningInfo;")?.l()?;
+            let arr = env.call_method(&si, "getApkContentsSigners", "()[Landroid/content/pm/Signature;", &[])?.l()?;
+            env.get_object_array_element(&JObjectArray::from(arr), 0)?
+        } else {
+            let pi = env.call_method(&pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", &[JValue::from(&pkg), JValue::Int(0x40)])?.l()?;
+            let arr = env.get_field(&pi, "signatures", "[Landroid/content/pm/Signature;")?.l()?;
+            env.get_object_array_element(&JObjectArray::from(arr), 0)?
+        };
+        let ba = env.call_method(&sig, "toByteArray", "()[B", &[])?.l()?;
+        let bytes = env.convert_byte_array(JByteArray::from(ba))?;
+        Ok(hex::encode(Sha256::digest(&bytes)))
+    })
+}
+
+/// Path of the installed base APK.
+pub fn apk_path() -> Option<String> {
+    with_env(|env, act| {
+        let s = env.call_method(act, "getPackageCodePath", "()Ljava/lang/String;", &[])?.l()?;
+        let s: String = env.get_string(&JString::from(s))?.into();
+        Ok(s)
+    })
+}
+
+/// True for a debuggable build (a release APK should never be).
+pub fn is_debuggable() -> bool {
+    with_env(|env, act| {
+        let ai = env.call_method(act, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", &[])?.l()?;
+        Ok(env.get_field(&ai, "flags", "I")?.i()? & 2 != 0)
+    })
+    .unwrap_or(false)
+}
+
+/// Package that installed the app (None = sideloaded / unknown).
+pub fn installer() -> Option<String> {
+    with_env(|env, act| {
+        let pm = env.call_method(act, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let pkg = env.call_method(act, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+        let r = env.call_method(&pm, "getInstallerPackageName", "(Ljava/lang/String;)Ljava/lang/String;", &[JValue::from(&pkg)])?.l()?;
+        if r.is_null() {
+            return Ok(None);
+        }
+        let s: String = env.get_string(&JString::from(r))?.into();
+        Ok(Some(s))
+    })
+    .flatten()
+}
+
+/// Best effort FLAG_SECURE: blocks screenshots and hides the window in the recent-apps list.
+/// Android only allows this from the UI thread once the window exists, so it may report false.
+pub fn set_secure(on: bool) -> bool {
+    with_env(|env, act| {
+        let w = env.call_method(act, "getWindow", "()Landroid/view/Window;", &[])?.l()?;
+        env.call_method(&w, if on { "addFlags" } else { "clearFlags" }, "(I)V", &[JValue::Int(0x2000)])?;
+        Ok(())
+    })
+    .is_some()
+}
+
+/// SHA-256 of a file, streamed.
+pub fn file_sha256(path: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let (mut h, mut buf) = (Sha256::new(), vec![0u8; 64 * 1024]);
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(hex::encode(h.finalize()))
 }

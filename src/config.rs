@@ -48,6 +48,9 @@ pub struct Config {
     pub inset_v: u32,
     /// last release tag we already notified about
     pub notified_tag: String,
+    /// signing-certificate SHA-256 seen on first run (a change = modified or re-signed copy)
+    pub signer_pin: String,
+    pub secure_window: bool,
     pub adj_top: f32,
     pub adj_bottom: f32,
     /// config migrations already applied
@@ -103,6 +106,8 @@ impl Default for Config {
             price_per_m: 0.0,
             inset_v: 0,
             notified_tag: String::new(),
+            signer_pin: String::new(),
+            secure_window: false,
             adj_top: 0.0,
             adj_bottom: 0.0,
             theme_v: 2,

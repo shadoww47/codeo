@@ -1,6 +1,6 @@
 //! Drawer menu and the non-chat pages of Kryptx.
 
-use super::{field, ol, KryptxApp, Kind, Page, HELP, VERSION};
+use super::{dk, field, ol, KryptxApp, Kind, Page, HELP, VERSION};
 use crate::{ai_bridge, calc, chats, config, diff, legal, tools, usage};
 use egui::{Color32, RichText};
 use std::path::PathBuf;
@@ -76,6 +76,24 @@ impl KryptxApp {
             });
             ui.label(RichText::new("Decrypt Lua. Reverse engineer anything.").color(p.dim));
             ui.add_space(10.0);
+
+            if !self.integ_warn.is_empty() {
+                egui::Frame::none().fill(dk(p.red, 0.25)).stroke(egui::Stroke::new(1.0_f32, p.red)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.label(RichText::new("Integrity warning").strong().color(p.red));
+                    ui.label(&self.integ_warn);
+                    ui.horizontal(|ui| {
+                        if ui.button("Trust this key").clicked() {
+                            self.cfg.signer_pin.clear();
+                            self.integ_warn.clear();
+                            self.persist();
+                        }
+                        if ui.button("Open releases").clicked() {
+                            crate::android_perm::open_url(&format!("https://github.com/{}/releases", self.cfg.repo));
+                        }
+                    });
+                });
+                ui.add_space(8.0);
+            }
 
             if let Some(r) = self.release.clone() {
                 egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
@@ -158,6 +176,7 @@ impl KryptxApp {
             ui.add_space(8.0);
             let (t, b, k) = self.inset;
             ui.label(RichText::new(format!("screen: top {t:.0} · bottom {b:.0} · keyboard {k:.0} (points) · adjust {:+.0}/{:+.0}", self.cfg.adj_top, self.cfg.adj_bottom)).small().color(p.dim));
+            ui.label(RichText::new(crate::android_perm::insets_debug()).small().color(p.dim));
             ui.add_space(28.0);
             let _ = ctx;
         });
@@ -940,6 +959,27 @@ impl KryptxApp {
             // --- App lock, notifications, backup ---
             ui.add_space(6.0);
             ui.label(RichText::new("Privacy & safety").strong().size(17.0).color(p.accent));
+            ui.label(RichText::new("App integrity").strong().color(p.gold));
+            ui.label(RichText::new("Shows the signing key and APK hash so you can check that this install matches the GitHub release. The app also warns if its signing key ever changes.").size(12.0).color(p.dim));
+            if ui.button("Verify this app").clicked() {
+                self.verify_app(ctx);
+            }
+            let rep = self.integ_report.lock().map(|g| g.clone()).unwrap_or_default();
+            if !rep.is_empty() {
+                ui.label(RichText::new(&rep).monospace().size(11.0));
+                if ui.button("Copy report").clicked() {
+                    super::copy(ctx, &rep);
+                }
+            }
+            if ui.checkbox(&mut self.cfg.secure_window, "Block screenshots and hide in recent apps (best effort)").changed() {
+                let ok = crate::android_perm::set_secure(self.cfg.secure_window);
+                self.bk_msg = if ok { "Screen protection updated (fully applies after restarting the app)".into() } else { "Android refused this right now; it is applied at next start".into() };
+            }
+            if ui.button("Safe mode: AI shell off, installs off").clicked() {
+                self.cfg.yolo = false;
+                self.cfg.allow_install = false;
+                self.bk_msg = "Safe mode on: the AI cannot run shell commands or install packages".into();
+            }
             if self.cfg.pin_hash.is_empty() {
                 ui.label(RichText::new("App lock (PIN): asks for a PIN when you open the app or come back after 45 s away.").size(12.0).color(p.dim));
                 ui.add(egui::TextEdit::singleline(&mut self.pin_a).password(true).hint_text("new PIN (4-8 digits)"));

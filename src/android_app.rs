@@ -403,6 +403,8 @@ pub struct KryptxApp {
     keys_open: bool,
     last_frame: std::time::Instant,
     next_check: std::time::Instant,
+    pub(crate) integ_warn: String,
+    pub(crate) integ_report: std::sync::Arc<std::sync::Mutex<String>>,
     pub(crate) pin_entry: String,
     pub(crate) pin_err: String,
     pub(crate) pin_fail: u32,
@@ -481,13 +483,14 @@ impl KryptxApp {
             t_out: String::new(), p_title: String::new(), p_body: String::new(), legal_tab: 0, inset: (28.0, 16.0, 0.0), base_h: 0.0, run_mark: 0, live: String::new(), live_think: String::new(), run_start: None, last_prompt: String::new(), in_fence: false, search_open: false, search: String::new(),
             cmp_a: String::new(), cmp_b: String::new(), cmp_rows: vec![], cmp_msg: String::new(),
             usage: crate::usage::Usage::load(), warned: 0, warned_day: String::new(), override_day: String::new(),
-            last_activity: std::time::Instant::now(), user_stopped: false, auto_left: 0, steps_left: 0, auto_at: None, auto_run: false, locked: locked0, sel_text: None, keys_open: true, last_frame: std::time::Instant::now(), next_check: std::time::Instant::now() + std::time::Duration::from_secs(6 * 3600), pin_entry: String::new(), pin_err: String::new(), pin_fail: 0, pin_until: None, pin_a: String::new(), pin_b: String::new(), pin_msg: String::new(), bk_secrets: false, bk_msg: String::new(),
+            last_activity: std::time::Instant::now(), user_stopped: false, auto_left: 0, steps_left: 0, auto_at: None, auto_run: false, locked: locked0, sel_text: None, keys_open: true, last_frame: std::time::Instant::now(), next_check: std::time::Instant::now() + std::time::Duration::from_secs(6 * 3600), integ_warn: String::new(), integ_report: Default::default(), pin_entry: String::new(), pin_err: String::new(), pin_fail: 0, pin_until: None, pin_a: String::new(), pin_b: String::new(), pin_msg: String::new(), bk_secrets: false, bk_msg: String::new(),
             sel_mode: false, sel_a: None, sel_b: None, hist: vec![], hist_i: None,
         };
         let cur = app.cfg.current_chat.clone();
         if cur.is_empty() || !app.load_chat(&cur) {
             app.new_chat();
         }
+        app.startup_integrity();
         if auto_update {
             app.check_update(&cc.egui_ctx, false);
         }
@@ -1278,7 +1281,7 @@ impl KryptxApp {
             "fix" => self.fix_everything(ctx),
             "device" => {
                 let info = crate::devsh::device_info();
-                self.push(Kind::Out, &format!("{info}insets (px): {:?}\nclipboard: {}", crate::android_perm::insets_px(), crate::android_perm::clipboard_diag()));
+                self.push(Kind::Out, &format!("{info}insets (px): {:?}\nclipboard: {}", crate::android_perm::insets_debug(), crate::android_perm::clipboard_diag()));
             }
             "trun" => if rest.is_empty() {
                 self.push(Kind::Info, "usage: /trun <command>   runs it inside Termux (see /termux for the one-time setup)");
@@ -1374,6 +1377,53 @@ impl KryptxApp {
             }
             other => self.push(Kind::Error, &format!("! unknown command /{other}  (try /help)")),
         }
+    }
+
+    /// First-run signer pinning + debug-build check. A changed signer means a re-signed or modified copy.
+    fn startup_integrity(&mut self) {
+        let mut warn: Vec<String> = Vec::new();
+        if crate::android_perm::is_debuggable() {
+            warn.push("This is a debuggable build. Install the release APK from GitHub.".into());
+        }
+        if let Some(sig) = crate::android_perm::signer_sha256() {
+            if self.cfg.signer_pin.len() != 64 {
+                self.cfg.signer_pin = sig;
+                self.persist();
+            } else if self.cfg.signer_pin != sig {
+                warn.push(format!(
+                    "The app's signing key changed ({}… -> {}…). This copy may be modified or from another source. Reinstall from github.com/{}/releases, or tap Trust if you re-signed it yourself.",
+                    &self.cfg.signer_pin[..12],
+                    &sig[..12],
+                    self.cfg.repo
+                ));
+            }
+        }
+        if self.cfg.secure_window {
+            crate::android_perm::set_secure(true);
+        }
+        self.integ_warn = warn.join("\n");
+    }
+
+    /// Builds the integrity report on a thread (hashing the APK takes a moment).
+    pub(crate) fn verify_app(&self, ctx: &egui::Context) {
+        let (out, ctx) = (self.integ_report.clone(), ctx.clone());
+        if let Ok(mut g) = out.lock() {
+            *g = "Verifying…".into();
+        }
+        std::thread::spawn(move || {
+            let apk = crate::android_perm::apk_path();
+            let sha = apk.as_deref().and_then(crate::android_perm::file_sha256).unwrap_or_else(|| "unavailable".into());
+            let r = format!(
+                "version: v{VERSION}\nsigner SHA-256: {}\nAPK SHA-256: {sha}\ninstalled by: {}\ndebuggable: {}\n\nCompare the signer value with the one printed by your keystore (keytool -list -v) and the APK hash with sha256sum of the release file.",
+                crate::android_perm::signer_sha256().unwrap_or_else(|| "unavailable".into()),
+                crate::android_perm::installer().unwrap_or_else(|| "sideloaded / unknown".into()),
+                crate::android_perm::is_debuggable()
+            );
+            if let Ok(mut g) = out.lock() {
+                *g = r;
+            }
+            ctx.request_repaint();
+        });
     }
 
     /// "Fix everything": repairs settings, folders and screen fitting, then prints what it did.

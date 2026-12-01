@@ -127,3 +127,8 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - Auto update: checks GitHub at start and every 6 h while the app runs, and posts a notification once per new version (Android cannot install silently; tap Update in Settings to download). A true background check while the app is closed is not possible without a background service.
 - Auto fix: `Config::sanitize` repairs impossible values on load; Settings > "Fix everything" and `/fix` repair settings/folders/auto-fit, check insets, key, engine, permissions and update; the status-bar inset is capped at 80 pt.
 - AI agent asks the model to resend malformed JSON actions (2 tries) and gives clearer error hints.
+
+## v1.7.9
+- Top inset is clamped to 1.0–1.25x the system `status_bar_height` (fixes the ~100 px empty gap under the status bar); Home shows raw inset numbers (`jni / rect / status`) for diagnosis.
+- App integrity: Settings > Privacy & safety > "Verify this app" (signer SHA-256, APK SHA-256, installer), signer pinning on first run with a warning banner if the key changes, debug-build warning, optional screenshot blocking (best effort), Safe mode button.
+- Play Protect "App scan recommended" is normal for a new sideloaded APK; tap Scan app once. It can't be bypassed from inside the app.
