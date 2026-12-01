@@ -1,0 +1,129 @@
+# Kryptx v1.0
+AI terminal for Lua deobfuscation and reverse engineering. Rust app (Android APK + CLI) with a bundled
+zero-dependency Python AI engine (`ai/ai_engine.py`, run by an embedded RustPython - nothing to install).
+
+## Use
+Open **Files**, attach a file, then type. Everything you type goes to the AI agent (tools: Rust engines,
+web search, scripts, restricted Lua hook). Slash commands run the Rust engines instantly:
+`/inspect /deobf /decrypt /encrypt /strings /hex /elf /apk /open /save /copy /key /provider /model /install /help`
+
+Supports Lua (source/bytecode, loadstring wrappers, XOR/RC4/Base64, MoonSec/IronBrew/Prometheus fingerprints),
+APK/DEX/manifest, native ELF, and any binary (hex, strings, entropy).
+
+## Build
+    cargo test --lib
+    cargo build --release --bin kryptx                          # desktop CLI
+    cargo apk build --release --lib --features embedded-python  # APK (CI does this)
+
+## Git
+    git init && git add . && git commit -m "Kryptx v1.0" && git branch -M main
+    git remote add origin https://github.com/<you>/kryptx.git && git push -u origin main
+
+
+## v1.1 highlights
+- Drawer menu (☰) with pages: Home, Chat, Saved chats, Files, Outputs, Prompts, Tools, Settings, Terms & Privacy, Help, About.
+- Auto-fit to status bar, navigation bar and keyboard (toggle in Settings).
+- Stop button, saved chats (per-chat AI memory), code blocks with Copy, model picker.
+- Update check on launch (repo `reyanshraw/kryptx`): opens the GitHub release page.
+
+### Releasing an update
+```
+git tag v1.1.0 && git push origin v1.1.0
+```
+The workflow builds the APK and attaches it to a GitHub Release; installed apps compare the tag with their version.
+
+
+## v1.2 highlights
+- Live streaming replies, automatic retries, optional fallback model, wait-time / reply-length settings.
+- Chat bubbles, Markdown rendering, syntax-coloured code blocks, collapsible tool steps.
+- Retry / Edit last message, Find in chat, Export chat as Markdown, time + token estimate per reply.
+- `/yolo` and `/thinking` modes (both on by default).
+
+
+## v1.3 highlights
+- **Hooked Lua runner** (`/run`, CLI `kryptx run file.lua`): real Lua 5.4 (vendored C source, cargo feature `lua-runner`), sandboxed, time + memory limits, captures every `loadstring` layer and traces URL / API calls - built for MoonSec, IronBrew, Prometheus, Luraph loaders. The AI's `lua_hook` action uses it automatically.
+- **Compare page** (`/diff`): line diff of original vs deobfuscated output.
+
+
+## v1.4 highlights
+- **Auto-try**: network/API errors, empty or cut-off replies, silent connection drops, the step limit and app-closed-mid-run are retried / continued automatically (Settings > Auto-try).
+- **Usage page**: estimated tokens, requests, time and cost; daily / monthly / per-chat limits (warn at 80%, stop at 100%); meter in the Chat header.
+- **Termux-style copy & paste**: line-range select mode, Copy last, extra keys row (/ - _ | ~ .), command history (Prev / Next), Paste everywhere.
+
+
+## v1.5 highlights
+- **Multi-file chats**: `+` on any file, *Attach whole folder*, `/attach`, `/detach`; the AI sees every attached file.
+- **Search across files** (`/search`, `kryptx search`): text or `--hex` bytes through folders and inside APK/ZIP entries.
+- **Reports** (`/report [--run]`, `kryptx report`): one Markdown file per attached file (hashes, analysis, recovered source, strings).
+- **Export**: *Zip all outputs*, *Copy to Download*, `/bundle`; **Share** text of answers, selections and text outputs through the Android share sheet.
+
+## v1.5.1 highlights
+- **Black & Red outline theme** (new default): pure black background, red outlines on cards, buttons and bubbles. Switch in Settings > Text size & theme.
+- **Termux-style key rows**: ESC (clear input / leave select), TAB (completes /commands), sticky CTRL + C/V/A/L/Z, arrows, HOME/END, and a symbols row `: = " ' ( ) { } [ ] < > $ & * #`.
+- New **apinex** provider preset (OpenAI-compatible endpoint, editable in Settings > AI).
+
+## Website (GitHub Pages)
+`site/` is a static website: **TypeScript** UI plus a dependency-free **Rust → WebAssembly** decoder (Base64, hex, Lua escapes, XOR, ROT13, plus a QR code generator).
+- Test the Rust part: `cargo test --manifest-path site/wasm/Cargo.toml`
+- Build locally: `cd site && npm install && npm run all` (needs the `wasm32-unknown-unknown` target), output in `site/dist/`
+- Deploy: in the GitHub repo go to Settings > Pages > Source = **GitHub Actions**, then push to `main`. The `Website` workflow builds and publishes it.
+
+## v1.5.2
+- Black & Red theme: thinner, darker outlines; only buttons, inputs and cards are outlined (separators almost invisible); no hover growth, so outlines are never cut off.
+- Website: softer outlines, same fix.
+
+## v1.7.0 highlights
+**Lua (v1.6)**
+- Real token-based **Lua beautifier and minifier** (`/beautify`, `/minify`, `kryptx beautify|minify`); formatting never changes the code.
+- `deobf` now **auto-runs the hooked Lua runner** when the script still loads code at runtime and continues from the deepest captured layer.
+- **Hex patcher** (`/patch <offset> <hex>`, `kryptx patch`) and **DEX class browser** (`/dex [filter]`, `kryptx dex file.apk`).
+- Tools page: attached-file buttons (Beautify, Minify, Hex, DEX classes, Strings, Search).
+
+**AI shell (Termux-style)**
+- With YOLO on, the agent can run **shell commands** in its sandbox folder (`sh` action, time-limited, dangerous commands blocked), **download binary files**, **unzip**, and **install pure-Python packages from PyPI** into `pkgs/`.
+- Files the AI creates (decrypted scripts, reports) are **saved to `Download/kryptx_out`** automatically (Settings > Behaviour toggle) or on request (`export` action).
+- Android cannot execute downloaded native programs from app storage, so native packages are not supported.
+
+**Android (v1.7)**
+- **App lock (PIN, 4-8 digits)** with lock-out after repeated mistakes; re-locks after 45 s away.
+- **Notifications** when the AI finishes while the app is in the background.
+- **Backup / restore** of chats, usage and settings (API key and PIN excluded unless you opt in).
+- **Light theme** and six **accent colours**; Black & Red remains the default.
+- Top-bar fix for notch / punch-hole devices, manual top/bottom adjust sliders, stronger clipboard (retry + in-app fallback).
+- **Select & copy sheet**: long-press any message > Select text... for real character selection (drag, double-tap word, triple-tap line) with COPY / ALL / SHARE. Terms and Help pages have the same button.
+- Termux-style key rows: ESC, TAB, CTRL combos, arrows, symbols.
+
+## v1.7.1
+- DEX method viewer: `/smali <class>` or `kryptx dex app.apk --class Name` lists fields and methods with readable signatures (full smali instructions are not included).
+- Pinch with two fingers on the Chat page to change the text size.
+
+## v1.7.2
+- **Compact input area**: chips and Termux keys are now single swipeable rows (the old layout filled half the screen); a `⌨ hide/keys` button hides the key rows.
+- **Clipboard**: paste goes in at the cursor (replacing a selection); long-press menu in every text box has Paste / Cut / Copy / Select all / Clear; Settings > **Test clipboard** shows step by step what works on your phone.
+- **Termux**: `/termux` opens Termux and copies the command to reach `Download/kryptx_out`; **To Termux** button on each file in Outputs sends text files straight into Termux. Run `termux-setup-storage` once in Termux.
+- **Select**: new `Select text` button in the chat toolbar for the last reply.
+
+## v1.7.3
+- Build fixes (missing import in the Select sheet, f32 literal warnings, backup path matching).
+
+## v1.7.4
+- Status bar overlap: top inset now always reserves at least the system status-bar height (even before Android delivers insets), minimum 24 dp, fallback 44 dp. If your phone still differs: Settings → adjust top (or `/safe 56 16`).
+
+## v1.7.5
+- Insets now also come from the NativeActivity content rectangle (no JNI), so the status bar and keyboard are respected even where the JNI lookup returns nothing (fixes header crossing status icons and the input box hiding behind the keyboard).
+- PIN screen: dots are drawn (no more □ boxes), Delete key is a text label.
+
+## v1.7.6
+- New `devsh` module: shell fallbacks (`am`, `monkey`, `cmd notification`, `dumpsys`) used when JNI fails for share, open app, send-to-Termux, notifications and status-bar height.
+- `/device` (phone info + insets + clipboard diagnostic) and `/trun <cmd>` (run a command inside Termux via RUN_COMMAND; needs `allow-external-apps=true` in `~/.termux/termux.properties`).
+- New icon (black rounded square, thin red outline, red brackets, white bars) for the launcher, website favicon and in-app logo (drawn, home + lock screen).
+- Outline UI: thinner (0.8 px) and darker, now on every dark theme and all controls; extra accents Crimson, Blood, Ember.
+
+## v1.7.7
+- Old "top adjust" / bottom adjust values are reset once (they doubled the gap under the status bar now that detection works). Settings shows the sliders; Home shows the live inset values.
+- "+" on New chat is plain ASCII (no missing-glyph box), "Open usage" has normal height, Home has bottom padding.
+
+## v1.7.8
+- Auto update: checks GitHub at start and every 6 h while the app runs, and posts a notification once per new version (Android cannot install silently; tap Update in Settings to download). A true background check while the app is closed is not possible without a background service.
+- Auto fix: `Config::sanitize` repairs impossible values on load; Settings > "Fix everything" and `/fix` repair settings/folders/auto-fit, check insets, key, engine, permissions and update; the status-bar inset is capped at 80 pt.
+- AI agent asks the model to resend malformed JSON actions (2 tries) and gives clearer error hints.

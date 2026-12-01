@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kryptx · Lua deobfuscation and reverse engineering with AI</title>
+<meta name="description" content="Kryptx is a Rust Android app and CLI with an AI agent that decrypts and deobfuscates Lua and inspects APK, DEX and ELF files.">
+<link rel="icon" href="favicon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="logo" href="#top"><img src="favicon.svg" alt="" width="22" height="22" style="vertical-align:-5px;margin-right:6px">Kryptx</a>
+    <nav>
+      <a href="#features">Features</a><a href="#obf">Obfuscators</a><a href="#download">Download</a><a href="#docs">Docs</a>
+    </nav>
+    <a class="pill" href="https://github.com/reyanshraw/kryptx">GitHub</a>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <div class="hero-text">
+      <span class="tag">Android · Windows · CLI</span>
+      <h1>Crack open obfuscated Lua. <em>With AI.</em></h1>
+      <p class="lead">Decrypt, deobfuscate and inspect scripts, APK, DEX and ELF files. Everything runs in a private sandbox on your device.</p>
+      <div class="cta">
+        <a class="btn big" id="dl" href="https://github.com/reyanshraw/kryptx/releases/latest">Download for Android</a>
+        <a class="btn ghost" href="#docs">How it works</a>
+      </div>
+      <ul class="facts"><li><b>100%</b> Rust</li><li><b>4</b> obfuscators</li><li><b>0</b> accounts</li></ul>
+    </div>
+    <div class="phone-wrap" aria-hidden="true">
+      <div class="phone">
+        <div class="notch"></div>
+        <div class="scr">
+          <div class="bar"><span>{ ||| } Kryptx</span><i>v1</i></div>
+          <div class="chat">
+            <div class="b user l1">decrypt script.lua</div>
+            <div class="step l2">● kryptx decrypt script.lua</div>
+            <div class="step dim l3">└ layer 1: Base64 → XOR key 0x5A</div>
+            <div class="step l4">● lua_hook script.lua</div>
+            <div class="step dim l5">└ 14 loadstring dumps captured</div>
+            <div class="b bot l6"><b>Done.</b> Script was wrapped in 2 layers. Clean source saved to <code>kryptx_out/script.dec.lua</code></div>
+          </div>
+          <div class="keys l7"><span>ESC</span><span>TAB</span><span>CTRL</span><span>←</span><span>→</span><span>/</span></div>
+          <div class="input l7">&gt; Ask anything, or /help</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="wrap">
+    <h2>Built for reverse engineers</h2>
+    <div class="grid">
+      <article class="card"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4z"/></svg><h3>AI agent</h3><p>Reads files, runs tools, explains results.</p></article>
+      <article class="card"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg><h3>Lua runner</h3><p>Hooked Lua 5.4 captures what scripts load.</p></article>
+      <article class="card"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/></svg><h3>Inspect anything</h3><p>Strings, hex, ELF, APK, DEX, search.</p></article>
+      <article class="card"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 018 0v3"/></svg><h3>Private sandbox</h3><p>Works on copies. Output in Download/kryptx_out.</p></article>
+      <article class="card"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><h3>Usage limits</h3><p>Tokens, requests and cost with warnings.</p></article>
+      <article class="card"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h2M11 10h2M7 14h10"/></svg><h3>Termux-style keys</h3><p>ESC, TAB, CTRL, arrows, symbols.</p></article>
+    </div>
+  </section>
+
+  <section id="obf" class="wrap">
+    <h2>Supported obfuscators</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Obfuscator</th><th>Detect</th><th>Unwrap strings</th><th>Run &amp; capture</th><th>Full devirtualize</th></tr></thead>
+        <tbody>
+          <tr><td>MoonSec</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Partial</td></tr>
+          <tr><td>IronBrew / IronBrew2</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Partial</td></tr>
+          <tr><td>Prometheus</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Partial</td></tr>
+          <tr><td>Luraph &amp; others</td><td class="y">Yes</td><td class="y">Yes</td><td class="y">Yes</td><td class="n">Partial</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">VM-based protections are identified and unwrapped layer by layer. Rebuilding original source from a custom VM is not always possible.</p>
+  </section>
+
+  <section id="download" class="wrap">
+    <div class="dl-card">
+      <div>
+        <h2>Get Kryptx</h2>
+        <p class="lead">Free. No account. Android 7 and up.</p>
+        <a class="btn big" id="dl2" href="https://github.com/reyanshraw/kryptx/releases/latest">Download APK</a>
+        <p class="dim" id="dlinfo">Loading latest version…</p>
+        <ol class="steps"><li>Download the APK</li><li>Allow install from this source</li><li>Open and grant file access</li></ol>
+      </div>
+      <div class="qr"><div id="qr"></div><span>Scan with your phone</span></div>
+    </div>
+  </section>
+
+  <section id="docs" class="wrap">
+    <h2>Quick docs</h2>
+    <details open><summary>Connect an AI provider</summary>
+      <p>Settings → AI → choose a provider, paste your API key, press <b>Models</b>, then <b>Test connection</b>. Keys stay on your device.</p></details>
+    <details><summary>Analyse a file</summary>
+      <p>Files → attach a script, APK or folder → ask in the chat. Results appear in Outputs, ready to copy, zip or share.</p></details>
+    <details><summary>Commands</summary>
+      <table><tbody>
+        <tr><td><code>/attach</code> <code>/detach</code></td><td>Choose files</td></tr>
+        <tr><td><code>/search</code></td><td>Search across files</td></tr>
+        <tr><td><code>/run</code></td><td>Run Lua in the hooked runner</td></tr>
+        <tr><td><code>/report</code> <code>/bundle</code></td><td>Reports and bundles</td></tr>
+        <tr><td><code>/yolo</code> <code>/thinking</code></td><td>Auto-run tools, reasoning</td></tr>
+        <tr><td><code>/usage</code></td><td>Tokens and limits</td></tr>
+      </tbody></table></details>
+    <details><summary>Command line</summary>
+      <pre>kryptx decrypt script.lua
+kryptx deobf script.lua
+kryptx inspect game.apk
+kryptx run script.lua --secs 5</pre></details>
+    <details><summary>Try the Rust decoder</summary>
+      <p class="dim">Runs in your browser as WebAssembly. Nothing is uploaded.</p>
+      <select id="op"></select>
+      <textarea id="in" spellcheck="false"></textarea>
+      <pre id="out">Result appears here.</pre>
+      <p class="dim" id="wasmst">Loading engine…</p></details>
+  </section>
+
+  <section id="changelog-h" class="wrap">
+    <h2>What's new</h2>
+    <div id="changelog"><p class="dim">Loading releases…</p></div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span class="logo"><img src="favicon.svg" alt="" width="22" height="22" style="vertical-align:-5px;margin-right:6px">Kryptx</span>
+    <span class="dim">Use only on software you own or may analyse.</span>
+    <span><a href="https://github.com/reyanshraw/kryptx">GitHub</a> · <a href="https://github.com/reyanshraw/kryptx/issues">Issues</a></span>
+  </div>
+</footer>
+<script type="module" src="main.js"></script>
+</body>
+</html>
