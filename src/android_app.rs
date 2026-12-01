@@ -183,7 +183,7 @@ pub struct Pal {
 
 /// Red outline for the Black & Red theme (none for the other themes).
 pub fn ol(p: Pal) -> egui::Stroke {
-    if p.bg == Color32::BLACK { egui::Stroke::new(1.0, dk(p.accent, 0.6)) } else { egui::Stroke::NONE }
+    if p.bg == Color32::BLACK { egui::Stroke::new(1.0_f32, dk(p.accent, 0.6)) } else { egui::Stroke::NONE }
 }
 
 /// Scale a colour's brightness (used to derive outline and fill shades from the accent).
@@ -1900,12 +1900,12 @@ impl KryptxApp {
         v.selection.bg_fill = p.accent;
         if self.cfg.theme == "redline" {
             // thin, dark-red outlines only on interactive widgets and cards; separators stay almost invisible
-            let line = egui::Stroke::new(1.0, dk(p.accent, 0.6));
-            let hot = egui::Stroke::new(1.2, p.accent);
+            let line = egui::Stroke::new(1.0_f32, dk(p.accent, 0.6));
+            let hot = egui::Stroke::new(1.2_f32, p.accent);
             v.window_stroke = line;
             v.window_rounding = Rounding::same(10.0);
             v.clip_rect_margin = 4.0;
-            v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, dk(p.accent, 0.16));
+            v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, dk(p.accent, 0.16));
             v.widgets.noninteractive.rounding = Rounding::same(8.0);
             v.widgets.inactive.bg_stroke = line;
             v.widgets.hovered.bg_stroke = hot;
@@ -1920,7 +1920,7 @@ impl KryptxApp {
             v.widgets.hovered.weak_bg_fill = dk(p.accent, 0.14);
             v.widgets.active.weak_bg_fill = dk(p.accent, 0.28);
             v.selection.bg_fill = dk(p.accent, 0.55);
-            v.selection.stroke = egui::Stroke::new(1.0, p.cream);
+            v.selection.stroke = egui::Stroke::new(1.0_f32, p.cream);
         }
         ctx.set_visuals(v);
         let mut st = (*ctx.style()).clone();

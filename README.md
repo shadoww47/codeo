@@ -102,3 +102,6 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - **Clipboard**: paste goes in at the cursor (replacing a selection); long-press menu in every text box has Paste / Cut / Copy / Select all / Clear; Settings > **Test clipboard** shows step by step what works on your phone.
 - **Termux**: `/termux` opens Termux and copies the command to reach `Download/kryptx_out`; **To Termux** button on each file in Outputs sends text files straight into Termux. Run `termux-setup-storage` once in Termux.
 - **Select**: new `Select text` button in the chat toolbar for the last reply.
+
+## v1.7.3
+- Build fixes (missing import in the Select sheet, f32 literal warnings, backup path matching).

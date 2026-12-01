@@ -205,7 +205,7 @@ mod imp {
         fn sh(spec: String) -> String {
             let v: serde_json::Value = serde_json::from_str(&spec).unwrap_or_default();
             let cwd = std::path::PathBuf::from(v["cwd"].as_str().unwrap_or("."));
-            crate::shell::run(v["cmd"].as_str().unwrap_or_default(), &cwd, v["secs"].as_u64().unwrap_or(30), &|| super::super::CANCEL.load(Ordering::SeqCst))
+            crate::shell::run(v["cmd"].as_str().unwrap_or_default(), &cwd, v["secs"].as_u64().unwrap_or(30), &|| super::super::CANCEL.load(std::sync::atomic::Ordering::SeqCst))
         }
 
         /// fetch_file(json) -> "ok N" | "error: ..."

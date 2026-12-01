@@ -751,7 +751,7 @@ impl KryptxApp {
                     if ui.button("COPY").clicked() {
                         let s = selected(ctx);
                         let all = s.is_empty();
-                        copy(ctx, if all { text.clone() } else { s });
+                        super::copy(ctx, if all { text.clone() } else { s });
                         self.push(Kind::Info, if all { "Copied everything." } else { "Copied selection." });
                     }
                     if ui.button("ALL").clicked() {

@@ -12,7 +12,8 @@ fn collect(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
     for e in rd.flatten() {
         let p = e.path();
         let rel = p.strip_prefix(base).unwrap_or(&p).to_path_buf();
-        if rel.components().count() == 1 && SKIP_TOP.contains(&rel.to_string_lossy().as_ref()) {
+        let top = rel.to_string_lossy();
+        if rel.components().count() == 1 && SKIP_TOP.contains(&&*top) {
             continue;
         }
         if p.is_dir() {
@@ -92,7 +93,8 @@ pub fn restore(zip_path: &Path) -> Result<String, String> {
         if f.is_dir() {
             continue;
         }
-        if rel.components().next().map(|c| SKIP_TOP.contains(&c.as_os_str().to_string_lossy().as_ref())).unwrap_or(false) {
+        let first = rel.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned()).unwrap_or_default();
+        if SKIP_TOP.contains(&first.as_str()) {
             continue;
         }
         let out = base.join(&rel);
