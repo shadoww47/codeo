@@ -908,7 +908,7 @@ impl KryptxApp {
                     for i in 0..n {
                         let c = egui::pos2(rect.left() + 11.0 + i as f32 * 22.0, rect.center().y);
                         if self.pin_entry.is_empty() {
-                            ui.painter().circle_stroke(c, 5.0, egui::Stroke::new(1.0, p.dim));
+                            ui.painter().circle_stroke(c, 5.0, egui::Stroke::new(1.0_f32, p.dim));
                         } else {
                             ui.painter().circle_filled(c, 6.0, p.cream);
                         }

@@ -190,3 +190,6 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - Release assets: `Kryptx-vX-windows-setup.exe` (installer, optional PATH entry for the `kryptx` CLI), `Kryptx-vX-windows-portable.zip`, `SHA256SUMS-windows.txt`.
 - Build locally: `cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx`.
 - Not on desktop: APK signature checks, in-app APK install, Termux integration, notifications, status-bar insets. The installer is unsigned, so Windows SmartScreen may warn ("More info" > "Run anyway").
+
+## v1.9.9
+- Build fix: register the `syntax` module (the code viewer import failed in CI).

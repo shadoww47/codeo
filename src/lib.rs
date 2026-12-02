@@ -34,6 +34,7 @@ pub mod search;
 pub mod secrets;
 pub mod shell;
 pub mod skills;
+pub mod syntax;
 pub mod tools;
 pub mod updater;
 pub mod usage;
