@@ -39,10 +39,23 @@ pub mod updater;
 pub mod usage;
 pub mod util;
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod android_app;
 #[cfg(target_os = "android")]
 pub mod android_perm;
+#[cfg(all(feature = "desktop", not(target_os = "android")))]
+#[path = "desktop_perm.rs"]
+pub mod android_perm;
+
+/// Native Windows / Linux / macOS window with the same UI as the Android app.
+#[cfg(all(feature = "desktop", not(target_os = "android")))]
+pub fn run_desktop() -> Result<(), String> {
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1000.0, 760.0]).with_min_inner_size([420.0, 520.0]).with_title("Kryptx"),
+        ..Default::default()
+    };
+    eframe::run_native("Kryptx", opts, Box::new(|cc| Ok(Box::new(android_app::KryptxApp::new(cc))))).map_err(|e| e.to_string())
+}
 
 /// The NativeActivity handle: lets the UI read the system-bar/keyboard rectangle without JNI.
 #[cfg(target_os = "android")]

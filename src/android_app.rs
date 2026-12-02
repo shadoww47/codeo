@@ -477,7 +477,11 @@ impl KryptxApp {
         }
         cc.egui_ctx.set_zoom_factor(cfg.zoom);
         let (tx, rx) = channel();
-        let start = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download") } else { PathBuf::from(".") };
+        let start = if cfg!(target_os = "android") {
+            PathBuf::from("/sdcard/Download")
+        } else {
+            std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join("Downloads")).filter(|p| p.is_dir()).unwrap_or_else(|| PathBuf::from("."))
+        };
         let pal = Pal::of(&cfg.theme, &cfg.accent);
         let locked0 = !cfg.pin_hash.is_empty();
         let auto_update = cfg.auto_update && !cfg.repo.is_empty();

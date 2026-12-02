@@ -305,7 +305,14 @@ impl KryptxApp {
         let sandbox = config::sandbox_dir().display().to_string();
         let output = config::export_dir().display().to_string();
         ui.horizontal_wrapped(|ui| {
-            for (label, path) in [("Download", "/sdcard/Download"), ("Documents", "/sdcard/Documents"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())] {
+            let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap_or_default();
+            let (dl, docs) = (format!("{home}/Downloads"), format!("{home}/Documents"));
+            let places: Vec<(&str, &str)> = if cfg!(target_os = "android") {
+                vec![("Download", "/sdcard/Download"), ("Documents", "/sdcard/Documents"), ("sdcard", "/sdcard"), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Private", private.as_str())]
+            } else {
+                vec![("Downloads", dl.as_str()), ("Documents", docs.as_str()), ("Home", home.as_str()), ("Sandbox", sandbox.as_str()), ("Output", output.as_str()), ("Data", private.as_str())]
+            };
+            for (label, path) in places {
                 if ui.button(label).clicked() {
                     self.dir = PathBuf::from(path);
                     self.path_edit = path.to_string();

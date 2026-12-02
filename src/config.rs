@@ -147,7 +147,14 @@ pub fn data_dir() -> PathBuf {
     let p = if cfg!(target_os = "android") {
         PathBuf::from("/data/data/com.kryptx.analyzer/files")
     } else {
-        std::env::var_os("KRYPTX_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+        std::env::var_os("KRYPTX_HOME").map(PathBuf::from).unwrap_or_else(|| {
+            if cfg!(feature = "desktop") {
+                // GUI build: per-user app data (Windows: %APPDATA%\Kryptx)
+                std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Kryptx")).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".kryptx"))).unwrap_or_else(|| PathBuf::from("."))
+            } else {
+                PathBuf::from(".")
+            }
+        })
     };
     let _ = std::fs::create_dir_all(&p);
     p

@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.9.7"
+version = "1.9.8"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"
@@ -13,8 +13,15 @@ crate-type = ["cdylib", "rlib"]
 name = "kryptx"
 path = "src/main.rs"
 
+# Desktop GUI (Windows/Linux/macOS): cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui
+[[bin]]
+name = "kryptx-gui"
+path = "src/gui_main.rs"
+required-features = ["desktop"]
+
 [features]
 default = []
+desktop = ["dep:eframe", "dep:egui"]
 # Embeds the RustPython interpreter so Android users need no python3 / Termux.
 # Build with: cargo apk build --release --lib --features embedded-python
 embedded-python = ["dep:rustpython-vm", "dep:rustpython-stdlib", "dep:rustpython-pylib"]
@@ -39,6 +46,10 @@ rustpython-pylib = { version = "0.4", optional = true, default-features = false,
 rustpython-stdlib = { version = "0.4", optional = true, default-features = false }
 # HTTPS for update checks / model list, and for the embedded interpreter (RustPython has no usable `ssl`)
 ureq = { version = "2", features = ["tls"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.29", optional = true, default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+egui = { version = "0.29", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.29", default-features = false, features = ["android-native-activity", "glow", "default_fonts"] }

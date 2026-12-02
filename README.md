@@ -184,3 +184,9 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - Lua clean-up also converts hex literals, drops `while false` loops and empty `do end`.
 - Code blocks in chat get a Save button (writes a file to the output folder, copies its path).
 - Compact mode (Settings > Text size & theme); first-run guide card on Home.
+
+## v1.9.8 - Windows desktop app
+- `kryptx-gui.exe`: the same UI as the Android app (chat, files, projects, skills, tools, settings) in a native window. Data lives in `%APPDATA%\Kryptx`.
+- Release assets: `Kryptx-vX-windows-setup.exe` (installer, optional PATH entry for the `kryptx` CLI), `Kryptx-vX-windows-portable.zip`, `SHA256SUMS-windows.txt`.
+- Build locally: `cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx`.
+- Not on desktop: APK signature checks, in-app APK install, Termux integration, notifications, status-bar insets. The installer is unsigned, so Windows SmartScreen may warn ("More info" > "Run anyway").
