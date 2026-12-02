@@ -132,3 +132,48 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - Top inset is clamped to 1.0–1.25x the system `status_bar_height` (fixes the ~100 px empty gap under the status bar); Home shows raw inset numbers (`jni / rect / status`) for diagnosis.
 - App integrity: Settings > Privacy & safety > "Verify this app" (signer SHA-256, APK SHA-256, installer), signer pinning on first run with a warning banner if the key changes, debug-build warning, optional screenshot blocking (best effort), Safe mode button.
 - Play Protect "App scan recommended" is normal for a new sideloaded APK; tap Scan app once. It can't be bypassed from inside the app.
+
+### Website 404 checklist
+1. Repo **Settings > Pages > Source = GitHub Actions** (not "Deploy from a branch").
+2. **Actions > Website** must have a green run (push to `main`, or *Run workflow*). Tag pushes do not trigger it.
+3. The repo must be public (or a paid plan for private Pages). URL: https://reyanshraw.github.io/kryptx/
+
+## v1.8.0
+- **New analysis tools** (also `/secrets /manifest /lstrings /full` and Tools page buttons; the AI can call them too):
+  `secrets` (URLs, IPs, API keys, JWTs, hashes, base64 blobs, also inside APK/ZIP), `manifest` (decoded AndroidManifest: permissions with risky ones marked, exported components, debuggable/backup/cleartext flags), `lstrings` (hidden Lua strings: escapes, base64/hex, `string.char`, byte tables, single-byte XOR -> `.strings.txt` + annotated copy), `full` (inspect + deobf + manifest + hidden strings + secrets -> `.full.md`).
+- **Code viewer** (`/view <file>`, Files > More > View): Lua and smali syntax colours, hex dump for binary files, find, go to line, paging.
+- **Files page**: per-file More menu (view, copy path, copy to Termux home, delete with confirmation).
+- **Notes**: per-chat notes (`/notes`, `/note text`); the AI saves findings with a `note` action and reads them on every turn.
+- **AI action log**: every tool call is logged (`/audit`, Settings > View AI action log).
+- **Termux**: script runner page (saved commands, one-tap run via RUN_COMMAND), pull files from Termux through `/sdcard/Kryptx/inbox` (`/inbox`).
+- **Presets**: one-tap agent tasks on Home.
+- Unit tests for the new std-only modules (`secrets`, `manifest`, `lua_strings`, `syntax`); the Android/egui code is compiled only by CI.
+
+## v1.8.1
+- **In-app update**: Home/Settings "Update now" downloads the release APK with a progress bar, verifies it (size, SHA-256 published by GitHub, and that it is signed with the same key as the installed app), then opens Android's installer. Tap *Update*: the old version is replaced in place and your data is kept. Android never allows a silent install.
+- **Permission**: "Update now" checks the *install unknown apps* permission and opens that Android screen if it is off (manifest now declares `REQUEST_INSTALL_PACKAGES`).
+- **Cleanup**: after the first launch of a new version the downloaded APKs (private copy, `Download/Kryptx`, old `Kryptx-*.apk` in Download) are deleted.
+- Optional setting "Download updates automatically": downloads in the background and notifies; you still tap Install.
+- Installer route: MediaStore (Android 10+, no extra permission) with an `am start` fallback for older versions.
+
+## v1.9.0
+- **AI skills** (Claude-style `SKILL.md`): built-in `lua-obfuscators`, `elf-native-crypto`, `apk-reverse`; import from a GitHub/raw URL, create/edit in-app, enable/disable, pin (always in the prompt). The AI sees each skill's name and description and loads the right one with a `skill` action. Page: Skills (`/skills`, `/skill <name>` pins).
+- **Macros**: your own slash commands (Skills > Macros): `/macro name` or `/name`; lines starting with `/` run as commands, the rest becomes one AI prompt.
+- **Plan mode** (`/plan`, chip "Plan: on"): the AI writes a plan first; Approve / Reject appears above the input before any tool runs.
+- **Chat**: quick-reply chips (Continue, Explain more, Shorter, Save file), "Latest" jump chip, message menu "Edit and resend" / "Resend", per-message tokens with running chat total.
+- Unit tests for `skills` (6) plus an end-to-end test of the agent's skill/plan/note logic with a fake model.
+
+## v1.9.5
+- **Lua clean-up** (`kryptx clean`, `/clean`): constant folding, dead `if false` removal, junk-local renaming; also part of `full`.
+- **Attachment chips** with an x on every attached file, image attach (png/jpg/webp up to 4 MB, sent as vision parts, never stored in the chat file), `/shot` for the newest screenshot.
+- **Projects**: group files and chats, add standing instructions that go with every AI request.
+- **Export HTML** (`/html`, Outputs > Export HTML); print to PDF from a browser.
+- **Local / offline**: ollama, lmstudio, llamacpp presets (no key), and an Offline mode that runs the built-in pipeline instead of calling an AI.
+- Not included: biometric unlock. Android's fingerprint prompt needs Java callbacks, and this app is Rust only.
+
+## v1.9.6 - tidy-up
+- Side menu grouped into Work / Analyze / AI / App (collapsible).
+- Chat bar reduced to a `⋯ Menu` (Analyze, Reply, Chat, Attach, modes) plus Plan, Retry and Latest.
+- Home simplified: four actions, one status card, recent files; presets and diagnostics are collapsed.
+- Settings and Tools split into collapsible sections; Files and Outputs use one `⋯` menu per file.
+- Lock screen: round keys, keyboard digits, attempt counter, "Forgot PIN?" help.

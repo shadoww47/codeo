@@ -61,7 +61,13 @@ PRESETS = {
     "openai": ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "OPENAI_API_KEY"),
     "apinex": ("https://apinex.bond/v1/chat/completions", "gpt-4o-mini", "APINEX_API_KEY"),
     "custom": ("http://127.0.0.1:11434/v1/chat/completions", "llama3", "KRYPTX_API_KEY"),
+    # local / offline models running on the phone (Termux) or your LAN - no key needed
+    "ollama": ("http://127.0.0.1:11434/v1/chat/completions", "llama3.2", "KRYPTX_API_KEY"),
+    "lmstudio": ("http://127.0.0.1:1234/v1/chat/completions", "local-model", "KRYPTX_API_KEY"),
+    "llamacpp": ("http://127.0.0.1:8080/v1/chat/completions", "local", "KRYPTX_API_KEY"),
 }
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+MAX_IMAGE = 4 * 1024 * 1024
 SYSTEM = ("You are Kryptx AI, an expert in Lua reverse engineering, deobfuscation, encryption/decryption schemes "
           "(XOR, RC4, Base64, custom VMs), Android APK analysis and Termux scripting. Be concise and concrete; "
           "show code in fenced blocks. Only help with software the user owns or is authorised to analyse.")
@@ -339,6 +345,12 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
      beautify <f> / minify <f>   pretty-print or minify Lua      dex <f> [--filter text]   list classes of a .dex or APK      patch <f> --offset N --bytes "90 90"   hex-patch bytes
      decrypt <f> --auto | --method xor|rc4|xor-b64|rc4-b64 --key K     encrypt <f> --method xor|rc4 --key K
      strings <f> --min 6      hex <f> --offset 0 --len 256      elf <f>      apk <f>      run <f> --secs 10 (same as lua_hook)      search <query> <paths...> [--hex] [--max 200] (text/bytes across files, folders, inside APK/ZIP)      report <f> (Markdown report)      bundle [--sandbox] [--copy]
+     secrets <f>   URLs, IPs, API keys, tokens, hashes, base64 blobs in any file or APK (also scans inside zips)
+     manifest <apk>   decoded AndroidManifest: package, SDK, permissions (risky marked !), components, flags
+     lstrings <f>   hidden Lua strings: escapes, base64/hex, string.char, byte tables, single-byte XOR -> <f>.strings.txt
+     full <f>   one-shot pipeline: inspect + deobf + lstrings + secrets + clean -> <f>.full.md
+     clean <f>  fold constants, drop dead `if false` blocks, rename junk locals (l_1_0, IIlI, _0x..) -> <f>.clean.lua
+     html <f.md>  styled HTML report (user prints to PDF from a browser)
 {"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}  {"action":"list_files"}
 {"action":"grep","name":"x.lua","pattern":"loadstring|http"}
 {"action":"run_python","name":"x.py"}                    run a script you wrote (inside the sandbox)
@@ -349,12 +361,14 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL, monkey -p com.termux 1 (open an app)
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
 {"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/kryptx_out). Files you create or change are also exported automatically at the end
+{"action":"skill","name":"lua-obfuscators"}               load an expert skill (a playbook) listed under "Skills" and follow it; do this first when a skill matches the task
+{"action":"note","text":"one fact worth remembering"}      save a finding (key, algorithm, TODO) to the user's notes for this chat; notes are shown to you at the start of every later turn
 {"action":"final","answer":"short summary for the user, name any output files"}
 Format the final answer in Markdown (short headings, bullets, fenced code blocks).
 Rules: be efficient, prefer built-in engines, then lua_hook for VM loaders, then web_search + your own script.
 Write big outputs to files; never print huge data. Always finish with a final answer."""
 
-KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex"}
+KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex", "secrets", "manifest", "lstrings", "full", "clean", "html"}
 
 
 class Sandbox:
@@ -635,8 +649,15 @@ def _load_session(path):
         return []
 
 
+def _text_of(c):
+    """Message content as plain text; image parts (base64) are never stored in the session file."""
+    if isinstance(c, list):
+        return " ".join(p.get("text", "") if p.get("type") == "text" else "[image]" for p in c)
+    return c
+
+
 def _save_session(path, msgs):
-    keep = [{"role": m["role"], "content": m["content"][:4000]} for m in msgs if m["role"] != "system"][-SESSION_KEEP:]
+    keep = [{"role": m["role"], "content": _text_of(m["content"])[:4000]} for m in msgs if m["role"] != "system"][-SESSION_KEEP:]
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(keep, f)
@@ -644,10 +665,88 @@ def _save_session(path, msgs):
         pass
 
 
-def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None):
+def _audit(path, act, result):
+    """Append one JSON line per tool call so the user can review everything the agent did."""
+    if not path:
+        return
+    try:
+        import time
+        rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "action": act.get("action"), "what": _brief(act)[:160],
+               "ok": not str(result).startswith(("error", "denied", "blocked")), "result": str(result)[:160].replace("\n", " ")}
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _read_notes(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()[-4000:].strip()
+    except Exception:
+        return ""
+
+
+def _load_skills(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f).get("skills", [])
+    except Exception:
+        return []
+
+
+def _wait_plan(flag_dir, plan_text, log):
+    """Plan mode: publish the plan, then wait for the user's Approve / Reject (flag files)."""
+    os.makedirs(flag_dir, exist_ok=True)
+    pend, dec = os.path.join(flag_dir, "plan.pending"), os.path.join(flag_dir, "plan.decision")
+    for f in (dec,):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    with open(pend, "w", encoding="utf-8") as f:
+        f.write(plan_text)
+    import time
+    t0 = time.time()
+    verdict = "no"
+    while time.time() - t0 < 900:
+        if _cancelled():
+            break
+        if os.path.exists(dec):
+            try:
+                with open(dec, encoding="utf-8") as f:
+                    verdict = f.read().strip().lower()
+            except OSError:
+                pass
+            break
+        time.sleep(0.4)
+    for f in (pend, dec):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    return verdict
+
+
+def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None):
     log = log or sys.stdout
     names = []
+    images = []
     for f in files:
+        if f.lower().endswith(IMAGE_EXT):
+            try:
+                if os.path.getsize(f) <= MAX_IMAGE:
+                    import base64
+                    ext = f.lower().rsplit(".", 1)[1]
+                    mime = "image/jpeg" if ext in ("jpg", "jpeg") else "image/" + ext
+                    with open(f, "rb") as im:
+                        images.append("data:%s;base64,%s" % (mime, base64.b64encode(im.read()).decode()))
+                    names.append("%s (image attached)" % os.path.basename(f))
+                else:
+                    log.write("! image %s is larger than 4 MB, skipped\n" % os.path.basename(f))
+            except OSError as e:
+                log.write("! cannot read image %s: %s\n" % (f, e))
+            continue
         dst = sandbox.path(os.path.basename(f))
         try:
             if os.path.abspath(f) != dst:
@@ -662,11 +761,41 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
     if cfg.yolo:
         system += "\nYOLO mode: the user pre-approved downloads, package installs and running scripts you write. Never ask for confirmation; just do the work."
+    sk = _load_skills(skills) if skills else []
+    skmap = dict((x.get("name"), x) for x in sk)
+    if sk:
+        system += "\nSkills available (load one with {\"action\":\"skill\",\"name\":\"<name>\"}; it returns a playbook to follow):\n" + "\n".join("- %s: %s" % (x.get("name"), x.get("description")) for x in sk)
+        for x in sk:
+            if x.get("pinned"):
+                system += "\n\nPinned skill (always follow) - %s:\n%s" % (x.get("name"), str(x.get("body", ""))[:6000])
+    nt = _read_notes(notes) if notes else ""
+    if nt:
+        system += "\nUser notes for this chat (facts you saved earlier, the user may edit them):\n" + nt
     msgs = [{"role": "system", "content": system}] + (_load_session(session) if session else [])
-    msgs.append({"role": "user", "content": task + ("\n\n[Current file in sandbox: %s]" % ", ".join(names) if names else "")})
+    utext = task + ("\n\n[Current file in sandbox: %s]" % ", ".join(names) if names else "")
+    if images:
+        msgs.append({"role": "user", "content": [{"type": "text", "text": utext}] + [{"type": "image_url", "image_url": {"url": u}} for u in images]})
+    else:
+        msgs.append({"role": "user", "content": utext})
     answer = None
     seen = {}
     bad_json = 0
+    if plan_dir:
+        # plan mode: get a short plan, let the user approve it before any tool runs
+        try:
+            plan_msgs = msgs + [{"role": "user", "content": "Before using any tool, write a short numbered plan (max 6 steps, plain text, no JSON, no tool calls) for the task above."}]
+            plan, _r = chat(cfg, plan_msgs, log)
+        except RuntimeError as e:
+            log.write("! %s\n" % e)
+            return None
+        log.write("\nPlan:\n%s\n" % plan.strip())
+        log.write("~ waiting for your approval (Approve / Reject above the input box)\n")
+        verdict = _wait_plan(plan_dir, plan, log)
+        if not verdict.startswith("y"):
+            log.write("\nPlan rejected - nothing was run.\n")
+            return "plan rejected"
+        msgs.append({"role": "assistant", "content": plan})
+        msgs.append({"role": "user", "content": "Plan approved. Execute it now. Reply with ONE JSON action per turn as usual."})
     for step in range(1, max_steps + 1):
         if _cancelled():
             log.write("! stopped\n")
@@ -684,7 +813,7 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             break
         # usage mark for the app (estimated tokens: ~4 chars each)
         if kryptx_native or os.environ.get("KRYPTX_USAGE"):
-            tin = sum(len(str(m.get("content", ""))) for m in msgs) // 4
+            tin = sum(len(_text_of(m.get("content", ""))) for m in msgs) // 4
             log.write("\x05%d %d\x03\n" % (tin, (len(reply) + len(reasoning)) // 4))
         if cfg.thinking and reasoning.strip():
             for ln in [x for x in reasoning.strip().splitlines() if x.strip()][:3]:
@@ -718,12 +847,25 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         key = json.dumps(act, sort_keys=True)[:400]
         seen[key] = seen.get(key, 0) + 1
         try:
-            if seen[key] > 1:
+            if act.get("action") == "skill":
+                sname = str(act.get("name", "")).strip()
+                sx = skmap.get(sname)
+                result = str(sx.get("body", ""))[:8000] if sx else "error: unknown skill %r. Available: %s" % (sname, ", ".join(sorted(skmap)) or "(none)")
+            elif act.get("action") == "note":
+                line = str(act.get("text", "")).strip().replace("\n", " ")[:400]
+                if notes and line:
+                    with open(notes, "a", encoding="utf-8") as nf:
+                        nf.write("- " + line + "\n")
+                    result = "noted"
+                else:
+                    result = "error: notes are not enabled or the text was empty"
+            elif seen[key] > 1:
                 result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
             else:
                 result = sandbox.act(act)
         except Exception as e:  # report to the model so it can self-correct
             result = "error: %s. Fix the cause (path, argument, missing tool) and try a different approach." % e
+        _audit(audit, act, result)
         _print_result(log, result)
         msgs.append({"role": "user", "content": "Result:\n" + result})
     else:
@@ -765,6 +907,10 @@ def main(argv=None):
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--yolo", action="store_true")
     ap.add_argument("--session", default="", help="JSON file keeping the conversation between runs")
+    ap.add_argument("--notes", default="", help="notes file shared with the user (agent 'note' action)")
+    ap.add_argument("--skills", default="", help="JSON file with the enabled skills")
+    ap.add_argument("--plan", default="", help="plan mode: folder for the approve/reject flag files")
+    ap.add_argument("--audit", default="", help="append a JSON line per tool call to this file")
     ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
@@ -778,7 +924,7 @@ def main(argv=None):
         if a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
-            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export), a.file, a.max_steps, session=a.session or None)
+            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export), a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:

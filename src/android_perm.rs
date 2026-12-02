@@ -503,3 +503,144 @@ pub fn file_sha256(path: &str) -> Option<String> {
     }
     Some(hex::encode(h.finalize()))
 }
+
+// ---------------------------------------------------------------- in-app updates
+
+fn put_str(env: &mut JNIEnv, cv: &JObject, k: &str, v: &str) -> jni::errors::Result<()> {
+    let (k, v) = (env.new_string(k)?, env.new_string(v)?);
+    env.call_method(cv, "put", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::from(&k), JValue::from(&v)])?;
+    Ok(())
+}
+
+fn put_int(env: &mut JNIEnv, cv: &JObject, k: &str, v: i32) -> jni::errors::Result<()> {
+    let k = env.new_string(k)?;
+    let n = env.new_object("java/lang/Integer", "(I)V", &[JValue::Int(v)])?;
+    env.call_method(cv, "put", "(Ljava/lang/String;Ljava/lang/Integer;)V", &[JValue::from(&k), JValue::from(&n)])?;
+    Ok(())
+}
+
+fn sdk_int(env: &mut JNIEnv) -> jni::errors::Result<i32> {
+    env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")?.i()
+}
+
+/// True when the user allowed "install unknown apps" for Kryptx.
+pub fn can_install_packages() -> bool {
+    with_env(|env, act| {
+        if sdk_int(env)? < 26 {
+            return Ok(true);
+        }
+        let pm = env.call_method(act, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        env.call_method(&pm, "canRequestPackageInstalls", "()Z", &[])?.z()
+    })
+    .unwrap_or(false)
+}
+
+/// Opens Android's "Install unknown apps" screen for Kryptx.
+pub fn open_install_permission() -> bool {
+    start_intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Some("package:com.kryptx.analyzer"))
+}
+
+/// Signing certificate SHA-256 of an APK file (None if Android cannot read it).
+pub fn archive_signer_sha256(path: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    with_env(|env, act| {
+        let pm = env.call_method(act, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let p = env.new_string(path)?;
+        let pi = env.call_method(&pm, "getPackageArchiveInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", &[JValue::from(&p), JValue::Int(0x0800_0000)])?.l()?;
+        if pi.is_null() {
+            return Ok(None);
+        }
+        let si = env.get_field(&pi, "signingInfo", "Landroid/content/pm/SigningInfo;")?.l()?;
+        if si.is_null() {
+            return Ok(None);
+        }
+        let arr = env.call_method(&si, "getApkContentsSigners", "()[Landroid/content/pm/Signature;", &[])?.l()?;
+        let sig = env.get_object_array_element(&JObjectArray::from(arr), 0)?;
+        let ba = env.call_method(&sig, "toByteArray", "()[B", &[])?.l()?;
+        let bytes = env.convert_byte_array(JByteArray::from(ba))?;
+        Ok(Some(hex::encode(Sha256::digest(&bytes))))
+    })
+    .flatten()
+}
+
+/// Hands the APK to Android's package installer. The user taps "Update"; the old version is replaced
+/// in place (same package and signing key) and keeps its data.
+pub fn install_apk(path: &str) -> bool {
+    install_via_mediastore(path) || crate::devsh::install_apk_file(path)
+}
+
+fn install_via_mediastore(path: &str) -> bool {
+    use std::io::Read;
+    with_env(|env, act| {
+        if sdk_int(env)? < 29 {
+            return Ok(false);
+        }
+        let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Kryptx-update.apk".into());
+        let cv = env.new_object("android/content/ContentValues", "()V", &[])?;
+        put_str(env, &cv, "_display_name", &name)?;
+        put_str(env, &cv, "mime_type", "application/vnd.android.package-archive")?;
+        put_str(env, &cv, "relative_path", "Download/Kryptx")?;
+        put_int(env, &cv, "is_pending", 1)?;
+        let coll = env.get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?.l()?;
+        let resolver = env.call_method(act, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+        let uri = env.call_method(&resolver, "insert", "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;", &[JValue::from(&coll), JValue::from(&cv)])?.l()?;
+        if uri.is_null() {
+            return Ok(false);
+        }
+        let os = env.call_method(&resolver, "openOutputStream", "(Landroid/net/Uri;)Ljava/io/OutputStream;", &[JValue::from(&uri)])?.l()?;
+        if os.is_null() {
+            return Ok(false);
+        }
+        let mut f = match std::fs::File::open(path) {
+            Ok(f) => f,
+            Err(_) => return Ok(false),
+        };
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = match f.read(&mut buf) {
+                Ok(n) => n,
+                Err(_) => return Ok(false),
+            };
+            if n == 0 {
+                break;
+            }
+            let arr = env.byte_array_from_slice(&buf[..n])?;
+            env.call_method(&os, "write", "([B)V", &[JValue::from(&arr)])?;
+            env.delete_local_ref(arr)?;
+        }
+        env.call_method(&os, "close", "()V", &[])?;
+        let cv2 = env.new_object("android/content/ContentValues", "()V", &[])?;
+        put_int(env, &cv2, "is_pending", 0)?;
+        let null = JObject::null();
+        env.call_method(
+            &resolver,
+            "update",
+            "(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I",
+            &[JValue::from(&uri), JValue::from(&cv2), JValue::from(&null), JValue::from(&null)],
+        )?;
+        let action = env.new_string("android.intent.action.VIEW")?;
+        let intent = env.new_object("android/content/Intent", "(Ljava/lang/String;)V", &[JValue::from(&action)])?;
+        let mime = env.new_string("application/vnd.android.package-archive")?;
+        env.call_method(&intent, "setDataAndType", "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;", &[JValue::from(&uri), JValue::from(&mime)])?;
+        env.call_method(&intent, "addFlags", "(I)Landroid/content/Intent;", &[JValue::Int(0x1000_0001)])?; // NEW_TASK | GRANT_READ_URI_PERMISSION
+        env.call_method(act, "startActivity", "(Landroid/content/Intent;)V", &[JValue::from(&intent)])?;
+        Ok(true)
+    })
+    .unwrap_or(false)
+}
+
+/// Deletes the update APKs Kryptx itself put into Download/Kryptx (allowed without a prompt; others are untouched).
+pub fn delete_media_apks() {
+    let _ = with_env(|env, act| {
+        if sdk_int(env)? < 29 {
+            return Ok(());
+        }
+        let coll = env.get_static_field("android/provider/MediaStore$Downloads", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")?.l()?;
+        let resolver = env.call_method(act, "getContentResolver", "()Landroid/content/ContentResolver;", &[])?.l()?;
+        let w = env.new_string("_display_name LIKE ?")?;
+        let a = env.new_string("Kryptx-%.apk")?;
+        let arr = env.new_object_array(1, "java/lang/String", &a)?;
+        env.call_method(&resolver, "delete", "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I", &[JValue::from(&coll), JValue::from(&w), JValue::from(&arr)])?;
+        Ok(())
+    });
+}

@@ -10,6 +10,18 @@ pub struct Config {
     pub font_size: f32,
     pub auto_fit: bool,
     pub auto_update: bool,
+    /// names of skills the user switched off / pinned (always in the prompt)
+    pub skills_off: Vec<String>,
+    pub skills_pin: Vec<String>,
+    /// user macros: (name, lines). A line starting with / is a command, others form the AI prompt
+    pub macros: Vec<(String, String)>,
+    /// show the AI plan first and wait for Approve
+    pub plan_mode: bool,
+    pub offline: bool,
+    /// download a found update in the background (then ask before installing)
+    pub auto_download: bool,
+    /// app version that last ran (used to clean up update leftovers once)
+    pub last_version: String,
     pub repo: String,
     pub recent: Vec<String>,
     pub current_chat: String,
@@ -71,6 +83,13 @@ impl Default for Config {
             font_size: 13.0,
             auto_fit: true,
             auto_update: true,
+            skills_off: Vec::new(),
+            skills_pin: Vec::new(),
+            macros: Vec::new(),
+            plan_mode: false,
+            offline: false,
+            auto_download: false,
+            last_version: String::new(),
             repo: "reyanshraw/kryptx".into(),
             recent: vec![],
             current_chat: String::new(),
@@ -138,6 +157,11 @@ pub fn set_out_override(p: Option<PathBuf>) {
 }
 
 /// Where results are written (visible to file managers on Android).
+/// JSON-lines log of every tool call the AI agent made.
+pub fn audit_path() -> PathBuf {
+    data_dir().join("audit.log")
+}
+
 pub fn export_dir() -> PathBuf {
     if let Some(p) = OUT_OVERRIDE.lock().unwrap().clone() {
         let _ = std::fs::create_dir_all(&p);
@@ -217,6 +241,9 @@ pub fn preset(provider: &str) -> (&'static str, &'static str) {
         "openrouter" => ("https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct"),
         "openai" => ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
         "apinex" => ("https://apinex.bond/v1/chat/completions", "gpt-4o-mini"),
+        "ollama" => ("http://127.0.0.1:11434/v1/chat/completions", "llama3.2"),
+        "lmstudio" => ("http://127.0.0.1:1234/v1/chat/completions", "local-model"),
+        "llamacpp" => ("http://127.0.0.1:8080/v1/chat/completions", "local"),
         _ => ("http://127.0.0.1:11434/v1/chat/completions", "llama3"),
     }
 }

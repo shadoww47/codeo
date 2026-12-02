@@ -68,6 +68,16 @@ pub fn open_package(pkg: &str) -> bool {
     ok(&format!("monkey -p {} -c android.intent.category.LAUNCHER 1", q(pkg)))
 }
 
+/// Old-Android fallback: copy the APK to Download and ask the package installer to open it.
+pub fn install_apk_file(path: &str) -> bool {
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Kryptx.apk".into());
+    let dest = format!("/sdcard/Download/{name}");
+    if std::fs::copy(path, &dest).is_err() {
+        return false;
+    }
+    ok(&format!("am start -a android.intent.action.VIEW -t application/vnd.android.package-archive -d {} -f 0x10000000", q(&format!("file://{dest}"))))
+}
+
 /// Shell-uid notification (works on some devices only).
 pub fn notify(title: &str, text: &str) -> bool {
     ok(&format!("cmd notification post -S bigtext -t {} kryptx {}", q(title), q(text)))

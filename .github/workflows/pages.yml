@@ -3,7 +3,6 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +36,8 @@ jobs:
           npm run build
       - name: Build WebAssembly
         run: npm run wasm
+      - name: Disable Jekyll
+        run: touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site/dist

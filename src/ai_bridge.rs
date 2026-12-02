@@ -14,6 +14,24 @@ pub fn cancel() {
     crate::python_rt::cancel();
 }
 
+/// Notes file of a chat: next to its session file.
+pub fn notes_path(session: &Path) -> PathBuf {
+    session.with_extension("notes.md")
+}
+
+/// Folder for the plan-mode approve/reject flag files.
+pub fn plan_dir() -> PathBuf {
+    config::data_dir().join("plan")
+}
+
+/// Writes the enabled skills for the Python agent and returns the file path.
+fn skills_file(cfg: &Config) -> PathBuf {
+    let all = crate::skills::all(&config::data_dir().join("skills"));
+    let path = config::data_dir().join("skills.json");
+    let _ = std::fs::write(&path, crate::skills::engine_json(&all, &cfg.skills_off, &cfg.skills_pin));
+    path
+}
+
 fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), cfg.provider.clone(), "-e".into(), cfg.endpoint.clone(), "-m".into(), cfg.model.clone()];
     if !cfg.api_key.is_empty() {
@@ -35,6 +53,11 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path) ->
     }
     if cfg.yolo {
         a.push("--yolo".into());
+    }
+    a.extend(["--notes".into(), notes_path(session).display().to_string(), "--audit".into(), config::audit_path().display().to_string()]);
+    a.extend(["--skills".into(), skills_file(cfg).display().to_string()]);
+    if cfg.plan_mode {
+        a.extend(["--plan".into(), plan_dir().display().to_string()]);
     }
     if cfg.auto_export {
         a.extend(["--export".into(), config::export_dir().display().to_string()]);

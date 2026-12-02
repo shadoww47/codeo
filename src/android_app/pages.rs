@@ -37,17 +37,25 @@ impl KryptxApp {
         ui.label(RichText::new(format!("v{VERSION} · AI reverse-engineering terminal")).small().color(p.dim));
         ui.add_space(6.0);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for (page, name) in Page::ALL {
-                if page == Page::Settings || page == Page::Terms {
-                    ui.separator();
-                }
-                let sel = self.page == page;
-                let label = if page == Page::Settings && self.release.is_some() { format!("{name}  (new)") } else { name.to_string() };
-                let r = ui.add_sized([ui.available_width(), 38.0], egui::SelectableLabel::new(sel, RichText::new(label).size(16.0)));
-                if r.clicked() {
-                    self.page = page;
-                    self.drawer = false;
-                }
+            const GROUPS: [(&str, &[Page]); 4] = [
+                ("Work", &[Page::Home, Page::Chat, Page::Chats, Page::Files, Page::Outputs, Page::Projects]),
+                ("Analyze", &[Page::Tools, Page::Compare, Page::Scripts]),
+                ("AI", &[Page::Skills, Page::Notes, Page::Prompts, Page::Usage]),
+                ("App", &[Page::Settings, Page::Help, Page::About, Page::Terms]),
+            ];
+            for (gname, pages) in GROUPS {
+                let has_cur = pages.contains(&self.page) || (self.page == Page::Viewer && gname == "Analyze");
+                egui::CollapsingHeader::new(RichText::new(gname).strong().size(15.0).color(p.gold)).id_salt(("grp", gname)).default_open(has_cur || gname == "Work").show(ui, |ui| {
+                    for page in pages.iter().copied() {
+                        let name = Page::ALL.iter().find(|(q, _)| *q == page).map(|(_, n)| *n).unwrap_or("");
+                        let label = if page == Page::Settings && self.release.is_some() { format!("{name}  (new)") } else { name.to_string() };
+                        let r = ui.add_sized([ui.available_width(), 36.0], egui::SelectableLabel::new(self.page == page, RichText::new(label).size(16.0)));
+                        if r.clicked() {
+                            self.page = page;
+                            self.drawer = false;
+                        }
+                    }
+                });
             }
             ui.separator();
             if ui.add_sized([ui.available_width(), 38.0], egui::Button::new("+  New chat").fill(p.accent)).clicked() {
@@ -97,10 +105,8 @@ impl KryptxApp {
 
             if let Some(r) = self.release.clone() {
                 egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
-                    ui.label(RichText::new(format!("Update {} is available", r.tag)).strong().color(p.green));
-                    if ui.button("Open download page").clicked() {
-                        self.open_download();
-                    }
+                    let _ = &r;
+                    self.update_card(ui, ctx);
                 });
                 ui.add_space(8.0);
             }
@@ -110,11 +116,11 @@ impl KryptxApp {
                     self.new_chat();
                     self.page = Page::Chat;
                 }
-                if ui.button("Attach a file").clicked() {
-                    self.page = Page::Files;
-                }
                 if ui.button("Continue chat").clicked() {
                     self.page = Page::Chat;
+                }
+                if ui.button("Files").clicked() {
+                    self.page = Page::Files;
                 }
                 if ui.button("Tools").clicked() {
                     self.page = Page::Tools;
@@ -124,40 +130,30 @@ impl KryptxApp {
 
             egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Status").strong().color(p.gold));
-                let key_ok = !self.cfg.api_key.is_empty() || self.cfg.provider == "custom";
-                ui.label(format!("AI: {} · {}", self.cfg.provider, crate::util::short(&self.cfg.model, 36)));
-                ui.label(RichText::new(if key_ok { "API key: set" } else { "API key: missing - open Settings" }).color(if key_ok { p.green } else { p.red }));
-                ui.label(format!("Files: {}", match (self.file.as_ref(), self.extra.len()) { (None, _) => "none".to_string(), (Some(f), 0) => f.display().to_string(), (Some(f), n) => format!("{} +{n} more", f.display()) }));
-                ui.label(format!("Engine: {}", ai_bridge::runtime_name()));
+                let key_ok = !self.cfg.api_key.is_empty() || matches!(self.cfg.provider.as_str(), "custom" | "ollama" | "lmstudio" | "llamacpp");
+                ui.label(format!("AI: {} · {}", self.cfg.provider, crate::util::short(&self.cfg.model, 30)));
+                if self.cfg.offline {
+                    ui.label(RichText::new("Offline mode is on").color(p.gold));
+                } else if !key_ok {
+                    ui.label(RichText::new("API key missing - open Settings").color(p.red));
+                }
+                let d = self.usage.day(&usage::today());
+                if ui.add(egui::Label::new(RichText::new(format!("{} tokens today · {} requests", usage::human(d.tokens()), d.reqs)).small().color(p.dim)).sense(egui::Sense::click())).clicked() {
+                    self.page = Page::Usage;
+                }
+                ui.label(format!("File: {}", match (self.file.as_ref(), self.extra.len()) { (None, _) => "none".to_string(), (Some(f), 0) => f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), (Some(f), n) => format!("{} +{n}", f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()) }));
                 if !self.all_files {
-                    ui.label(RichText::new("All-files access is off - APK/Lua files in /sdcard stay hidden.").color(p.gold));
+                    ui.label(RichText::new("All-files access is off, so APK/Lua files in /sdcard stay hidden.").small().color(p.gold));
                     if ui.button("Grant access").clicked() {
                         crate::android_perm::request_all_files_access();
                     }
                 }
             });
 
-            {
-                let d = self.usage.day(&usage::today());
-                ui.add_space(8.0);
-                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(RichText::new("Usage today").strong().color(p.gold));
-                    ui.label(format!("{} tokens · {} requests", usage::human(d.tokens()), d.reqs));
-                    if self.cfg.lim_day_tokens > 0 {
-                        let f = (d.tokens() as f32 / self.cfg.lim_day_tokens as f32).min(1.0);
-                        ui.add(egui::ProgressBar::new(f).fill(if f >= 0.8 { p.gold } else { p.green }).text(format!("{} / {}", usage::human(d.tokens()), usage::human(self.cfg.lim_day_tokens))));
-                    }
-                    if ui.add(egui::Button::new("Open usage").min_size(egui::vec2(0.0, 32.0))).clicked() {
-                        self.page = Page::Usage;
-                    }
-                });
-            }
             if !self.cfg.recent.is_empty() {
                 ui.add_space(10.0);
                 ui.label(RichText::new("Recent files").strong().color(p.gold));
-                for r in self.cfg.recent.clone() {
+                for r in self.cfg.recent.clone().into_iter().take(4) {
                     let name = std::path::Path::new(&r).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(r.clone());
                     if ui.link(name).on_hover_text(&r).clicked() {
                         self.open_file(PathBuf::from(&r));
@@ -165,18 +161,23 @@ impl KryptxApp {
                 }
             }
 
-            ui.add_space(10.0);
-            ui.label(RichText::new("Try asking").strong().color(p.gold));
-            for (t, b) in self.cfg.prompts.clone().into_iter().take(3) {
-                if ui.button(t).clicked() {
-                    self.input = b;
-                    self.page = Page::Chat;
-                }
-            }
             ui.add_space(8.0);
-            let (t, b, k) = self.inset;
-            ui.label(RichText::new(format!("screen: top {t:.0} · bottom {b:.0} · keyboard {k:.0} (points) · adjust {:+.0}/{:+.0}", self.cfg.adj_top, self.cfg.adj_bottom)).small().color(p.dim));
-            ui.label(RichText::new(crate::android_perm::insets_debug()).small().color(p.dim));
+            egui::CollapsingHeader::new(RichText::new("Quick tasks").strong().color(p.gold)).default_open(false).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, prompt) in super::extras::PRESETS {
+                        if ui.button(*name).clicked() {
+                            self.input = (*prompt).to_string();
+                            self.page = Page::Chat;
+                        }
+                    }
+                });
+            });
+            egui::CollapsingHeader::new(RichText::new("Diagnostics").color(p.dim)).default_open(false).show(ui, |ui| {
+                let (t, b, k) = self.inset;
+                ui.label(RichText::new(format!("Engine: {}", ai_bridge::runtime_name())).small().color(p.dim));
+                ui.label(RichText::new(format!("screen: top {t:.0} · bottom {b:.0} · keyboard {k:.0} · adjust {:+.0}/{:+.0}", self.cfg.adj_top, self.cfg.adj_bottom)).small().color(p.dim));
+                ui.label(RichText::new(crate::android_perm::insets_debug()).small().color(p.dim));
+            });
             ui.add_space(28.0);
             let _ = ctx;
         });
@@ -267,6 +268,8 @@ impl KryptxApp {
                 }
             });
         }
+        let ctx = ui.ctx().clone();
+        self.delete_bar(ui);
         let private = config::data_dir().display().to_string();
         let sandbox = config::sandbox_dir().display().to_string();
         let output = config::export_dir().display().to_string();
@@ -295,16 +298,27 @@ impl KryptxApp {
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Attach whole folder").on_hover_text("adds every APK/Lua/DEX/SO/ZIP here").clicked() {
-                let d = self.dir.clone();
-                self.attach_folder(&d);
-            }
-            if !self.attached().is_empty() && ui.button(format!("Detach all ({})", self.attached().len())).clicked() {
-                self.detach_all();
-            }
+        let mut paste = false;
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search").desired_width(130.0));
+            ui.menu_button("Actions", |ui| {
+                if ui.button("Attach whole folder").clicked() {
+                    let d = self.dir.clone();
+                    self.attach_folder(&d);
+                    ui.close_menu();
+                }
+                if ui.button("Paste code as a file").clicked() {
+                    paste = true;
+                    ui.close_menu();
+                }
+                if !self.attached().is_empty() && ui.button(format!("Detach all ({})", self.attached().len())).clicked() {
+                    self.detach_all();
+                    ui.close_menu();
+                }
+                ui.checkbox(&mut self.only_interesting, "Only APK/Lua/DEX/SO/ZIP");
+            });
         });
-        if ui.add(egui::Button::new("Paste code as a file")).on_hover_text("Saves the clipboard text as a .lua file in the app sandbox and attaches it").clicked() {
+        if paste {
             match crate::android_perm::clipboard_text() {
                 Some(t) if !t.trim().is_empty() => {
                     let dir = config::sandbox_dir().join("inputs");
@@ -318,13 +332,10 @@ impl KryptxApp {
                 _ => self.push(Kind::Error, "! clipboard is empty"),
             }
         }
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.fsearch).hint_text("search").desired_width(140.0));
-            ui.checkbox(&mut self.only_interesting, "APK/Lua/DEX/SO/ZIP");
-        });
         ui.separator();
         let mut go: Option<(PathBuf, bool)> = None;
         let mut add: Option<PathBuf> = None;
+        let mut act: Option<(char, PathBuf)> = None;
         match tools::list_dir(&self.dir) {
             Err(e) => {
                 ui.colored_label(p.red, e);
@@ -347,8 +358,19 @@ impl KryptxApp {
                             if ui.link(&e.name).clicked() {
                                 go = Some((e.path.clone(), e.is_dir));
                             }
-                            if !e.is_dir && ui.small_button("+").on_hover_text("add to this chat (multi-file)").clicked() {
-                                add = Some(e.path.clone());
+                            if !e.is_dir {
+                                ui.menu_button("⋯", |ui| {
+                                    if ui.button("Add to this chat").clicked() {
+                                        add = Some(e.path.clone());
+                                        ui.close_menu();
+                                    }
+                                    for (c, label) in [('v', "View (colours / hex)"), ('c', "Copy path"), ('t', "Copy to Termux home"), ('d', "Delete")] {
+                                        if ui.button(label).clicked() {
+                                            act = Some((c, e.path.clone()));
+                                            ui.close_menu();
+                                        }
+                                    }
+                                });
                             }
                         });
                     }
@@ -357,6 +379,9 @@ impl KryptxApp {
         }
         if let Some(pb) = add {
             self.add_file(pb);
+        }
+        if let Some((c, pb)) = act {
+            self.file_action(&ctx, c, &pb);
         }
         if let Some((pb, is_dir)) = go {
             if is_dir {
@@ -378,6 +403,7 @@ impl KryptxApp {
         let mut set_b: Option<PathBuf> = None;
         let mut share_p: Option<PathBuf> = None;
         let mut termux_p: Option<PathBuf> = None;
+        let mut html_p: Option<PathBuf> = None;
         let mut job: Option<Vec<String>> = None;
         ui.horizontal_wrapped(|ui| {
             if ui.add(egui::Button::new("Zip all outputs").fill(p.accent)).clicked() {
@@ -413,21 +439,26 @@ impl KryptxApp {
                                     if ui.button("Attach").clicked() {
                                         attach = Some(e.path.clone());
                                     }
-                                    if ui.button("Share text").clicked() {
-                                        share_p = Some(e.path.clone());
-                                    }
-                                    if ui.button("To Termux").clicked() {
-                                        termux_p = Some(e.path.clone());
-                                    }
-                                    if ui.button("Compare A").clicked() {
-                                        set_a = Some(e.path.clone());
-                                    }
-                                    if ui.button("Compare B").clicked() {
-                                        set_b = Some(e.path.clone());
-                                    }
-                                    if ui.button("Copy path").clicked() {
-                                        super::copy(&ctx, e.path.display().to_string());
-                                    }
+                                    ui.menu_button("⋯", |ui| {
+                                        if ui.button("Share text").clicked() {
+                                            share_p = Some(e.path.clone());
+                                        }
+                                        if ui.button("To Termux").clicked() {
+                                            termux_p = Some(e.path.clone());
+                                        }
+                                        if matches!(e.path.extension().and_then(|x| x.to_str()), Some("md" | "txt")) && ui.button("Export HTML").clicked() {
+                                            html_p = Some(e.path.clone());
+                                        }
+                                        if ui.button("Compare A").clicked() {
+                                            set_a = Some(e.path.clone());
+                                        }
+                                        if ui.button("Compare B").clicked() {
+                                            set_b = Some(e.path.clone());
+                                        }
+                                        if ui.button("Copy path").clicked() {
+                                            super::copy(&ctx, e.path.display().to_string());
+                                        }
+                                    });
                                     if ui.button("Delete").clicked() {
                                         del = Some(e.path.clone());
                                     }
@@ -442,6 +473,11 @@ impl KryptxApp {
         if let Some(a) = job {
             self.page = Page::Chat;
             self.run_local_pub(ui.ctx(), a);
+        }
+        if let Some(pb) = html_p {
+            self.page = Page::Chat;
+            self.push(Kind::Info, "Exporting HTML. Open the .html in a browser and use Print > Save as PDF for a PDF.");
+            self.run_local_pub(ui.ctx(), vec!["html".into(), pb.display().to_string()]);
         }
         if let Some(pb) = share_p {
             match std::fs::read(&pb) {
@@ -689,19 +725,29 @@ impl KryptxApp {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.label(RichText::new("Attached file tools").strong().size(16.0).color(p.accent));
             ui.label(RichText::new(match &self.file { Some(f) => format!("File: {}", f.display()), None => "Attach a file first (Files page).".to_string() }).size(12.0).color(p.dim));
-            ui.horizontal_wrapped(|ui| {
-                for (label, args) in [("Beautify Lua", "beautify"), ("Minify Lua", "minify"), ("Hex view", "hex"), ("DEX classes", "dex"), ("Strings", "strings"), ("Search", "")] {
-                    if ui.button(label).clicked() {
-                        if args.is_empty() {
-                            self.input = "/search ".into();
-                            self.page = Page::Chat;
-                        } else if let Some(f) = self.need_file() {
-                            self.run_local(&ctx, vec![args.to_string(), f]);
-                            self.page = Page::Chat;
+            let groups: [(&str, &[(&str, &str)]); 4] = [
+                ("Lua", &[("Beautify", "beautify"), ("Minify", "minify"), ("Clean up", "clean"), ("Hidden strings", "lstrings")]),
+                ("APK / DEX", &[("Manifest", "manifest"), ("DEX classes", "dex")]),
+                ("Binary / text", &[("Hex view", "hex"), ("Strings", "strings"), ("Secrets", "secrets")]),
+                ("Reports", &[("Full report", "full"), ("Search", "")]),
+            ];
+            for (gi, (gname, items)) in groups.iter().enumerate() {
+                egui::CollapsingHeader::new(RichText::new(*gname).strong().color(p.gold)).default_open(gi == 0).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, args) in items.iter() {
+                            if ui.button(*label).clicked() {
+                                if args.is_empty() {
+                                    self.input = "/search ".into();
+                                    self.page = Page::Chat;
+                                } else if let Some(f) = self.need_file() {
+                                    self.run_local(&ctx, vec![args.to_string(), f]);
+                                    self.page = Page::Chat;
+                                }
+                            }
                         }
-                    }
-                }
-            });
+                    });
+                });
+            }
             ui.separator();
             ui.label(RichText::new("Quick decoders - instant, offline, no AI.").color(p.dim));
             egui::ComboBox::from_label("Operation").selected_text(calc::OPS[self.t_op].1).show_ui(ui, |ui| {
@@ -836,21 +882,50 @@ impl KryptxApp {
                 } else {
                     ui.label(" ");
                 }
+                if self.pin_fail > 0 && wait.is_none() {
+                    ui.label(RichText::new(format!("{} wrong attempt(s)", self.pin_fail)).small().color(p.dim));
+                }
                 ui.add_space(10.0);
                 for row in [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["DEL", "0", "OK"]] {
                     ui.horizontal(|ui| {
                         let total = 3.0 * 78.0 + 2.0 * ui.spacing().item_spacing.x;
                         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
                         for k in row {
-                            let b = egui::Button::new(RichText::new(k).size(22.0).strong()).min_size(egui::vec2(78.0, 58.0));
+                            let (txt, fill) = match k {
+                                "OK" => (RichText::new(k).size(20.0).strong().color(Color32::BLACK), p.accent),
+                                "DEL" => (RichText::new(k).size(16.0).strong().color(p.dim), p.panel),
+                                _ => (RichText::new(k).size(24.0).strong(), p.card),
+                            };
+                            let b = egui::Button::new(txt).fill(fill).stroke(ol(p)).rounding(29.0).min_size(egui::vec2(78.0, 58.0));
                             if ui.add_enabled(wait.is_none(), b).clicked() {
                                 key = Some(k);
                             }
                         }
                     });
                 }
+                ui.add_space(14.0);
+                egui::CollapsingHeader::new(RichText::new("Forgot PIN?").small().color(p.dim)).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new("The PIN is stored only as a hash on this phone and cannot be recovered. To reset it, clear Kryptx data in Android Settings > Apps > Kryptx > Storage (your chats and settings are removed).").small().color(p.dim)).wrap());
+                });
             });
         });
+        if key.is_none() && wait.is_none() {
+            // hardware / on-screen keyboard digits
+            ctx.input(|i| {
+                for e in &i.events {
+                    match e {
+                        egui::Event::Text(t) => {
+                            if let Some(c) = t.chars().next().filter(|c| c.is_ascii_digit()) {
+                                key = Some(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"][c as usize - '0' as usize]);
+                            }
+                        }
+                        egui::Event::Key { key: egui::Key::Backspace, pressed: true, .. } => key = Some("DEL"),
+                        egui::Event::Key { key: egui::Key::Enter, pressed: true, .. } => key = Some("OK"),
+                        _ => {}
+                    }
+                }
+            });
+        }
         let Some(k) = key else { return };
         let mut check = false;
         match k {
@@ -902,10 +977,10 @@ impl KryptxApp {
 
             // --- AI ---
             ui.add_space(6.0);
-            ui.label(RichText::new("AI").strong().size(17.0).color(p.accent));
+            egui::CollapsingHeader::new(RichText::new("AI").strong().size(17.0).color(p.accent)).default_open(true).show(ui, |ui| {
             let before = self.cfg.provider.clone();
             egui::ComboBox::from_label("Provider").selected_text(self.cfg.provider.clone()).show_ui(ui, |ui| {
-                for pr in ["nvidia", "groq", "openrouter", "openai", "apinex", "custom"] {
+                for pr in ["nvidia", "groq", "openrouter", "openai", "apinex", "ollama", "lmstudio", "llamacpp", "custom"] {
                     ui.selectable_value(&mut self.cfg.provider, pr.to_string(), pr);
                 }
             });
@@ -916,6 +991,10 @@ impl KryptxApp {
                 self.models.clear();
                 self.model_msg.clear();
             }
+            if ui.checkbox(&mut self.cfg.offline, "Offline mode (no AI calls: messages run the built-in full pipeline on the attached file)").changed() {
+                self.persist();
+            }
+            ui.label(RichText::new("For a local model: install Ollama or llama.cpp in Termux, start the server, then pick ollama / llamacpp above. No key and no internet needed.").small().color(p.dim));
             ui.label("Endpoint");
             field(ui, &mut self.cfg.endpoint, "https://…", false, 1, true);
             ui.label("API key");
@@ -955,10 +1034,11 @@ impl KryptxApp {
             ui.label("Fallback model (used if the main model keeps failing)");
             field(ui, &mut self.cfg.fallback_model, "optional, e.g. meta/llama-3.3-70b-instruct", false, 1, true);
             ui.checkbox(&mut self.cfg.allow_install, "Allow package installs (already included when YOLO is on)");
+            });
 
             // --- App lock, notifications, backup ---
             ui.add_space(6.0);
-            ui.label(RichText::new("Privacy & safety").strong().size(17.0).color(p.accent));
+            egui::CollapsingHeader::new(RichText::new("Privacy & safety").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
             ui.label(RichText::new("App integrity").strong().color(p.gold));
             ui.label(RichText::new("Shows the signing key and APK hash so you can check that this install matches the GitHub release. The app also warns if its signing key ever changes.").size(12.0).color(p.dim));
             if ui.button("Verify this app").clicked() {
@@ -974,6 +1054,9 @@ impl KryptxApp {
             if ui.checkbox(&mut self.cfg.secure_window, "Block screenshots and hide in recent apps (best effort)").changed() {
                 let ok = crate::android_perm::set_secure(self.cfg.secure_window);
                 self.bk_msg = if ok { "Screen protection updated (fully applies after restarting the app)".into() } else { "Android refused this right now; it is applied at next start".into() };
+            }
+            if ui.button("View AI action log").clicked() {
+                self.show_audit();
             }
             if ui.button("Safe mode: AI shell off, installs off").clicked() {
                 self.cfg.yolo = false;
@@ -1052,11 +1135,12 @@ impl KryptxApp {
             if !self.bk_msg.is_empty() {
                 ui.label(RichText::new(&self.bk_msg).small().color(p.gold));
             }
+            });
 
             // --- Appearance ---
             ui.add_space(10.0);
             ui.separator();
-            ui.label(RichText::new("Text size & theme").strong().size(17.0).color(p.accent));
+            egui::CollapsingHeader::new(RichText::new("Text size & theme").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
             ui.add(egui::Slider::new(&mut self.cfg.font_size, 11.0..=22.0).text("chat text size"));
             let z = self.cfg.zoom;
             ui.add(egui::Slider::new(&mut self.cfg.zoom, 0.7..=1.8).text("interface zoom"));
@@ -1095,11 +1179,12 @@ impl KryptxApp {
                 ui.add(egui::Slider::new(&mut self.cfg.safe_bottom, 0.0..=80.0).text("bottom space"));
                 ui.add(egui::Slider::new(&mut self.cfg.kb_lift, 0.0..=400.0).text("keyboard lift"));
             }
+            });
 
             // --- Auto-try ---
             ui.add_space(10.0);
             ui.separator();
-            ui.label(RichText::new("Auto-try").strong().size(17.0).color(p.accent));
+            egui::CollapsingHeader::new(RichText::new("Auto-try").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
             ui.checkbox(&mut self.cfg.auto_try, "Try again automatically when a run fails or stops");
             ui.add(egui::Slider::new(&mut self.cfg.auto_tries, 0..=10).text("tries per request"));
             ui.add(egui::Slider::new(&mut self.cfg.auto_pause, 1..=60).text("first pause (s), doubles each try"));
@@ -1107,11 +1192,12 @@ impl KryptxApp {
             ui.add(egui::Slider::new(&mut self.cfg.auto_steps_times, 0..=6).text("auto-continue when steps run out (times)"));
             ui.checkbox(&mut self.cfg.auto_resume, "Resume automatically after the app was closed or slept during a run");
             ui.label(RichText::new("Covers network/API errors, empty or cut-off replies, the step limit and silent connection drops. Stop cancels a pending try.").small().color(p.dim));
+            });
 
             // --- Permissions & storage ---
             ui.add_space(10.0);
             ui.separator();
-            ui.label(RichText::new("Permissions & storage").strong().size(17.0).color(p.accent));
+            egui::CollapsingHeader::new(RichText::new("Permissions & storage").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
             self.all_files = crate::android_perm::has_all_files_access();
             ui.label(RichText::new(if self.all_files { "All files access: granted" } else { "All files access: NOT granted" }).color(if self.all_files { p.green } else { p.red }));
             if !self.all_files && ui.button("Grant all files access").clicked() {
@@ -1137,13 +1223,15 @@ impl KryptxApp {
                     self.new_chat();
                 }
             });
+            });
 
             // --- Updates ---
             ui.add_space(10.0);
             ui.separator();
-            ui.label(RichText::new("Updates").strong().size(17.0).color(p.accent));
+            egui::CollapsingHeader::new(RichText::new("Updates").strong().size(17.0).color(p.accent)).default_open(self.release.is_some()).show(ui, |ui| {
             ui.label(format!("Installed: v{VERSION}"));
             ui.checkbox(&mut self.cfg.auto_update, "Check for updates at start and every 6 h (notifies once per new version)");
+            ui.checkbox(&mut self.cfg.auto_download, "Download updates automatically (uses mobile data if no Wi-Fi); you still tap Install");
             if ui.button("Fix everything").clicked() {
                 self.fix_everything(ctx);
                 self.page = Page::Chat;
@@ -1165,10 +1253,9 @@ impl KryptxApp {
                 if !r.notes.trim().is_empty() {
                     ui.add(egui::Label::new(RichText::new(crate::util::short(&r.notes, 500)).small().color(p.dim)).wrap());
                 }
-                if ui.add(egui::Button::new("Open download page").fill(p.green)).clicked() {
-                    self.open_download();
-                }
+                self.update_card(ui, &ctx);
             }
+            });
             ui.add_space(20.0);
         });
     }

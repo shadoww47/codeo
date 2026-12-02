@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.7.9", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.9.6", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -85,6 +85,10 @@ pub enum Cmd {
     },
     /// Pretty-print Lua (one statement per line, indented) -> <name>.pretty.lua
     Beautify { file: PathBuf },
+    /// Clean deobfuscated Lua: fold constants, drop dead `if false` blocks, rename junk locals -> <name>.clean.lua
+    Clean { file: PathBuf },
+    /// Convert a Markdown report to a styled HTML page (open it in a browser and Print > Save as PDF) -> <name>.html
+    Html { file: PathBuf },
     /// Strip comments and whitespace from Lua -> <name>.min.lua
     Minify { file: PathBuf },
     /// Hex editor: overwrite bytes at an offset (hex digits) -> <name>.patched
@@ -108,6 +112,14 @@ pub enum Cmd {
     },
     /// Native ELF report (.so): hardening, JNI exports, imports
     Elf { file: PathBuf },
+    /// URLs, IPs, API keys, tokens and encoded blobs in any file (also inside APK/ZIP)
+    Secrets { file: PathBuf },
+    /// Decoded AndroidManifest.xml of an APK: permissions, components, flags
+    Manifest { file: PathBuf },
+    /// Hidden Lua strings (escapes, base64/hex, string.char, byte tables, XOR) -> <name>.strings.txt
+    Lstrings { file: PathBuf },
+    /// Full pipeline report: inspect + deobf + hidden strings + secrets -> <name>.full.md
+    Full { file: PathBuf },
     /// APK report: manifest, permissions, DEX findings, native libs, embedded Lua
     Apk { file: PathBuf },
     /// Chat with the AI agent from a desktop terminal
@@ -182,6 +194,19 @@ pub fn run(cli: Cli) -> Result<String, String> {
             let p = write_out(&file, ".pretty.lua", out.as_bytes())?;
             Ok(format!("formatted {} lines\nwrote {}", out.lines().count(), p.display()))
         }
+        Cmd::Clean { file } => {
+            let src = String::from_utf8_lossy(&util::read_file(&file)?).into_owned();
+            let (out, st) = crate::lua_clean::clean(&src);
+            let p = write_out(&file, ".clean.lua", out.as_bytes())?;
+            Ok(format!("folded {} constants, removed {} dead blocks, renamed {} locals\nwrote {}", st.folded, st.dead_blocks, st.renamed, p.display()))
+        }
+        Cmd::Html { file } => {
+            let md = String::from_utf8_lossy(&util::read_file(&file)?).into_owned();
+            let title = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let html = crate::mdhtml::to_html(&title, &md);
+            let p = write_out(&file, ".html", html.as_bytes())?;
+            Ok(format!("wrote {}\nOpen it in a browser and use Print > Save as PDF for a PDF.", p.display()))
+        }
         Cmd::Minify { file } => {
             let data = util::read_file(&file)?;
             let out = crate::lua_fmt::minify(&String::from_utf8_lossy(&data));
@@ -195,6 +220,29 @@ pub fn run(cli: Cli) -> Result<String, String> {
             let p = write_out(&file, ".patched", &data)?;
             Ok(format!("patched {} byte(s) at 0x{offset:X}\n{}\nwrote {}", patch.len(), binfo::hexdump(&data, offset.saturating_sub(offset % 16), 48), p.display()))
         }
+        Cmd::Secrets { file } => {
+            let data = util::read_file(&file)?;
+            let hits = scan_any(&data);
+            let out = crate::secrets::render(&hits, 25);
+            let p = write_out(&file, ".secrets.txt", out.as_bytes())?;
+            Ok(format!("{out}\nwrote {}", p.display()))
+        }
+        Cmd::Manifest { file } => {
+            let data = util::read_file(&file)?;
+            let xml = if data.starts_with(b"PK") { zip_entry(&data, "AndroidManifest.xml").ok_or("no AndroidManifest.xml inside the archive")? } else { data };
+            let els = crate::manifest::parse(&xml).ok_or("not a binary AndroidManifest.xml")?;
+            let out = crate::manifest::summary(&els);
+            let p = write_out(&file, ".manifest.txt", out.as_bytes())?;
+            Ok(format!("{out}\nwrote {}", p.display()))
+        }
+        Cmd::Lstrings { file } => {
+            let text = String::from_utf8_lossy(&util::read_file(&file)?).into_owned();
+            let rep = crate::lua_strings::report(&text);
+            let p = write_out(&file, ".strings.txt", rep.as_bytes())?;
+            let note = if rep.starts_with("No encoded") { String::new() } else { format!("\nannotated copy: {}", write_out(&file, ".annotated.lua", crate::lua_strings::annotate(&text).as_bytes())?.display()) };
+            Ok(format!("{rep}\nwrote {}{note}", p.display()))
+        }
+        Cmd::Full { file } => full_report(&file),
         Cmd::Dex { file, filter, max, class } => crate::dex::report(&file, filter.as_deref(), max, class.as_deref()),
         Cmd::Decrypt { file, auto, method, key } => {
             let data = util::read_file(&file)?;
@@ -257,6 +305,80 @@ pub fn run(cli: Cli) -> Result<String, String> {
 }
 
 /// Used by the embedded Python interpreter (`kryptx_native.kryptx`) and the GUI chat.
+/// Zip entry bytes (None if missing / not a zip).
+fn zip_entry(data: &[u8], name: &str) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(data)).ok()?;
+    let mut f = z.by_name(name).ok()?;
+    let mut b = Vec::new();
+    f.by_ref().take(16 << 20).read_to_end(&mut b).ok()?;
+    Some(b)
+}
+
+/// Secret scan of raw bytes, or of every useful entry of a zip/APK (hits are tagged with the entry name).
+fn scan_any(data: &[u8]) -> Vec<crate::secrets::Hit> {
+    use std::io::Read;
+    if !data.starts_with(b"PK") {
+        return crate::secrets::scan(data);
+    }
+    let mut all = Vec::new();
+    let Ok(mut z) = zip::ZipArchive::new(std::io::Cursor::new(data)) else { return crate::secrets::scan(data) };
+    let mut total = 0u64;
+    for i in 0..z.len().min(600) {
+        let Ok(mut f) = z.by_index(i) else { continue };
+        let n = f.name().to_string();
+        let lower = n.to_lowercase();
+        if f.is_dir() || [".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".ogg", ".mp4", ".ttf", ".otf"].iter().any(|e| lower.ends_with(e)) {
+            continue;
+        }
+        total += f.size();
+        if total > 150 << 20 {
+            break;
+        }
+        let mut b = Vec::new();
+        if f.by_ref().take(30 << 20).read_to_end(&mut b).is_err() {
+            continue;
+        }
+        for mut h in crate::secrets::scan(&b) {
+            h.value = format!("{}   [{n}]", h.value);
+            all.push(h);
+        }
+    }
+    all
+}
+
+fn full_report(file: &Path) -> Result<String, String> {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let fs = file.display().to_string();
+    let mut md = format!("# Kryptx full report: {name}\n\n## Inspect\n```\n{}\n```\n", exec_args(&["inspect".into(), fs.clone()]).trim_end());
+    let data = util::read_file(file)?;
+    let is_text = !data.iter().take(4096).any(|&b| b == 0);
+    let mut target = file.to_path_buf();
+    if is_text && String::from_utf8_lossy(&data[..data.len().min(200_000)]).contains(['(', '=']) {
+        let d = exec_args(&["deobf".into(), fs.clone()]);
+        md += &format!("\n## Deobfuscation\n```\n{}\n```\n", d.trim_end());
+        let deobf = out_file(file, ".deobf.lua");
+        if deobf.is_file() {
+            target = deobf;
+        }
+    }
+    if is_text && target != file.to_path_buf() {
+        let (c, st) = crate::lua_clean::clean(&String::from_utf8_lossy(&util::read_file(&target)?));
+        let _ = write_out(file, ".clean.lua", c.as_bytes());
+        md += &format!("\n## Cleanup\nfolded {}, dead blocks {}, renamed {} (wrote .clean.lua)\n", st.folded, st.dead_blocks, st.renamed);
+    }
+    if data.starts_with(b"PK") {
+        md += &format!("\n## Manifest\n```\n{}\n```\n", exec_args(&["manifest".into(), fs.clone()]).trim_end());
+    }
+    if is_text {
+        let t = String::from_utf8_lossy(&util::read_file(&target)?).into_owned();
+        md += &format!("\n## Hidden strings\n```\n{}```\n", crate::lua_strings::report(&t));
+    }
+    md += &format!("\n## Secrets and URLs\n```\n{}```\n", crate::secrets::render(&scan_any(&data), 20));
+    let p = write_out(file, ".full.md", md.as_bytes())?;
+    Ok(format!("{}\nwrote {}", md.lines().take(60).collect::<Vec<_>>().join("\n"), p.display()))
+}
+
 pub fn exec_args(args: &[String]) -> String {
     let argv = std::iter::once("kryptx".to_string()).chain(args.iter().cloned());
     match Cli::try_parse_from(argv) {

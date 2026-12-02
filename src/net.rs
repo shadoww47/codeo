@@ -31,6 +31,8 @@ pub struct Release {
     pub tag: String,
     pub page: String,
     pub apk: Option<String>,
+    /// SHA-256 of the APK asset as published by GitHub (when available)
+    pub sha256: Option<String>,
     pub notes: String,
 }
 
@@ -50,13 +52,68 @@ fn get(url: &str, key: Option<&str>) -> Result<String, String> {
 pub fn latest_release(repo: &str) -> Result<Release, String> {
     let body = get(&format!("https://api.github.com/repos/{}/releases/latest", repo.trim()), None).map_err(|e| if e == "HTTP 404" { "no releases published yet".to_string() } else { e })?;
     let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let apk = v["assets"].as_array().and_then(|a| a.iter().filter_map(|x| x["browser_download_url"].as_str()).find(|u| u.ends_with(".apk"))).map(str::to_string);
+    let asset = v["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().map_or(false, |n| n.ends_with(".apk"))));
+    let apk = asset.and_then(|x| x["browser_download_url"].as_str()).map(str::to_string);
+    let sha256 = asset.and_then(|x| x["digest"].as_str()).and_then(crate::updater::parse_digest);
     Ok(Release {
+        sha256,
         tag: v["tag_name"].as_str().unwrap_or("").to_string(),
         page: v["html_url"].as_str().unwrap_or("").to_string(),
         apk,
         notes: v["body"].as_str().unwrap_or("").chars().take(600).collect(),
     })
+}
+
+/// Streams `url` into `dest` (via a .part file). `progress(done, total)` is called a few times a second.
+pub fn download_to(url: &str, dest: &std::path::Path, progress: &dyn Fn(u64, u64), cancel: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(60)).redirects(6).build();
+    let resp = agent
+        .get(url)
+        .set("User-Agent", "kryptx-app")
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(c, _) => format!("HTTP {c}"),
+            e => format!("network error: {e}"),
+        })?;
+    let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let tmp = dest.with_extension("part");
+    let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let mut rd = resp.into_reader();
+    let (mut buf, mut done, mut last) = (vec![0u8; 64 * 1024], 0u64, std::time::Instant::now());
+    loop {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp);
+            return Err("cancelled".into());
+        }
+        let n = rd.read(&mut buf).map_err(|e| format!("download interrupted: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        done += n as u64;
+        if last.elapsed() > std::time::Duration::from_millis(200) {
+            progress(done, total);
+            last = std::time::Instant::now();
+        }
+    }
+    drop(f);
+    std::fs::rename(&tmp, dest).map_err(|e| e.to_string())?;
+    progress(done, total.max(done));
+    Ok(())
+}
+
+/// Small text download (skills, notes): max 300 KB.
+pub fn fetch_text(url: &str) -> Result<String, String> {
+    use std::io::Read;
+    let resp = ureq::get(url).set("User-Agent", "kryptx-app").timeout(std::time::Duration::from_secs(20)).call().map_err(|e| match e {
+        ureq::Error::Status(c, _) => format!("HTTP {c}"),
+        e => format!("network error: {e}"),
+    })?;
+    let mut s = String::new();
+    resp.into_reader().take(300 * 1024).read_to_string(&mut s).map_err(|e| e.to_string())?;
+    Ok(s)
 }
 
 pub fn list_models(endpoint: &str, key: &str) -> Result<Vec<String>, String> {

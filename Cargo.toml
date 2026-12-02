@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.7.9"
+version = "1.9.6"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"
@@ -89,6 +89,8 @@ name = "android.permission.QUERY_ALL_PACKAGES"
 name = "android.permission.POST_NOTIFICATIONS"
 [[package.metadata.android.uses_permission]]
 name = "com.termux.permission.RUN_COMMAND"
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
 
 [[package.metadata.android.application.activity.intent_filter]]
 actions = ["android.intent.action.VIEW"]
