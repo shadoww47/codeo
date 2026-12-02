@@ -177,3 +177,10 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - Home simplified: four actions, one status card, recent files; presets and diagnostics are collapsed.
 - Settings and Tools split into collapsible sections; Files and Outputs use one `⋯` menu per file.
 - Lock screen: round keys, keyboard digits, attempt counter, "Forgot PIN?" help.
+
+## v1.9.7
+- Crash-safe saving (write to temp, then rename) for settings, chats and projects.
+- Files page caches directory listings (no disk read every frame).
+- Lua clean-up also converts hex literals, drops `while false` loops and empty `do end`.
+- Code blocks in chat get a Save button (writes a file to the output folder, copies its path).
+- Compact mode (Settings > Text size & theme); first-run guide card on Home.

@@ -67,6 +67,7 @@ pub struct Extras {
     pub pj_active: Option<usize>,
     pub pj_name: String,
     pub pj_msg: String,
+    pub fl_cache: Option<(PathBuf, std::time::Instant, Result<Vec<crate::tools::Entry>, String>)>,
 }
 
 /// Messages from the update download thread.
@@ -785,6 +786,18 @@ fn projects_path() -> PathBuf {
 }
 
 impl KryptxApp {
+    /// Directory listing cached for 2 seconds so the Files page does not hit the disk every frame.
+    pub(super) fn cached_list(&mut self, dir: &Path) -> Result<Vec<crate::tools::Entry>, String> {
+        if let Some((d, t, r)) = &self.x.fl_cache {
+            if d == dir && t.elapsed() < std::time::Duration::from_secs(2) {
+                return r.clone();
+            }
+        }
+        let r = crate::tools::list_dir(dir);
+        self.x.fl_cache = Some((dir.to_path_buf(), std::time::Instant::now(), r.clone()));
+        r
+    }
+
     /// Newest screenshot on shared storage.
     fn newest_shot() -> Option<PathBuf> {
         let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
@@ -873,7 +886,7 @@ impl KryptxApp {
     }
 
     fn pj_save(&self) {
-        let _ = std::fs::write(projects_path(), crate::projects::serialize(&self.x.pj));
+        let _ = crate::util::write_atomic(&projects_path(), crate::projects::serialize(&self.x.pj));
     }
 
     /// Prepend the active project's instructions and record the chat in it.

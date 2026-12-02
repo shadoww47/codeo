@@ -89,3 +89,31 @@ mod t {
         }
     }
 }
+
+/// Crash-safe write: data goes to `<name>.tmp` first, then replaces the target in one rename,
+/// so a crash or a full disk can never leave a half-written settings or chat file.
+pub fn write_atomic(path: &std::path::Path, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e
+    })
+}
+
+#[cfg(test)]
+mod atomic_tests {
+    #[test]
+    fn replaces_and_leaves_no_tmp() {
+        let d = std::env::temp_dir().join(format!("kx_atomic_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let f = d.join("a.json");
+        super::write_atomic(&f, "one").unwrap();
+        super::write_atomic(&f, "two").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "two");
+        assert!(!d.join("a.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

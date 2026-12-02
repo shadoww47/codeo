@@ -46,7 +46,7 @@ pub fn session_path(id: &str) -> PathBuf {
 
 pub fn save(c: &Chat) {
     if let Ok(s) = serde_json::to_string(c) {
-        let _ = std::fs::write(dir().join(format!("{}.json", c.id)), s);
+        let _ = crate::util::write_atomic(&dir().join(format!("{}.json", c.id)), s);
     }
 }
 

@@ -96,6 +96,37 @@ fn block_end(toks: &[Tok], start: usize) -> Option<(usize, Option<usize>)> {
     None
 }
 
+/// Hex integer literals -> decimal, `while false do ... end` removal, empty `do end` removal.
+fn tidy(toks: &mut Vec<Tok>) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < toks.len() {
+        if let Tok::Num(t) = &toks[i] {
+            if (t.starts_with("0x") || t.starts_with("0X")) && !t.contains(['.', 'p', 'P']) {
+                if let Some(v) = parse_int(t).filter(|v| *v < 1_000_000_000_000_000) {
+                    toks[i] = Tok::Num(v.to_string());
+                    n += 1;
+                }
+            }
+        } else if i + 2 < toks.len() && is_w(&toks[i], "while") && is_w(&toks[i + 1], "false") && is_w(&toks[i + 2], "do") {
+            if let Some((end, _)) = block_end(toks, i + 2) {
+                toks.drain(i..=end);
+                n += 1;
+                continue;
+            }
+        } else if i + 1 < toks.len() && is_w(&toks[i], "do") && is_w(&toks[i + 1], "end") {
+            let prev_ok = i == 0 || matches!(&toks[i - 1], Tok::Word(w) if matches!(w.as_str(), "end" | "then" | "else" | "do")) || is_op(&toks[i - 1], ";");
+            if prev_ok {
+                toks.drain(i..i + 2);
+                n += 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    n
+}
+
 /// Removes `if false then ... end` and unwraps `if true then ... end` (with optional plain else).
 fn dead(toks: &mut Vec<Tok>) -> usize {
     let mut n = 0;
@@ -242,7 +273,7 @@ pub fn clean(src: &str) -> (String, Stats) {
     let mut toks: Vec<Tok> = tokenize(src).into_iter().filter(|t| !matches!(t, Tok::Comment(_))).collect();
     let mut st = Stats::default();
     for _ in 0..6 {
-        let (f, d) = (fold(&mut toks), dead(&mut toks));
+        let (f, d) = (fold(&mut toks) + tidy(&mut toks), dead(&mut toks));
         st.folded += f;
         st.dead_blocks += d;
         if f + d == 0 {
@@ -278,6 +309,14 @@ mod t {
         let (o, _) = clean("if false then if x then y() end end\nif true then if a then b() end end\nprint(1)");
         assert!(!o.contains("y()"), "{o}");
         assert!(o.contains("b()") && o.contains("print(1)"), "{o}");
+    }
+    #[test]
+    fn tidies_hex_while_false_and_empty_do() {
+        let (o, _) = clean("local a = 0x10\nwhile false do x() end\ndo end\nwhile y do end\nprint(a, 0xFF, 1.5)");
+        assert!(o.contains("local a = 16") && o.contains("255"), "{o}");
+        assert!(!o.contains("x()"), "{o}");
+        assert!(o.contains("while y do"), "{o}"); // real loop kept
+        assert!(o.contains("1.5"), "{o}");
     }
     #[test]
     fn renames_obfuscated_locals_only() {

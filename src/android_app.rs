@@ -1608,6 +1608,9 @@ impl KryptxApp {
     fn render_chat(&mut self, ui: &mut egui::Ui) {
         let (p, fs) = (self.pal, self.cfg.font_size);
         let ctx = ui.ctx().clone();
+        if let Some(m) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new("kx_save_msg"))) {
+            self.push(if m.starts_with('!') { Kind::Error } else { Kind::Info }, &format!("{m} (path copied)"));
+        }
         if self.search_open {
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("search this chat").desired_width((ui.available_width() - 70.0).max(80.0)));
@@ -1852,6 +1855,29 @@ impl KryptxApp {
                             }
                             if ui.small_button("Select").clicked() {
                                 req_select(ctx, body.clone());
+                            }
+                            if ui.small_button("Save").on_hover_text("save this code as a file in the output folder").clicked() {
+                                let ext = match lang.to_lowercase().as_str() {
+                                    "lua" | "luau" => "lua",
+                                    "python" | "py" => "py",
+                                    "sh" | "bash" | "shell" => "sh",
+                                    "json" => "json",
+                                    "java" => "java",
+                                    "kotlin" | "kt" => "kt",
+                                    "c" => "c",
+                                    "cpp" | "c++" => "cpp",
+                                    "rust" | "rs" => "rs",
+                                    _ => "txt",
+                                };
+                                let dir = config::export_dir();
+                                let _ = std::fs::create_dir_all(&dir);
+                                let path = dir.join(format!("snippet_{}.{ext}", chats::now()));
+                                let msg = match crate::util::write_atomic(&path, &body) {
+                                    Ok(_) => format!("Saved {}", path.display()),
+                                    Err(e) => format!("! cannot save: {e}"),
+                                };
+                                copy(ctx, path.display().to_string());
+                                ctx.data_mut(|d| d.insert_temp(egui::Id::new("kx_save_msg"), msg));
                             }
                         });
                     });
@@ -2234,9 +2260,15 @@ impl KryptxApp {
         }
         ctx.set_visuals(v);
         let mut st = (*ctx.style()).clone();
-        st.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        st.spacing.button_padding = egui::vec2(10.0, 7.0);
-        st.spacing.interact_size.y = 34.0;
+        if self.cfg.compact {
+            st.spacing.item_spacing = egui::vec2(6.0, 4.0);
+            st.spacing.button_padding = egui::vec2(8.0, 4.0);
+            st.spacing.interact_size.y = 28.0;
+        } else {
+            st.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            st.spacing.button_padding = egui::vec2(10.0, 7.0);
+            st.spacing.interact_size.y = 34.0;
+        }
         ctx.set_style(st);
     }
 }

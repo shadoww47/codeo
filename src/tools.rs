@@ -9,6 +9,7 @@ pub fn hashes(d: &[u8]) -> String {
     format!("MD5    {}\nSHA256 {}", hex::encode(Md5::digest(d)), hex::encode(Sha256::digest(d)))
 }
 
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub path: std::path::PathBuf,

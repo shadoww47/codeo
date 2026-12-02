@@ -85,6 +85,37 @@ impl KryptxApp {
             ui.label(RichText::new("Decrypt Lua. Reverse engineer anything.").color(p.dim));
             ui.add_space(10.0);
 
+            if !self.cfg.guide_done {
+                let key_ok = !self.cfg.api_key.is_empty() || matches!(self.cfg.provider.as_str(), "custom" | "ollama" | "lmstudio" | "llamacpp");
+                egui::Frame::none().fill(p.card).stroke(egui::Stroke::new(1.0_f32, p.accent)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(RichText::new("Get started in 3 steps").strong().color(p.accent));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if key_ok { "1. AI key: done" } else { "1. Add an AI key (or pick a local model)" }).color(if key_ok { p.green } else { p.cream }));
+                        if !key_ok && ui.small_button("Settings").clicked() {
+                            self.page = Page::Settings;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if self.all_files { "2. Storage access: done" } else { "2. Allow all-files access" }).color(if self.all_files { p.green } else { p.cream }));
+                        if !self.all_files && ui.small_button("Grant").clicked() {
+                            crate::android_perm::request_all_files_access();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if self.file.is_some() { "3. File attached: done" } else { "3. Attach a Lua / APK file and ask" }).color(if self.file.is_some() { p.green } else { p.cream }));
+                        if self.file.is_none() && ui.small_button("Files").clicked() {
+                            self.page = Page::Files;
+                        }
+                    });
+                    if ui.small_button("Hide this guide").clicked() {
+                        self.cfg.guide_done = true;
+                        self.persist();
+                    }
+                });
+                ui.add_space(8.0);
+            }
+
             if !self.integ_warn.is_empty() {
                 egui::Frame::none().fill(dk(p.red, 0.25)).stroke(egui::Stroke::new(1.0_f32, p.red)).rounding(8.0).inner_margin(10.0).show(ui, |ui| {
                     ui.label(RichText::new("Integrity warning").strong().color(p.red));
@@ -336,7 +367,8 @@ impl KryptxApp {
         let mut go: Option<(PathBuf, bool)> = None;
         let mut add: Option<PathBuf> = None;
         let mut act: Option<(char, PathBuf)> = None;
-        match tools::list_dir(&self.dir) {
+        let dir_now = self.dir.clone();
+        match self.cached_list(&dir_now) {
             Err(e) => {
                 ui.colored_label(p.red, e);
             }
@@ -381,6 +413,7 @@ impl KryptxApp {
             self.add_file(pb);
         }
         if let Some((c, pb)) = act {
+            self.x.fl_cache = None;
             self.file_action(&ctx, c, &pb);
         }
         if let Some((pb, is_dir)) = go {
@@ -1164,6 +1197,7 @@ impl KryptxApp {
                     ui.selectable_value(&mut self.cfg.accent, id.to_string(), RichText::new(*name).color(col));
                 }
             });
+            ui.checkbox(&mut self.cfg.compact, "Compact mode (tighter spacing, fits more on screen)");
             ui.checkbox(&mut self.cfg.auto_fit, "Auto-fit screen (status bar, navigation bar, keyboard)");
             if self.cfg.auto_fit {
                 ui.label(RichText::new("Detected automatically (notch and punch-hole included). Nudge if your device is off:").size(12.0).color(p.dim));

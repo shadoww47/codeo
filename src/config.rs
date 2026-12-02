@@ -18,6 +18,8 @@ pub struct Config {
     /// show the AI plan first and wait for Approve
     pub plan_mode: bool,
     pub offline: bool,
+    pub compact: bool,
+    pub guide_done: bool,
     /// download a found update in the background (then ask before installing)
     pub auto_download: bool,
     /// app version that last ran (used to clean up update leftovers once)
@@ -88,6 +90,8 @@ impl Default for Config {
             macros: Vec::new(),
             plan_mode: false,
             offline: false,
+            compact: false,
+            guide_done: false,
             auto_download: false,
             last_version: String::new(),
             repo: "reyanshraw/kryptx".into(),
@@ -229,7 +233,7 @@ impl Config {
     }
     pub fn save(&self) {
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(Self::path(), s);
+            let _ = crate::util::write_atomic(&Self::path(), s);
         }
     }
 }
