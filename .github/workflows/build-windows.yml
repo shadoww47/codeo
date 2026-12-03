@@ -38,7 +38,10 @@ jobs:
 
       - name: SHA-256 sums
         shell: pwsh
-        run: Get-ChildItem dist | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Out-File dist\SHA256SUMS-windows.txt -Encoding ascii
+        run: |
+          $lines = @(Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" })
+          $lines | Out-File "$env:RUNNER_TEMP\SHA256SUMS-windows.txt" -Encoding ascii
+          Move-Item "$env:RUNNER_TEMP\SHA256SUMS-windows.txt" dist\SHA256SUMS-windows.txt
 
       - uses: actions/upload-artifact@v4
         with:

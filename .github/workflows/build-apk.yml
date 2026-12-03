@@ -36,19 +36,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-apk --locked
 
-      - name: Set Android version from Cargo.toml
-        run: |
-          python3 - <<'PY'
-          import re
-          s = open("Cargo.toml").read()
-          v = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', s, re.M)
-          maj, mi, pa = map(int, v.groups())
-          code = maj * 10000 + mi * 100 + pa
-          s = s.replace('apk_name = "kryptx"', 'apk_name = "kryptx"\nversion_code = %d\nversion_name = "%d.%d.%d"' % (code, maj, mi, pa), 1)
-          open("Cargo.toml", "w").write(s)
-          print("versionCode", code)
-          PY
-
       - name: Prepare signing key
         env:
           KS_B64: ${{ secrets.KRYPTX_KEYSTORE_B64 }}

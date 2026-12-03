@@ -232,9 +232,12 @@ Removed the Kryo voice assistant completely: Kryo page, avatar, text-to-speech, 
 
 ## v1.9.19 - why "updated" but the version did not change
 Two likely causes, both now handled:
-- The APK had no explicit versionCode, so Android could not tell new from old. CI now sets versionCode/versionName from the Cargo version (1.9.19 -> 10919).
+- (Correction in v1.9.21: cargo-apk already derives versionCode/versionName from the Cargo version and refuses them in Cargo.toml, so there is nothing to set.)
 - The new APK is signed with a different key than the installed app, so Android silently keeps the old one. The build uses the permanent key (v1.9.15).
 The app also now reads the version out of the downloaded APK (refuses it if not newer) and, on next start, says plainly whether the update really installed or why not.
 
 ## v1.9.20 - Linux and macOS desktop builds
 Same app as Android and Windows. Tag a release and CI attaches `Kryptx-vX-linux-x86_64.tar.gz` (run `./install.sh` inside: installs to ~/.local/bin and adds an app-menu entry) and `Kryptx-vX-macos-arm64.tar.gz`. Build locally on any OS: `cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx` (Linux needs libxkbcommon, wayland, X11 and GL dev packages). Not code-signed: macOS needs right-click > Open the first time.
+
+## v1.9.21
+CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "version_name should not be set in TOML"); Windows checksum step no longer writes into the folder it is reading.
