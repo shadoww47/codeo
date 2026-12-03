@@ -40,7 +40,7 @@ impl KryptxApp {
             const GROUPS: [(&str, &[Page]); 4] = [
                 ("Work", &[Page::Home, Page::Chat, Page::Chats, Page::Files, Page::Outputs, Page::Projects]),
                 ("Analyze", &[Page::Tools, Page::Compare, Page::Scripts]),
-                ("AI", &[Page::Skills, Page::Notes, Page::Prompts, Page::Usage]),
+                ("AI", &[Page::Kryo, Page::Skills, Page::Notes, Page::Prompts, Page::Usage]),
                 ("App", &[Page::Settings, Page::Help, Page::About, Page::Terms]),
             ];
             for (gname, pages) in GROUPS {
@@ -149,6 +149,9 @@ impl KryptxApp {
                 }
                 if ui.button("Continue chat").clicked() {
                     self.page = Page::Chat;
+                }
+                if ui.button("Kryo").clicked() {
+                    self.page = Page::Kryo;
                 }
                 if ui.button("Files").clicked() {
                     self.page = Page::Files;
@@ -1204,6 +1207,9 @@ impl KryptxApp {
                     ui.selectable_value(&mut self.cfg.accent, id.to_string(), RichText::new(*name).color(col));
                 }
             });
+            if ui.checkbox(&mut self.cfg.battery_saver, "Battery saver (slower refresh, fewer wake-ups)").changed() {
+                self.persist();
+            }
             ui.checkbox(&mut self.cfg.compact, "Compact mode (tighter spacing, fits more on screen)");
             ui.checkbox(&mut self.cfg.auto_fit, "Auto-fit screen (status bar, navigation bar, keyboard)");
             if self.cfg.auto_fit {
@@ -1244,6 +1250,23 @@ impl KryptxApp {
             if !self.all_files && ui.button("Grant all files access").clicked() {
                 crate::android_perm::request_all_files_access();
             }
+            ui.label(RichText::new("AI workspace (where scripts run and files are written)").strong().color(p.gold));
+            for (val, label) in [("auto", "Auto: private sandbox, switch to Kryptx_out if denied"), ("private", "Private sandbox only"), ("out", "Kryptx_out/work only")] {
+                if ui.radio(self.cfg.workspace == val, label).clicked() {
+                    self.cfg.workspace = val.to_string();
+                    self.persist();
+                }
+            }
+            ui.label(RichText::new(format!("In use now: {}", config::workspace_dir(&self.cfg.workspace).display())).small().color(p.dim));
+            if ui.button("Run access check").clicked() {
+                let listing = if cfg!(target_os = "android") { Some(std::path::PathBuf::from("/sdcard/Download")) } else { None };
+                self.x.access = crate::access::run_checks(&config::sandbox_dir(), &config::export_dir(), &config::work_dir(), self.all_files, listing.as_deref()).into_iter().map(|c| (c.name.to_string(), c.ok, c.detail)).collect();
+            }
+            for (name, ok, detail) in &self.x.access {
+                ui.label(RichText::new(format!("{} {name}", if *ok { "OK  " } else { "FAIL" })).color(if *ok { p.green } else { p.red }));
+                ui.label(RichText::new(detail).small().color(p.dim));
+            }
+            ui.add_space(6.0);
             ui.label(RichText::new(format!("Outputs: {}", config::export_dir().display())).small().color(p.dim));
             ui.label(RichText::new(format!("Sandbox: {}", config::sandbox_dir().display())).small().color(p.dim));
             ui.label(RichText::new(format!("Private data: {}", config::data_dir().display())).small().color(p.dim));
@@ -1284,7 +1307,7 @@ impl KryptxApp {
                     self.check_update(ctx, true);
                 }
                 if self.checking {
-                    ui.spinner();
+                    ui.label("checking…");
                 }
             });
             if !self.update_msg.is_empty() {

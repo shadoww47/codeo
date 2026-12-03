@@ -117,3 +117,24 @@ mod atomic_tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// File size for humans: "512 B", "3.4 KB", "12.0 MB".
+pub fn human_size(n: u64) -> String {
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < 1024 * 1024 {
+        format!("{:.1} KB", n as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", n as f64 / 1048576.0)
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    #[test]
+    fn sizes() {
+        assert_eq!(super::human_size(512), "512 B");
+        assert_eq!(super::human_size(3482), "3.4 KB");
+        assert_eq!(super::human_size(12 * 1048576), "12.0 MB");
+    }
+}

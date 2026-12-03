@@ -146,3 +146,62 @@ pub fn install_apk(_path: &str) -> bool {
     false
 }
 pub fn delete_media_apks() {}
+
+// ---- Kryo voice: Windows built-in speech (System.Speech through PowerShell, nothing to install) ----
+static SPEAKER: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+
+fn ps(script: &str, env_text: Option<&str>) -> Command {
+    #[cfg(windows)]
+    let mut c = Command::new("powershell");
+    #[cfg(not(windows))]
+    let mut c = Command::new("pwsh");
+    c.args(["-NoProfile", "-NonInteractive", "-Command", script]).stdin(Stdio::null()).stderr(Stdio::null());
+    if let Some(t) = env_text {
+        c.env("KX_TEXT", t); // text travels in an environment variable: no quoting or injection problems
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    c
+}
+
+/// Reads `text` aloud with a female system voice, higher and slightly faster for a cute tone. Returns at once.
+pub fn speak(text: &str) -> bool {
+    stop_speaking();
+    let script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $s.SelectVoiceByHints('Female') } catch {}; $s.Rate = 1; $s.Volume = 100; $s.Speak($env:KX_TEXT)";
+    match ps(script, Some(text)).stdout(Stdio::null()).spawn() {
+        Ok(child) => {
+            if let Ok(mut g) = SPEAKER.lock() {
+                *g = Some(child);
+            }
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn stop_speaking() {
+    if let Ok(mut g) = SPEAKER.lock() {
+        if let Some(mut c) = g.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+pub fn can_listen() -> bool {
+    cfg!(windows)
+}
+
+/// Listens once on the default microphone (up to `secs` seconds) and returns what was said. Blocks: call from a thread.
+pub fn listen(secs: u32) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let script = format!("Add-Type -AssemblyName System.Speech; $r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; $r.SetInputToDefaultAudioDevice(); $r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); $x = $r.Recognize([TimeSpan]::FromSeconds({})); if ($x) {{ $x.Text }}", secs.clamp(3, 20));
+    let o = ps(&script, None).stdout(Stdio::piped()).output().ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (!t.is_empty()).then_some(t)
+}

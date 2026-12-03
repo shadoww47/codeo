@@ -19,6 +19,11 @@ pub struct Config {
     pub plan_mode: bool,
     pub offline: bool,
     pub compact: bool,
+    pub workspace: String,
+    pub battery_saver: bool,
+    pub kryo_persona: bool,
+    pub kryo_speak: bool,
+    pub kryo_orders: bool,
     pub guide_done: bool,
     /// download a found update in the background (then ask before installing)
     pub auto_download: bool,
@@ -91,6 +96,11 @@ impl Default for Config {
             plan_mode: false,
             offline: false,
             compact: false,
+            workspace: "auto".into(),
+            battery_saver: false,
+            kryo_persona: true,
+            kryo_speak: false,
+            kryo_orders: true,
             guide_done: false,
             auto_download: false,
             last_version: String::new(),
@@ -185,6 +195,18 @@ pub fn export_dir() -> PathBuf {
         return q;
     }
     p
+}
+
+/// Kryptx_out/work: where the AI runs scripts when the private sandbox is denied (or when chosen in Settings).
+pub fn work_dir() -> PathBuf {
+    let p = export_dir().join("work");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+
+/// The folder the AI is working in right now, given the Settings mode.
+pub fn workspace_dir(mode: &str) -> PathBuf {
+    crate::access::pick_workspace(mode, &sandbox_dir(), &work_dir())
 }
 
 pub fn sandbox_dir() -> PathBuf {

@@ -193,3 +193,12 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 
 ## v1.9.9
 - Build fix: register the `syntax` module (the code viewer import failed in CI).
+
+## v1.9.10 (the "1.9.9.1" release)
+- **Kryo**, an original anime-style voice assistant: drawn avatar with mood and Jarvis-style ring, a full Kryo page, small face next to replies, cute tone in replies (can be switched off).
+- **Voice orders**: say or type "hey Kryo, open files / new chat / analyze this file / clean up this script / attach my screenshot / be quiet". Anything else goes to the AI.
+- **Speech**: Android reads replies aloud with the phone's TTS (pitch raised). The Windows app also listens through Windows speech recognition. Android cannot listen from a Rust-only app.
+- **Workspace fallback**: if the private sandbox is denied, the AI switches to `Kryptx_out/work` by itself; Settings has an Access check (read / write / scripts / shell) and a workspace mode.
+- **Battery**: no continuous spinners, idle wake-up every 5 s (20 s in Battery saver), streaming repaints limited to ~12 per second.
+- **Chat redesign**: bubbles, plain AI replies with actions (Copy / Retry / Select / Share / Save), tool steps as expandable cards, file cards for created files, pill input with Stop, welcome screen with suggestions, chat title and workspace badge.
+- Cargo only allows three-part versions, so "1.9.9.1" ships as 1.9.10 (the update check compares numbers, so a four-part tag would look older than 1.9.10).

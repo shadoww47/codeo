@@ -372,8 +372,27 @@ KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "e
 
 
 class Sandbox:
-    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True, allow_shell=False, export_dir=""):
+    @staticmethod
+    def _probe(d):
+        """True when we can create, write, read back and delete a file in d."""
+        try:
+            os.makedirs(d, exist_ok=True)
+            t = os.path.join(d, ".kx_probe")
+            with open(t, "w") as f:
+                f.write("ok")
+            with open(t) as f:
+                good = f.read() == "ok"
+            os.remove(t)
+            return good
+        except OSError:
+            return False
+
+    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True, allow_shell=False, export_dir="", fallback_dir=""):
         self.root = os.path.abspath(root)
+        self.fallback_dir = os.path.abspath(fallback_dir) if fallback_dir else ""
+        self.switched = False
+        if not self._probe(self.root) and self.fallback_dir and self._probe(self.fallback_dir):
+            self.root, self.switched = self.fallback_dir, True
         os.makedirs(self.root, exist_ok=True)
         self.allow_install, self.timeout, self.allow_exec = allow_install, timeout, allow_exec
         self.allow_shell, self.export_dir = allow_shell, export_dir
@@ -502,6 +521,21 @@ class Sandbox:
             return "timeout after %ds" % self.timeout
 
     def act(self, a):
+        """Run one action; when the workspace is denied (permission / read-only), move to the fallback folder and retry once."""
+        try:
+            return self._act(a)
+        except (PermissionError, OSError) as e:
+            denied = isinstance(e, PermissionError) or getattr(e, "errno", 0) in (1, 13, 30)
+            if not denied or not self.fallback_dir or self.root == self.fallback_dir or not self._probe(self.fallback_dir):
+                raise
+            old = self.root
+            self.root, self.switched = self.fallback_dir, True
+            pk = os.path.join(self.root, "pkgs")
+            if pk not in sys.path:
+                sys.path.insert(0, pk)
+            return "[workspace denied (%s); switched to %s]\n" % (e.strerror or e, self.root) + self._act(a)
+
+    def _act(self, a):
         k = a.get("action")
         if k == "write_file":
             with open(self.path(a["name"]), "w", encoding="utf-8") as f:
@@ -728,7 +762,7 @@ def _wait_plan(flag_dir, plan_text, log):
     return verdict
 
 
-def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None):
+def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, persona=""):
     log = log or sys.stdout
     names = []
     images = []
@@ -755,8 +789,15 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             names.append("%s (%d bytes)" % (os.path.basename(f), os.path.getsize(dst)))
         except OSError as e:
             log.write("! cannot copy %s: %s\n" % (f, e))
+    if getattr(sandbox, "switched", False):
+        log.write("! sandbox is not accessible - using %s instead\n" % sandbox.root)
     sandbox.mark()
     system = AGENT_SYSTEM
+    if persona == "kryo":
+        system += ("\nPersona: you are Kryo, a cute, cheerful anime-style assistant. In the \"final\" message speak warmly and playfully in short sentences "
+                   "(a little 'ne~', 'yay!' or '(^_^)' is fine, never more than one or two per message) and call the user by name if known. "
+                   "Hard rule: the cute style is only for your own words. Code, commands, file paths, hashes, hex, numbers and tool results must stay exact and unchanged. "
+                   "Keep replies short enough to be read aloud.")
     if cfg.thinking:
         system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
     if cfg.yolo:
@@ -911,12 +952,14 @@ def main(argv=None):
     ap.add_argument("--skills", default="", help="JSON file with the enabled skills")
     ap.add_argument("--plan", default="", help="plan mode: folder for the approve/reject flag files")
     ap.add_argument("--audit", default="", help="append a JSON line per tool call to this file")
+    ap.add_argument("--persona", default="", help="reply style: kryo")
+    ap.add_argument("--fallback-dir", default="", help="workspace to use when --sandbox is not writable (Kryptx_out/work)")
     ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
     cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
     cfg.fallback, cfg.thinking, cfg.yolo = a.fallback, a.thinking, a.yolo
-    if not cfg.api_key and a.provider != "custom":
+    if not cfg.api_key and a.provider not in ("custom", "ollama", "lmstudio", "llamacpp"):
         sys.exit("No API key: pass -k, set %s, or save it in Kryptx → AI tab." % PRESETS[a.provider][2])
     prompt = " ".join(a.prompt)
     ctx = file_context(a.file) if a.file else ""
@@ -924,7 +967,7 @@ def main(argv=None):
         if a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
-            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export), a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None)
+            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export, fallback_dir=a.fallback_dir), a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, persona=a.persona)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:

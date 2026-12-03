@@ -644,3 +644,61 @@ pub fn delete_media_apks() {
         Ok(())
     });
 }
+
+// ---- Kryo voice: Android text-to-speech through JNI (speaking only: speech recognition needs Java callbacks) ----
+static TTS: std::sync::OnceLock<jni::objects::GlobalRef> = std::sync::OnceLock::new();
+
+/// Reads `text` aloud with the phone's TTS voice (pitch raised for a cute tone). Runs on its own thread; best effort.
+pub fn speak(text: &str) -> bool {
+    let text = text.to_string();
+    std::thread::spawn(move || {
+        let ready = with_env(|env, act| {
+            if TTS.get().is_none() {
+                let null = JObject::null();
+                let tts = env.new_object("android/speech/tts/TextToSpeech", "(Landroid/content/Context;Landroid/speech/tts/TextToSpeech$OnInitListener;)V", &[JValue::Object(act), JValue::Object(&null)])?;
+                let g = env.new_global_ref(tts)?;
+                let _ = TTS.set(g);
+            }
+            Ok(())
+        });
+        if ready.is_none() {
+            return;
+        }
+        // the engine initialises asynchronously: retry until speak() reports success
+        for _ in 0..12 {
+            let ok = with_env(|env, _| {
+                let Some(t) = TTS.get() else { return Ok(false) };
+                env.call_method(t, "setPitch", "(F)I", &[JValue::Float(1.45)])?;
+                env.call_method(t, "setSpeechRate", "(F)I", &[JValue::Float(1.08)])?;
+                let s = env.new_string(&text)?;
+                let id = env.new_string("kryo")?;
+                let null = JObject::null();
+                let r = env.call_method(t, "speak", "(Ljava/lang/CharSequence;ILandroid/os/Bundle;Ljava/lang/String;)I", &[JValue::Object(&s), JValue::Int(0), JValue::Object(&null), JValue::Object(&id)])?.i()?;
+                Ok(r == 0)
+            })
+            .unwrap_or(false);
+            if ok {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+    });
+    true
+}
+
+pub fn stop_speaking() {
+    let _ = with_env(|env, _| {
+        if let Some(t) = TTS.get() {
+            env.call_method(t, "stop", "()I", &[])?;
+        }
+        Ok(())
+    });
+}
+
+/// Speech recognition is not available in a Rust-only Android app.
+pub fn can_listen() -> bool {
+    false
+}
+pub fn listen(_secs: u32) -> Option<String> {
+    None
+}

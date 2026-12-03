@@ -40,7 +40,14 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path) ->
     for f in files.iter().take(40) {
         a.extend(["-f".into(), f.display().to_string()]);
     }
-    a.extend(["--agent".into(), "--sandbox".into(), config::sandbox_dir().display().to_string(), "--session".into(), session.display().to_string()]);
+    let sandbox = match cfg.workspace.as_str() {
+        "out" => config::work_dir(),
+        _ => config::sandbox_dir(),
+    };
+    a.extend(["--agent".into(), "--sandbox".into(), sandbox.display().to_string(), "--session".into(), session.display().to_string()]);
+    if cfg.workspace != "private" {
+        a.extend(["--fallback-dir".into(), config::work_dir().display().to_string()]);
+    }
     if cfg.allow_install {
         a.push("--allow-install".into());
     }
@@ -56,6 +63,9 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path) ->
     }
     a.extend(["--notes".into(), notes_path(session).display().to_string(), "--audit".into(), config::audit_path().display().to_string()]);
     a.extend(["--skills".into(), skills_file(cfg).display().to_string()]);
+    if cfg.kryo_persona {
+        a.extend(["--persona".into(), "kryo".into()]);
+    }
     if cfg.plan_mode {
         a.extend(["--plan".into(), plan_dir().display().to_string()]);
     }

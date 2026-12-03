@@ -1,5 +1,6 @@
 //! Kryptx v1.0 - Pure Rust Lua decrypt / deobfuscation lab.
 
+pub mod access;
 pub mod ai_bridge;
 pub mod apk;
 pub mod backup;
@@ -39,6 +40,7 @@ pub mod tools;
 pub mod updater;
 pub mod usage;
 pub mod util;
+pub mod voice;
 
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod android_app;

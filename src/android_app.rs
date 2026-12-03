@@ -3,6 +3,7 @@
 //! All slow work runs on worker threads and reports back through a channel.
 
 mod extras;
+mod kryo;
 mod pages;
 mod render;
 
@@ -78,6 +79,14 @@ pub fn edit_menu(ui: &mut egui::Ui, ctx: &egui::Context, id: egui::Id, buf: &mut
 }
 
 /// One horizontally scrolling row of small buttons (swipe sideways for more).
+/// Three pulsing dots (no 60 fps spinner): redraws twice a second while a job runs.
+fn busy_dots(ui: &mut egui::Ui, color: Color32, saver: bool) {
+    let step = (ui.input(|i| i.time) * 2.0) as usize % 3;
+    let txt: String = (0..3).map(|k| if k == step { '●' } else { '·' }).collect::<Vec<char>>().iter().map(|c| format!("{c} ")).collect();
+    ui.label(RichText::new(txt).color(color));
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(if saver { 1000 } else { 500 }));
+}
+
 fn scroll_row(ui: &mut egui::Ui, id: &'static str, add: impl FnOnce(&mut egui::Ui)) {
     egui::ScrollArea::horizontal().id_salt(id).auto_shrink([false, true]).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
         ui.horizontal(|ui| add(ui));
@@ -166,7 +175,7 @@ pub fn field(ui: &mut egui::Ui, buf: &mut String, hint: &str, password: bool, ro
 /// Slash commands for TAB completion.
 const SLASH_CMDS: &[&str] = &[
     "/home", "/chat", "/chats", "/files", "/outputs", "/compare", "/usage", "/prompts", "/tools", "/settings", "/terms", "/help", "/about", "/new", "/clear", "/stop", "/retry", "/find", "/export", "/open",
-    "/fix", "/clean", "/html", "/offline", "/shot", "/projects", "/skills", "/skill", "/plan", "/macro", "/notes", "/note", "/audit", "/view", "/scripts", "/inbox", "/secrets", "/manifest", "/lstrings", "/full", "/device", "/trun", "/termux", "/attach", "/detach", "/attached", "/search", "/report", "/bundle", "/share", "/yolo", "/thinking", "/run", "/diff", "/endpoint", "/key", "/install",
+    "/fix", "/clean", "/html", "/offline", "/shot", "/projects", "/kryo", "/hush", "/speak", "/skills", "/skill", "/plan", "/macro", "/notes", "/note", "/audit", "/view", "/scripts", "/inbox", "/secrets", "/manifest", "/lstrings", "/full", "/device", "/trun", "/termux", "/attach", "/detach", "/attached", "/search", "/report", "/bundle", "/share", "/yolo", "/thinking", "/run", "/diff", "/endpoint", "/key", "/install",
 ];
 
 #[derive(Clone, Copy)]
@@ -289,13 +298,13 @@ App:      /update (check + open download page)   /zoom 1.2   /status   /privacy"
 const CHIPS: &[(&str, &str)] = &[("Files", "/files"), ("Inspect", "/inspect"), ("Deobf", "/deobf"), ("Decrypt", "/decrypt"), ("Hex", "/hex"), ("Strings", "/strings"), ("Run", "/run"), ("New", "/new")];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Home, Chat, Chats, Files, Outputs, Compare, Usage, Prompts, Tools, Settings, Terms, Help, About, Notes, Scripts, Viewer, Skills, Projects }
+pub enum Page { Home, Chat, Chats, Files, Outputs, Compare, Usage, Prompts, Tools, Settings, Terms, Help, About, Notes, Scripts, Viewer, Skills, Projects, Kryo }
 
 impl Page {
-    pub const ALL: [(Page, &'static str); 17] = [
+    pub const ALL: [(Page, &'static str); 18] = [
         (Page::Home, "Home"), (Page::Chat, "Chat"), (Page::Chats, "Saved chats"), (Page::Files, "Files"),
         (Page::Outputs, "Outputs"), (Page::Compare, "Compare"), (Page::Usage, "Usage"), (Page::Prompts, "Prompts"), (Page::Tools, "Tools"), (Page::Settings, "Settings"),
-        (Page::Projects, "Projects"), (Page::Skills, "Skills"), (Page::Notes, "Notes"), (Page::Scripts, "Termux"), (Page::Terms, "Terms & Privacy"), (Page::Help, "Help"), (Page::About, "About"),
+        (Page::Kryo, "Kryo"), (Page::Projects, "Projects"), (Page::Skills, "Skills"), (Page::Notes, "Notes"), (Page::Scripts, "Termux"), (Page::Terms, "Terms & Privacy"), (Page::Help, "Help"), (Page::About, "About"),
     ];
     pub fn title(self) -> &'static str {
         if self == Page::Viewer {
@@ -327,6 +336,7 @@ enum Msg {
     Upd(extras::UpdEvt),
     SkillImport(Result<(String, String), String>),
     Models(Result<Vec<String>, String>),
+    Heard(Option<String>),
 }
 
 pub struct KryptxApp {
@@ -683,6 +693,11 @@ impl KryptxApp {
                     }
                     self.busy = false;
                     self.in_fence = false;
+                    self.x.out_files = Self::new_outputs(self.x.run_t0.take());
+                    if self.cfg.kryo_speak {
+                        let t = self.last_answer();
+                        self.kryo_say(&t);
+                    }
                     if let Some(t0) = self.run_start.take() {
                         let toks = self.transcript.chars().count() / 4;
                         if self.x.tok_chat != self.chat_id {
@@ -696,6 +711,13 @@ impl KryptxApp {
                     self.cfg.run_pending = false;
                     self.persist();
                     self.after_run();
+                }
+                Msg::Heard(t) => {
+                    self.x.kryo_listening = false;
+                    match t {
+                        Some(t) => self.kryo_order(ctx, &t),
+                        None => self.x.kryo_heard = "(I did not catch that)".into(),
+                    }
                 }
                 Msg::Upd(e) => self.on_upd(ctx, e),
                 Msg::SkillImport(r) => self.on_skill_import(r),
@@ -1124,6 +1146,9 @@ impl KryptxApp {
         self.transcript.clear();
         self.run_mark = self.lines.len();
         self.run_start = Some(std::time::Instant::now());
+        self.x.run_t0 = Some(std::time::SystemTime::now());
+        self.x.out_files.clear();
+        self.x.ws_label = if config::workspace_dir(&self.cfg.workspace) == config::work_dir() { "Kryptx_out".into() } else { String::new() };
         if !self.auto_run {
             self.last_prompt = prompt.clone();
         }
@@ -1139,9 +1164,16 @@ impl KryptxApp {
         let (cfg, tx, ctx, g) = (self.cfg.clone(), self.tx.clone(), ctx.clone(), self.gen);
         std::thread::spawn(move || {
             let (t2, c2) = (tx.clone(), ctx.clone());
+            let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
             let r = ai_bridge::run_agent(&cfg, &prompt, &file, &session, move |chunk| {
                 let _ = t2.send(Msg::Chunk(g, chunk));
-                c2.request_repaint();
+                // streaming repaints are limited to ~12 per second: smooth enough, much easier on the battery
+                if last.elapsed() >= std::time::Duration::from_millis(80) {
+                    last = std::time::Instant::now();
+                    c2.request_repaint();
+                } else {
+                    c2.request_repaint_after(std::time::Duration::from_millis(80));
+                }
             });
             if cfg.notify && crate::android_perm::in_background() {
                 crate::android_perm::notify("Kryptx", if r.is_ok() { "The AI finished your request." } else { "The AI run stopped with an error." });
@@ -1152,11 +1184,32 @@ impl KryptxApp {
     }
 
     pub(crate) fn submit(&mut self, ctx: &egui::Context) {
-        let text = self.input.trim().to_string();
+        let mut text = self.input.trim().to_string();
+        if self.cfg.kryo_orders {
+            let (wake, rest) = crate::voice::strip_wake(&text);
+            if wake {
+                text = crate::voice::intent(&rest).unwrap_or(rest);
+            }
+        }
+        match text.as_str() {
+            "/stop" if self.busy => {
+                self.input.clear();
+                self.stop();
+                return;
+            }
+            "/hush" => {
+                self.input.clear();
+                crate::android_perm::stop_speaking();
+                self.x.kryo_speaking_until = None;
+                return;
+            }
+            _ => {}
+        }
         if text.is_empty() || self.busy {
             return;
         }
         self.input.clear();
+        let keep_kryo = std::mem::take(&mut self.x.keep_kryo);
         self.page = Page::Chat;
         self.auto_left = self.cfg.auto_tries;
         self.steps_left = self.cfg.auto_steps_times;
@@ -1173,6 +1226,9 @@ impl KryptxApp {
         match text.strip_prefix('/') {
             Some(cmd) => self.slash(ctx, cmd),
             None => self.ask_ai(ctx, text),
+        }
+        if keep_kryo && self.page == Page::Chat {
+            self.page = Page::Kryo;
         }
     }
 
@@ -1328,6 +1384,15 @@ impl KryptxApp {
             }
             "shot" => self.attach_latest_shot(),
             "projects" | "project" => self.page = Page::Projects,
+            "kryo" => self.page = Page::Kryo,
+            "hush" => {
+                crate::android_perm::stop_speaking();
+                self.x.kryo_speaking_until = None;
+            }
+            "speak" => {
+                let t = self.last_answer();
+                self.kryo_say(&t);
+            }
             "skills" => self.page = Page::Skills,
             "skill" => match rest.first() {
                 Some(n) => {
@@ -1604,7 +1669,9 @@ impl KryptxApp {
             // insets unavailable: fall back to the manual values
             self.inset = (self.cfg.safe_top, self.cfg.safe_bottom, if self.input_focused { self.cfg.kb_lift } else { 0.0 });
         }
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        // keyboard height can change at any moment while typing; otherwise a slow poll is plenty
+        let ms = if self.input_focused { 250 } else if self.cfg.battery_saver { 3000 } else { 1000 };
+        ctx.request_repaint_after(std::time::Duration::from_millis(ms));
     }
 
     // ---------- chat rendering ----------
@@ -1630,6 +1697,8 @@ impl KryptxApp {
         let mut sel_req: Option<usize> = None;
         let mut sel_click: Option<usize> = None;
         let mut edit_req: Option<(String, bool)> = None;
+        let mut ai_act: Option<(char, String)> = None;
+        let mut file_card: Option<(char, PathBuf)> = None;
         let sel_mode = self.sel_mode;
         let (lo, hi) = match (self.sel_a, self.sel_b) {
             (Some(a), Some(b)) => (a.min(b), a.max(b)),
@@ -1662,15 +1731,37 @@ impl KryptxApp {
                 }
                 return;
             }
+            if !self.busy && self.lines.iter().all(|l| matches!(l.kind, Kind::Banner | Kind::Info)) {
+                ui.add_space(24.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("{ ||| }").size(34.0).strong().color(p.accent));
+                    ui.label(RichText::new("How can I help?").size(22.0).strong().color(p.cream));
+                    ui.label(RichText::new("Attach a Lua, APK or binary file, then ask. I run the tools and scripts for you.").size(13.0).color(p.dim));
+                });
+                ui.add_space(12.0);
+                for (title, prompt) in [
+                    ("Deobfuscate a Lua script", "Deobfuscate the attached Lua script step by step and give me the clean code."),
+                    ("Analyze an APK", "Analyze the attached APK: permissions, exported components, native libraries and any secrets."),
+                    ("Find hidden strings and URLs", "Find hidden strings, URLs and keys in the attached file and explain what they do."),
+                    ("Write and run a script", "Write a small Python script in the workspace that helps with this file, run it and show the output."),
+                ] {
+                    if ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(title).size(15.0)).fill(p.card).stroke(ol(p)).rounding(Rounding::same(14.0))).clicked() {
+                        self.input = prompt.to_string();
+                    }
+                }
+                ui.add_space(10.0);
+            }
             let n = self.lines.len();
             let mut i = 0;
             while i < n {
                 let kind = self.lines[i].kind;
                 match kind {
                     Kind::User => {
-                        ui.add_space(8.0);
-                        egui::Frame::none().fill(Color32::from_rgba_unmultiplied(239, 92, 44, 38)).stroke(ol(p)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
+                        ui.add_space(10.0);
+                        let maxw = ui.available_width() * 0.86;
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                        ui.set_max_width(maxw);
+                        egui::Frame::none().fill(Color32::from_rgba_unmultiplied(239, 92, 44, 38)).stroke(ol(p)).rounding(Rounding::same(16.0)).inner_margin(egui::Margin::symmetric(12.0, 9.0)).show(ui, |ui| {
                             let r = ui.add(egui::Label::new(RichText::new(&self.lines[i].text).size(fs + 1.0).color(p.cream)).wrap().sense(egui::Sense::click()));
                             let t = self.lines[i].text.clone();
                             r.context_menu(|ui| {
@@ -1696,6 +1787,7 @@ impl KryptxApp {
                                 }
                             });
                         });
+                        });
                         i += 1;
                     }
                     Kind::Tool => {
@@ -1707,7 +1799,7 @@ impl KryptxApp {
                         let head = self.lines[i].text.trim_start_matches("● ").to_string();
                         let preview = self.lines.get(i + 1).filter(|_| j > i + 1).map(|l| crate::util::short(l.text.trim_start_matches("  └").trim(), 46)).unwrap_or_default();
                         let mut job = egui::text::LayoutJob::default();
-                        job.append("● ", 0.0, egui::TextFormat { font_id: FontId::monospace(fs), color: p.gold, ..Default::default() });
+                        job.append(if j > i + 1 { "✓ " } else { "○ " }, 0.0, egui::TextFormat { font_id: FontId::monospace(fs), color: p.gold, ..Default::default() });
                         job.append(&crate::util::short(&head, 60), 0.0, egui::TextFormat { font_id: FontId::monospace(fs), color: p.gold, ..Default::default() });
                         if !preview.is_empty() {
                             job.append(&format!("   {preview}"), 0.0, egui::TextFormat { font_id: FontId::monospace(fs - 2.0), color: p.dim, ..Default::default() });
@@ -1728,11 +1820,50 @@ impl KryptxApp {
                             i = j;
                             continue;
                         }
-                        ui.add_space(4.0);
-                        egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(9.0)).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            Self::render_run(ui, &ctx, &self.lines[i..j], p, fs);
+                        ui.add_space(6.0);
+                        if i == 0 || matches!(self.lines[i - 1].kind, Kind::User | Kind::Info | Kind::Banner) {
+                            ui.horizontal(|ui| {
+                                kryo::avatar(ui, 24.0, kryo::Mood::Idle, 0.0, p);
+                                ui.label(RichText::new("Kryo").small().strong().color(p.accent));
+                            });
+                        }
+                        ui.horizontal(|ui| {
+                            ui.add_space(2.0);
+                            ui.vertical(|ui| {
+                                Self::render_run(ui, &ctx, &self.lines[i..j], p, fs);
+                            });
                         });
+                        let last_run = !self.busy && !self.lines[j..].iter().any(|l| l.kind == Kind::Text);
+                        if last_run {
+                            let body = self.lines[i..j].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+                            ui.horizontal(|ui| {
+                                for (c, label) in [('c', "Copy"), ('r', "Retry"), ('s', "Select"), ('h', "Share"), ('f', "Save")] {
+                                    if ui.add(egui::Button::new(RichText::new(label).small().color(p.dim)).frame(false)).clicked() {
+                                        ai_act = Some((c, body.clone()));
+                                    }
+                                }
+                            });
+                            for f in self.x.out_files.clone() {
+                                let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                                let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+                                egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(Rounding::same(10.0)).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label(RichText::new(crate::util::short(&name, 28)).strong().color(p.cream));
+                                        ui.label(RichText::new(crate::util::human_size(size)).small().color(p.dim));
+                                        if ui.small_button("Open").clicked() {
+                                            file_card = Some(('o', f.clone()));
+                                        }
+                                        if ui.small_button("Attach").clicked() {
+                                            file_card = Some(('a', f.clone()));
+                                        }
+                                        if ui.small_button("Copy path").clicked() {
+                                            file_card = Some(('p', f.clone()));
+                                        }
+                                    });
+                                });
+                            }
+                        }
                         i = j;
                     }
                     Kind::Out => {
@@ -1775,13 +1906,44 @@ impl KryptxApp {
                 if !self.live.is_empty() {
                     ui.add(egui::Label::new(RichText::new(format!("▌{}", self.live)).monospace().size(fs - 2.0).color(p.dim)).wrap());
                 }
+                if let Some(step) = self.lines.iter().rev().take(12).find(|l| l.kind == Kind::Tool) {
+                    ui.label(RichText::new(format!("Now: {}", crate::util::short(step.text.trim_start_matches("● "), 54))).small().color(p.gold));
+                }
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    busy_dots(ui, self.pal.accent, self.cfg.battery_saver);
                     let secs = self.run_start.map(|t| t.elapsed().as_secs()).unwrap_or(0);
                     ui.label(RichText::new(format!("working… {secs}s")).monospace().size(fs - 1.0).color(p.dim));
                 });
             }
         });
+        if let Some((c, body)) = ai_act {
+            match c {
+                'c' => copy(&ctx, body.trim().to_string()),
+                's' => req_select(&ctx, body),
+                'h' => self.share(&body),
+                'r' if !self.busy && !self.last_prompt.is_empty() => {
+                    self.input = self.last_prompt.clone();
+                    self.x.resend = true;
+                }
+                'f' => {
+                    let dir = config::export_dir();
+                    let path = dir.join(format!("reply_{}.md", chats::now()));
+                    let msg = match crate::util::write_atomic(&path, &body) {
+                        Ok(_) => format!("Saved {}", path.display()),
+                        Err(e) => format!("! cannot save: {e}"),
+                    };
+                    self.push(if msg.starts_with('!') { Kind::Error } else { Kind::Info }, &msg);
+                }
+                _ => {}
+            }
+        }
+        if let Some((c, f)) = file_card {
+            match c {
+                'o' => self.view_file(f),
+                'a' => self.add_file(f),
+                _ => copy(&ctx, f.display().to_string()),
+            }
+        }
         if let Some((t, resend)) = edit_req {
             if !self.busy {
                 self.input = t;
@@ -2154,31 +2316,49 @@ impl KryptxApp {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
         ui.spacing_mut().button_padding = egui::vec2(10.0, 6.0);
         ui.spacing_mut().interact_size.y = 34.0;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(">").monospace().size(16.0).strong().color(p.accent));
-            let w = (ui.available_width() - 140.0).max(80.0);
-            let r = ui.add(egui::TextEdit::singleline(&mut self.input).id(kid).hint_text("Ask anything, or /help").font(FontId::monospace(14.0)).desired_width(w));
-            self.input_focused = r.has_focus();
-            let mut paste = ui.button("Paste").clicked();
-            let ctx2 = ui.ctx().clone();
-            r.context_menu(|ui| edit_menu(ui, &ctx2, kid, &mut self.input, &mut paste));
-            if paste {
-                match crate::android_perm::clipboard_text() {
-                    Some(t) => insert_at_cursor(&ctx2, kid, &mut self.input, t.lines().collect::<Vec<_>>().join(" ").trim()),
-                    None => self.push(Kind::Error, "! Clipboard is empty or Android blocked reading it. Settings > Test clipboard shows why."),
+        if !self.ws_note().is_empty() {
+            ui.label(RichText::new(self.ws_note()).small().color(p.gold));
+        }
+        egui::Frame::none().fill(p.card).stroke(ol(p)).rounding(Rounding::same(24.0)).inner_margin(egui::Margin::symmetric(8.0, 4.0)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.menu_button(RichText::new("+").size(20.0).strong().color(p.accent), |ui| {
+                    if ui.button("Pick files").clicked() {
+                        chip = Some("/files");
+                        ui.close_menu();
+                    }
+                    if ui.button("Latest screenshot").clicked() {
+                        chip = Some("/shot");
+                        ui.close_menu();
+                    }
+                    if ui.button("Paste").clicked() {
+                        self.x.paste_req = true;
+                        ui.close_menu();
+                    }
+                });
+                let w = (ui.available_width() - 52.0).max(80.0);
+                let r = ui.add(egui::TextEdit::singleline(&mut self.input).id(kid).hint_text("Ask anything, or /help").frame(false).font(FontId::proportional(15.0)).desired_width(w));
+                self.input_focused = r.has_focus();
+                let mut paste = std::mem::take(&mut self.x.paste_req);
+                let ctx2 = ui.ctx().clone();
+                r.context_menu(|ui| edit_menu(ui, &ctx2, kid, &mut self.input, &mut paste));
+                if paste {
+                    match crate::android_perm::clipboard_text() {
+                        Some(t) => insert_at_cursor(&ctx2, kid, &mut self.input, t.lines().collect::<Vec<_>>().join(" ").trim()),
+                        None => self.push(Kind::Error, "! Clipboard is empty or Android blocked reading it. Settings > Test clipboard shows why."),
+                    }
                 }
-            }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                submit = true;
-                r.request_focus();
-            }
-            if self.busy || self.auto_at.is_some() {
-                if ui.add(egui::Button::new("Stop").fill(p.red)).clicked() {
-                    self.stop();
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit = true;
+                    r.request_focus();
                 }
-            } else if ui.add(egui::Button::new("Send").fill(p.accent)).clicked() {
-                submit = true;
-            }
+                if self.busy || self.auto_at.is_some() {
+                    if ui.add(egui::Button::new(RichText::new("■").size(16.0).color(Color32::WHITE)).fill(p.red).rounding(Rounding::same(18.0)).min_size(egui::vec2(36.0, 36.0))).on_hover_text("Stop").clicked() {
+                        self.stop();
+                    }
+                } else if ui.add(egui::Button::new(RichText::new("↑").size(18.0).strong().color(Color32::BLACK)).fill(p.accent).rounding(Rounding::same(18.0)).min_size(egui::vec2(36.0, 36.0))).on_hover_text("Send").clicked() {
+                    submit = true;
+                }
+            });
         });
         if let Some(c) = chip {
             if !self.busy {
@@ -2187,6 +2367,33 @@ impl KryptxApp {
             }
         }
         submit
+    }
+
+    /// "Workspace: Kryptx_out" while the private sandbox is denied (or when chosen in Settings).
+    fn ws_note(&self) -> String {
+        if self.x.ws_label.is_empty() {
+            String::new()
+        } else {
+            format!("Workspace: {} (private sandbox was not accessible)", self.x.ws_label)
+        }
+    }
+
+    /// Files created in the output folder since `t0` (newest first, at most 5).
+    fn new_outputs(t0: Option<std::time::SystemTime>) -> Vec<PathBuf> {
+        let Some(t0) = t0 else { return Vec::new() };
+        let mut v: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(config::export_dir())
+            .map(|rd| {
+                rd.flatten()
+                    .filter_map(|e| {
+                        let m = e.metadata().ok()?;
+                        let t = m.modified().ok()?;
+                        (m.is_file() && t >= t0 && !e.file_name().to_string_lossy().starts_with('.')).then(|| (t, e.path()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.into_iter().take(5).map(|x| x.1).collect()
     }
 
     fn selection_bar(&mut self, ui: &mut egui::Ui) {
@@ -2297,7 +2504,9 @@ impl eframe::App for KryptxApp {
             self.next_check = std::time::Instant::now() + std::time::Duration::from_secs(6 * 3600);
             self.check_update(ctx, false);
         }
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        // idle wake-ups: egui redraws only on input or when asked; nothing here needs more than a slow tick
+        let idle_ms = if self.busy { 1000 } else if self.cfg.battery_saver { 20_000 } else { 5000 };
+        ctx.request_repaint_after(std::time::Duration::from_millis(idle_ms));
         self.pump(ctx);
         self.watchdog(ctx);
         self.pal = Pal::of(&self.cfg.theme, &self.cfg.accent);
@@ -2337,7 +2546,7 @@ impl eframe::App for KryptxApp {
         }
         if !self.all_files && matches!(self.page, Page::Files | Page::Settings) {
             self.all_files = crate::android_perm::has_all_files_access();
-            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+            ctx.request_repaint_after(std::time::Duration::from_secs(3));
         }
 
         let wide = ctx.screen_rect().width() >= 720.0;
@@ -2349,10 +2558,14 @@ impl eframe::App for KryptxApp {
                 if !wide && ui.button(RichText::new("☰").size(18.0)).clicked() {
                     self.drawer = !self.drawer;
                 }
-                ui.label(RichText::new(self.page.title()).strong().size(17.0).color(p.accent));
+                let title = if self.page == Page::Chat && !self.chat_title.is_empty() { crate::util::short(&self.chat_title, 26) } else { self.page.title().to_string() };
+                ui.label(RichText::new(title).strong().size(17.0).color(p.accent));
+                if self.page == Page::Chat && !self.x.ws_label.is_empty() {
+                    ui.label(RichText::new(format!("· {}", self.x.ws_label)).small().color(p.gold));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.busy {
-                        ui.spinner();
+                        busy_dots(ui, p.accent, self.cfg.battery_saver);
                     }
                     if self.release.is_some() && ui.small_button(RichText::new("Update").color(p.green)).clicked() {
                         self.page = Page::Settings;
@@ -2449,6 +2662,7 @@ impl eframe::App for KryptxApp {
             Page::Viewer => self.page_viewer(ui),
             Page::Skills => self.page_skills(ui),
             Page::Projects => self.page_projects(ui),
+            Page::Kryo => self.page_kryo(ui),
         });
         self.autosave();
     }

@@ -67,6 +67,16 @@ pub struct Extras {
     pub pj_active: Option<usize>,
     pub pj_name: String,
     pub pj_msg: String,
+    pub access: Vec<(String, bool, String)>,
+    pub out_files: Vec<PathBuf>,
+    pub run_t0: Option<std::time::SystemTime>,
+    pub ws_label: String,
+    pub paste_req: bool,
+    pub kryo_heard: String,
+    pub kryo_input: String,
+    pub kryo_listening: bool,
+    pub kryo_speaking_until: Option<std::time::Instant>,
+    pub keep_kryo: bool,
     pub fl_cache: Option<(PathBuf, std::time::Instant, Result<Vec<crate::tools::Entry>, String>)>,
 }
 
