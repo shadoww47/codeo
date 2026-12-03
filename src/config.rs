@@ -106,7 +106,7 @@ impl Default for Config {
             guide_done: false,
             auto_download: false,
             last_version: String::new(),
-            repo: "reyanshraw/kryptx".into(),
+            repo: "shadoww47/kryptx".into(),
             recent: vec![],
             current_chat: String::new(),
             prompts: vec![],
@@ -252,12 +252,12 @@ impl Config {
         fix("bottom space", !(0.0..=120.0).contains(&sb) || sb.is_nan(), &mut || self.safe_bottom = 16.0);
         fix("adjust top", !(-60.0..=120.0).contains(&self.adj_top) || self.adj_top.is_nan(), &mut || self.adj_top = 0.0);
         fix("adjust bottom", !(-60.0..=120.0).contains(&self.adj_bottom) || self.adj_bottom.is_nan(), &mut || self.adj_bottom = 0.0);
-        fix("theme", !["redline", "oled", "graphite", "light"].contains(&self.theme.as_str()), &mut || self.theme = "redline".into());
+        fix("theme", !["redline", "oled", "graphite", "light", "claude", "claude-dark"].contains(&self.theme.as_str()), &mut || self.theme = "redline".into());
         fix("timeout", self.timeout_secs < 10, &mut || self.timeout_secs = 120);
         fix("max tokens", self.max_tokens < 64, &mut || self.max_tokens = 4096);
         fix("max steps", self.max_steps < 4 || self.max_steps > 60, &mut || self.max_steps = self.max_steps.clamp(4, 60));
-        if self.repo.trim().is_empty() {
-            self.repo = "reyanshraw/kryptx".into();
+        if self.repo.trim().is_empty() || self.repo.trim() == "reyanshraw/kryptx" {
+            self.repo = "shadoww47/kryptx".into();
             ch.push("update repo".into());
         }
         ch

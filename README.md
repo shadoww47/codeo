@@ -24,7 +24,7 @@ APK/DEX/manifest, native ELF, and any binary (hex, strings, entropy).
 - Drawer menu (☰) with pages: Home, Chat, Saved chats, Files, Outputs, Prompts, Tools, Settings, Terms & Privacy, Help, About.
 - Auto-fit to status bar, navigation bar and keyboard (toggle in Settings).
 - Stop button, saved chats (per-chat AI memory), code blocks with Copy, model picker.
-- Update check on launch (repo `reyanshraw/kryptx`): opens the GitHub release page.
+- Update check on launch (repo `shadoww47/kryptx`): opens the GitHub release page.
 
 ### Releasing an update
 ```
@@ -201,3 +201,7 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 ## v1.9.12
 - Build fix: streaming-repaint throttle used a mutable closure where `Fn` is required (now a Mutex).
 - The website (`site/` and the Pages workflow) was removed from the source.
+
+## v1.9.13
+- GitHub repo is now `shadoww47/kryptx` (update check, installer, README); old saved setting is migrated.
+- Fix: the Warm light / Warm dark themes were reset to Black & Red at startup by the settings check.
