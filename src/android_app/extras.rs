@@ -77,6 +77,10 @@ pub struct Extras {
     pub kryo_listening: bool,
     pub kryo_speaking_until: Option<std::time::Instant>,
     pub keep_kryo: bool,
+    pub mdl: Vec<crate::profiles::Profile>,
+    pub mdl_loaded: bool,
+    pub mdl_path: String,
+    pub mdl_msg: String,
     pub fl_cache: Option<(PathBuf, std::time::Instant, Result<Vec<crate::tools::Entry>, String>)>,
 }
 
@@ -1026,6 +1030,102 @@ impl KryptxApp {
             if self.load_chat(&id) {
                 self.page = Page::Chat;
             }
+        }
+    }
+}
+
+// ---------------- v1.9.10: models & keys file ----------------
+impl KryptxApp {
+    fn mdl_load(&mut self) {
+        if !self.x.mdl_loaded {
+            self.x.mdl = crate::profiles::load();
+            self.x.mdl_loaded = true;
+        }
+    }
+
+    /// Imports a models file (JSON) and keeps a private copy.
+    pub(crate) fn mdl_import(&mut self, path: &Path) {
+        self.x.mdl_msg = match std::fs::read_to_string(path) {
+            Err(e) => format!("Cannot read {}: {e}", path.display()),
+            Ok(t) => match crate::profiles::import_text(&t) {
+                Ok(p) => {
+                    let n: usize = p.iter().map(|x| x.models.len()).sum();
+                    self.x.mdl = p;
+                    self.x.mdl_loaded = true;
+                    format!("Imported {} profiles with {n} models. You can delete the original file now: Kryptx keeps its own private copy.", self.x.mdl.len())
+                }
+                Err(e) => format!("Import failed: {e}"),
+            },
+        };
+    }
+
+    /// Makes `model` of profile `i` the active AI.
+    fn mdl_use(&mut self, i: usize, model: &str) {
+        let Some(p) = self.x.mdl.get(i).cloned() else { return };
+        let base = self.x.mdl_path.rsplit_once('/').map(|(d, _)| PathBuf::from(d)).unwrap_or_else(config::data_dir);
+        match crate::profiles::resolve_key(&p.key, &base).or_else(|e| if p.key.starts_with("file:") { crate::profiles::resolve_key(&p.key, &config::data_dir()).map_err(|_| e) } else { Err(e) }) {
+            Ok(key) => {
+                let (prov, ep) = crate::profiles::route(&p);
+                self.cfg.provider = prov;
+                self.cfg.endpoint = ep;
+                self.cfg.model = model.to_string();
+                self.cfg.api_key = key;
+                self.persist();
+                self.x.mdl_msg = format!("Now using {} / {model}", p.name);
+            }
+            Err(e) => self.x.mdl_msg = format!("Key problem for {}: {e}", p.name),
+        }
+    }
+
+    pub(super) fn models_section(&mut self, ui: &mut egui::Ui) {
+        self.mdl_load();
+        let p = self.pal;
+        ui.add(egui::Label::new(RichText::new("Keep several API keys and models in one JSON file and switch between them here. Keys may be written directly, as \"$ENV_NAME\", or as \"file:key.txt\".").small().color(p.dim)).wrap());
+        let found = crate::profiles::candidates();
+        ui.horizontal(|ui| {
+            field(ui, &mut self.x.mdl_path, "path to kryptx_models.json", false, 1, true);
+            if ui.add(egui::Button::new("Import").fill(p.accent)).clicked() {
+                let path = PathBuf::from(self.x.mdl_path.trim());
+                self.mdl_import(&path);
+            }
+        });
+        for f in &found {
+            if ui.link(format!("found: {}", f.display())).clicked() {
+                self.x.mdl_path = f.display().to_string();
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Save example file").clicked() {
+                let path = config::export_dir().join("kryptx_models.example.json");
+                self.x.mdl_msg = match crate::util::write_atomic(&path, crate::profiles::EXAMPLE) {
+                    Ok(_) => format!("Saved {}. Edit it, rename to kryptx_models.json, then Import.", path.display()),
+                    Err(e) => format!("Cannot save: {e}"),
+                };
+            }
+            if !self.x.mdl.is_empty() && ui.button("Remove all").clicked() {
+                let _ = std::fs::remove_file(crate::profiles::store_path());
+                self.x.mdl.clear();
+                self.x.mdl_msg = "Removed the imported profiles (your active key stays).".into();
+            }
+        });
+        if !self.x.mdl_msg.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&self.x.mdl_msg).small().color(p.gold)).wrap());
+        }
+        let mut pick: Option<(usize, String)> = None;
+        for (i, pr) in self.x.mdl.iter().enumerate() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("{}  ({})", pr.name, pr.provider)).strong().color(p.cream));
+            ui.horizontal_wrapped(|ui| {
+                for m in &pr.models {
+                    let active = self.cfg.model == *m && self.cfg.provider == crate::profiles::route(pr).0;
+                    if ui.add(egui::SelectableLabel::new(active, crate::util::short(m, 34))).clicked() {
+                        pick = Some((i, m.clone()));
+                    }
+                }
+            });
+        }
+        if let Some((i, m)) = pick {
+            self.mdl_use(i, &m);
         }
     }
 }

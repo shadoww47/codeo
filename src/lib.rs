@@ -27,6 +27,7 @@ pub mod manifest;
 pub mod mdhtml;
 pub mod native;
 pub mod pin;
+pub mod profiles;
 pub mod projects;
 pub mod net;
 pub mod python_rt;

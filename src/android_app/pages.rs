@@ -1081,6 +1081,9 @@ impl KryptxApp {
 
             // --- App lock, notifications, backup ---
             ui.add_space(6.0);
+            egui::CollapsingHeader::new(RichText::new("Models & keys").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
+                self.models_section(ui);
+            });
             egui::CollapsingHeader::new(RichText::new("Privacy & safety").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
             ui.label(RichText::new("App integrity").strong().color(p.gold));
             ui.label(RichText::new("Shows the signing key and APK hash so you can check that this install matches the GitHub release. The app also warns if its signing key ever changes.").size(12.0).color(p.dim));
@@ -1193,11 +1196,14 @@ impl KryptxApp {
             if ui.input(|i| i.pointer.any_released()) {
                 ctx.set_zoom_factor(self.cfg.zoom);
             }
-            ui.horizontal(|ui| {
+            field(ui, &mut self.cfg.user_name, "your name (shown in the greeting)", false, 1, true);
+            ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.cfg.theme, "redline".to_string(), "Black & Red");
                 ui.selectable_value(&mut self.cfg.theme, "oled".to_string(), "OLED black");
                 ui.selectable_value(&mut self.cfg.theme, "graphite".to_string(), "Graphite");
                 ui.selectable_value(&mut self.cfg.theme, "light".to_string(), "Light");
+                ui.selectable_value(&mut self.cfg.theme, "claude".to_string(), "Warm light");
+                ui.selectable_value(&mut self.cfg.theme, "claude-dark".to_string(), "Warm dark");
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Accent");

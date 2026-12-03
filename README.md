@@ -62,15 +62,9 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - **Termux-style key rows**: ESC (clear input / leave select), TAB (completes /commands), sticky CTRL + C/V/A/L/Z, arrows, HOME/END, and a symbols row `: = " ' ( ) { } [ ] < > $ & * #`.
 - New **apinex** provider preset (OpenAI-compatible endpoint, editable in Settings > AI).
 
-## Website (GitHub Pages)
-`site/` is a static website: **TypeScript** UI plus a dependency-free **Rust → WebAssembly** decoder (Base64, hex, Lua escapes, XOR, ROT13, plus a QR code generator).
-- Test the Rust part: `cargo test --manifest-path site/wasm/Cargo.toml`
-- Build locally: `cd site && npm install && npm run all` (needs the `wasm32-unknown-unknown` target), output in `site/dist/`
-- Deploy: in the GitHub repo go to Settings > Pages > Source = **GitHub Actions**, then push to `main`. The `Website` workflow builds and publishes it.
 
 ## v1.5.2
 - Black & Red theme: thinner, darker outlines; only buttons, inputs and cards are outlined (separators almost invisible); no hover growth, so outlines are never cut off.
-- Website: softer outlines, same fix.
 
 ## v1.7.0 highlights
 **Lua (v1.6)**
@@ -133,10 +127,6 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - App integrity: Settings > Privacy & safety > "Verify this app" (signer SHA-256, APK SHA-256, installer), signer pinning on first run with a warning banner if the key changes, debug-build warning, optional screenshot blocking (best effort), Safe mode button.
 - Play Protect "App scan recommended" is normal for a new sideloaded APK; tap Scan app once. It can't be bypassed from inside the app.
 
-### Website 404 checklist
-1. Repo **Settings > Pages > Source = GitHub Actions** (not "Deploy from a branch").
-2. **Actions > Website** must have a green run (push to `main`, or *Run workflow*). Tag pushes do not trigger it.
-3. The repo must be public (or a paid plan for private Pages). URL: https://reyanshraw.github.io/kryptx/
 
 ## v1.8.0
 - **New analysis tools** (also `/secrets /manifest /lstrings /full` and Tools page buttons; the AI can call them too):
@@ -202,3 +192,12 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 - **Battery**: no continuous spinners, idle wake-up every 5 s (20 s in Battery saver), streaming repaints limited to ~12 per second.
 - **Chat redesign**: bubbles, plain AI replies with actions (Copy / Retry / Select / Share / Save), tool steps as expandable cards, file cards for created files, pill input with Stop, welcome screen with suggestions, chat title and workspace badge.
 - Cargo only allows three-part versions, so "1.9.9.1" ships as 1.9.10 (the update check compares numbers, so a four-part tag would look older than 1.9.10).
+
+## v1.9.11
+- **Models & keys file**: put several providers, API keys and model lists in one JSON file (`examples/kryptx_models.example.json`), then Settings > Models & keys > Import (or `/models import <path>`). Tap a model to make it active. Keys can be written directly, as `"$ENV_NAME"` or as `"file:key.txt"`. Kryptx keeps a private copy, so the imported file can be deleted. "Save example file" writes the template to Kryptx_out.
+- **Claude-style chat**: new Warm light / Warm dark themes, flat soft user bubble, AI replies as plain text with a spark icon, centered reading column on wide screens, large multi-line composer with the model name (Enter sends on desktop, Shift+Enter = new line; on Android use the send button), time-of-day greeting with your name.
+- **One animation**: the thinking spark while a job runs. The other motion was removed.
+
+## v1.9.12
+- Build fix: streaming-repaint throttle used a mutable closure where `Fn` is required (now a Mutex).
+- The website (`site/` and the Pages workflow) was removed from the source.

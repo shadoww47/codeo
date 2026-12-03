@@ -24,6 +24,7 @@ pub struct Config {
     pub kryo_persona: bool,
     pub kryo_speak: bool,
     pub kryo_orders: bool,
+    pub user_name: String,
     pub guide_done: bool,
     /// download a found update in the background (then ask before installing)
     pub auto_download: bool,
@@ -101,6 +102,7 @@ impl Default for Config {
             kryo_persona: true,
             kryo_speak: false,
             kryo_orders: true,
+            user_name: String::new(),
             guide_done: false,
             auto_download: false,
             last_version: String::new(),
