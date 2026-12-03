@@ -1,0 +1,109 @@
+name: Build Kryptx
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  NDK_VERSION: "26.3.11579264"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4        # only needed by the Android SDK tools, not by Kryptx code
+        with: { distribution: temurin, java-version: "17" }
+
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""            # skip the action's default ("tools" no longer exists)
+      - name: Install SDK 34 + NDK
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-apk --locked
+
+      - name: Set Android version from Cargo.toml
+        run: |
+          python3 - <<'PY'
+          import re
+          s = open("Cargo.toml").read()
+          v = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', s, re.M)
+          maj, mi, pa = map(int, v.groups())
+          code = maj * 10000 + mi * 100 + pa
+          s = s.replace('apk_name = "kryptx"', 'apk_name = "kryptx"\nversion_code = %d\nversion_name = "%d.%d.%d"' % (code, maj, mi, pa), 1)
+          open("Cargo.toml", "w").write(s)
+          print("versionCode", code)
+          PY
+
+      - name: Prepare signing key
+        env:
+          KS_B64: ${{ secrets.KRYPTX_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KRYPTX_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > kryptx-release.keystore
+            echo "CARGO_APK_RELEASE_KEYSTORE=$PWD/kryptx-release.keystore" >> $GITHUB_ENV
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$KS_PASS" >> $GITHUB_ENV
+            echo "Using the permanent signing key from repository secrets."
+          else
+            echo "::warning::No KRYPTX_KEYSTORE_B64 / KRYPTX_KEYSTORE_PASSWORD secrets: using a TEMPORARY key. Installed copies will refuse this APK as an update. Run tools/make-keystore.sh once and add the two secrets."
+            keytool -genkeypair -keystore kryptx-release.keystore \
+              -alias kryptx -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass kryptx-release -keypass kryptx-release \
+              -dname "CN=Kryptx, OU=Kryptx, O=Kryptx, C=IN"
+          fi
+
+      - name: Build APK (embedded RustPython + Lua 5.4 runner)
+        env:
+          CC_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
+          AR_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+        run: cargo apk build --release --lib --features embedded-python,lua-runner
+
+      - name: Show the signer fingerprint
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs target/release/apk/kryptx.apk | tee certs.txt
+          { echo '### APK signer'; echo '```'; grep "SHA-256" certs.txt; echo '```'; echo 'Compare with Kryptx > Settings > Privacy & safety > Verify this app.'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kryptx-apk
+          path: target/release/apk/kryptx.apk
+
+      - name: Publish GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/release/apk/kryptx.apk
+          generate_release_notes: true
+
+  cli:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --bin kryptx --features lua-runner
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kryptx-cli-${{ matrix.os }}
+          path: |
+            target/release/kryptx
+            target/release/kryptx.exe
+          if-no-files-found: ignore

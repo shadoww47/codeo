@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kryptx
+Comment=AI terminal for Lua deobfuscation and reverse engineering
+Exec=kryptx-gui
+Icon=kryptx
+Terminal=false
+Categories=Development;Utility;

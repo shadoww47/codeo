@@ -1,0 +1,57 @@
+name: Build Kryptx for Linux and macOS
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux-x86_64
+          - os: macos-latest
+            name: macos-arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Linux build packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev pkg-config
+
+      - name: Build GUI + CLI (embedded Python, Lua 5.4 runner)
+        run: cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx
+
+      - name: Package
+        run: |
+          VER=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          P="Kryptx-v${VER}-${{ matrix.name }}"
+          mkdir -p "dist/$P"
+          cp target/release/kryptx-gui target/release/kryptx README.md "dist/$P/"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            cp installer/linux/install.sh installer/linux/kryptx.desktop "dist/$P/"
+            ICON=$(find res -name ic_launcher.png | sort | tail -1); [ -n "$ICON" ] && cp "$ICON" "dist/$P/kryptx.png" || true
+          fi
+          (cd dist && tar czf "$P.tar.gz" "$P" && rm -rf "$P")
+          (cd dist && shasum -a 256 *.tar.gz > "SHA256SUMS-${{ matrix.name }}.txt")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kryptx-${{ matrix.name }}
+          path: dist/*
+
+      - name: Attach to the GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
