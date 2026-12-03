@@ -36,18 +36,34 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-apk --locked
 
-      - name: Create release keystore
+      - name: Prepare signing key
+        env:
+          KS_B64: ${{ secrets.KRYPTX_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.KRYPTX_KEYSTORE_PASSWORD }}
         run: |
-          keytool -genkeypair -v -keystore kryptx-release.keystore \
-            -alias kryptx -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass kryptx-release -keypass kryptx-release \
-            -dname "CN=Kryptx, OU=Kryptx, O=Kryptx, C=IN"
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KS_B64" | base64 -d > kryptx-release.keystore
+            echo "CARGO_APK_RELEASE_KEYSTORE=$PWD/kryptx-release.keystore" >> $GITHUB_ENV
+            echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=$KS_PASS" >> $GITHUB_ENV
+            echo "Using the permanent signing key from repository secrets."
+          else
+            echo "::warning::No KRYPTX_KEYSTORE_B64 / KRYPTX_KEYSTORE_PASSWORD secrets: using a TEMPORARY key. Installed copies will refuse this APK as an update. Run tools/make-keystore.sh once and add the two secrets."
+            keytool -genkeypair -keystore kryptx-release.keystore \
+              -alias kryptx -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass kryptx-release -keypass kryptx-release \
+              -dname "CN=Kryptx, OU=Kryptx, O=Kryptx, C=IN"
+          fi
 
       - name: Build APK (embedded RustPython + Lua 5.4 runner)
         env:
           CC_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
           AR_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
         run: cargo apk build --release --lib --features embedded-python,lua-runner
+
+      - name: Show the signer fingerprint
+        run: |
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs target/release/apk/kryptx.apk | tee certs.txt
+          { echo '### APK signer'; echo '```'; grep "SHA-256" certs.txt; echo '```'; echo 'Compare with Kryptx > Settings > Privacy & safety > Verify this app.'; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:

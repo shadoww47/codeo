@@ -205,3 +205,17 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 ## v1.9.13
 - GitHub repo is now `shadoww47/kryptx` (update check, installer, README); old saved setting is migrated.
 - Fix: the Warm light / Warm dark themes were reset to Black & Red at startup by the settings check.
+
+## v1.9.14
+- Build fix: the CLI-only build (no Android, no GUI) no longer references the Android helper module in `chats.rs`.
+
+## v1.9.15 - permanent signing key (fixes "signed with a different key")
+Until now every GitHub build created a brand-new temporary key, so Android refused to install a new APK over an old one. Builds now use one permanent key from repository secrets.
+
+One-time setup (about 3 minutes):
+1. On a computer, or in Termux (`pkg install openjdk-17`), run `bash tools/make-keystore.sh`.
+2. In the repo go to Settings > Secrets and variables > Actions and add `KRYPTX_KEYSTORE_PASSWORD` and `KRYPTX_KEYSTORE_B64` with the values it prints.
+3. Keep `kryptx-release.keystore` and the password safe (a password manager). Never commit them. If they are lost, installed copies can never be updated again.
+4. Push a new tag. The build summary shows the signer SHA-256; it must match Settings > Privacy & safety > Verify this app.
+
+Moving from an older install: Android cannot switch signing keys in place. Export a backup (Settings > Backup), uninstall the old Kryptx once, install the new APK, restore. From then on in-app updates work.
