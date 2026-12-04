@@ -51,6 +51,8 @@ pub struct Config {
     pub fallback_model: String,
     pub thinking: bool,
     pub yolo: bool,
+    /// terminal chat permissions: "ask" (approve each action), "auto" (run inside the project folder), "yolo"
+    pub perm: String,
     pub auto_try: bool,
     pub auto_tries: u32,
     pub auto_pause: u32,
@@ -124,6 +126,7 @@ impl Default for Config {
             fallback_model: String::new(),
             thinking: true,
             yolo: true,
+            perm: "ask".into(),
             auto_try: true,
             auto_tries: 3,
             auto_pause: 5,

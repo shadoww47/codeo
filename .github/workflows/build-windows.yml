@@ -34,7 +34,7 @@ jobs:
 
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path target\release\kryptx.exe, README.md -DestinationPath "dist\Kryptx-v${{ steps.v.outputs.ver }}-windows-portable.zip"
+        run: Compress-Archive -Path target\release\kryptx.exe, installer\kx.cmd, README.md -DestinationPath "dist\Kryptx-v${{ steps.v.outputs.ver }}-windows-portable.zip"
 
       - name: SHA-256 sums
         shell: pwsh

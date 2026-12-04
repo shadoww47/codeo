@@ -270,3 +270,10 @@ CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "versi
 - **Memory**: `KRYPTX.md` in `~/.kryptx` and in the project root is read at the start of every turn. `/init` has the agent write the project one; `/memory` shows both.
 - **Custom commands**: `~/.kryptx/commands/<name>.md` (or plugin / `<project>/.kryptx/commands`) becomes `/name`; `$ARGUMENTS` and `$1`..`$9` are filled in; they show in the "/" menu.
 - **Trust**: hooks and MCP servers defined inside a project (it might be a cloned repo) stay off until you type `/trust` in that folder. Plugins you install yourself are trusted.
+
+## v1.9.24 - Claude Code style: no slash commands (PC chat)
+- **Just talk to it.** There is no "/" menu any more. Say "install this plugin: user/repo", "add an MCP server for the filesystem", "remember that we use tabs", "create a KRYPTX.md" and the agent does it (it asks you first). Your custom command files are offered to the agent as skills; typing `/name` still runs one if you like.
+- **Asks permission per action** (default): every command, file write, install, download, plugin/MCP call and setup change shows `Allow Kryptx to …?  [y] yes  [a] yes, don't ask again for this tool  [n] no (Esc)`. Reading, searching and the built-in analysis tools run without asking. Shift+Tab cycles *ask → auto-run inside this folder → YOLO*.
+- **Settings screen**: Ctrl+K (or F2, or `?` on an empty line): model, provider and API key, model profiles, permissions, thinking lines, project folder, chats (new, continue, export), skills, plugins, MCP servers, hooks and memory (incl. trust), file tools, status. Arrow keys and Enter only.
+- **Look**: boxed prompt with a status line (mode, model), steps as `● tool(args)` with `⎿` results.
+- **`kx`**: short command for the same program (Linux/macOS `install.sh` links it; Windows installer and portable zip include `kx.cmd`).

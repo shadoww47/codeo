@@ -1,57 +1,28 @@
-//! Pure logic of the terminal chat (no I/O, std only, unit-tested): slash-command menu,
+//! Pure logic of the terminal chat (no I/O, std only, unit-tested): list helpers for the settings screen,
 //! single-line editor with history, and ANSI styling of the agent's output lines.
 
-/// (name, description, takes arguments)
-pub const COMMANDS: &[(&str, &str, bool)] = &[
-    ("/help", "Show all commands and keys", false),
-    ("/model", "Show or set the model  (/model <id>)", true),
-    ("/models", "Model and key profiles from your JSON file  (/models, /models use <n>, /models import <file>)", true),
-    ("/provider", "Switch provider preset  (nvidia, groq, openrouter, openai, ollama, lmstudio)", true),
-    ("/key", "Set the API key for the current provider  (/key <key>)", true),
-    ("/dir", "Change the project folder  (/dir <path>)", true),
-    ("/files", "List files in the project folder", false),
-    ("/open", "Attach a file to the next message  (/open <path>)", true),
-    ("/new", "Start a new chat", false),
-    ("/resume", "Continue a saved chat  (/resume, /resume <n>)", true),
-    ("/clear", "Clear the screen", false),
-    ("/yolo", "Toggle: agent may run commands anywhere (off = project folder only)", false),
-    ("/thinking", "Toggle short thought lines", false),
-    ("/status", "Model, folder, mode and runtime", false),
-    ("/inspect", "Analyse a file: type, hashes, structure  (/inspect <file>)", true),
-    ("/deobf", "Deobfuscate a Lua file with the built-in engine  (/deobf <file>)", true),
-    ("/strings", "Printable strings of a file  (/strings <file>)", true),
-    ("/apk", "APK report: manifest, permissions, DEX, native libs  (/apk <file>)", true),
-    ("/elf", "Native .so report  (/elf <file>)", true),
-    ("/secrets", "URLs, keys and tokens in a file  (/secrets <file>)", true),
-    ("/full", "Full pipeline report  (/full <file>)", true),
-    ("/export", "Save this chat as Markdown in the project folder", false),
-    ("/skills", "Skills: list, install <url|path>, remove <name>", true),
-    ("/plugin", "Plugins: list, install <github-user/repo|url|zip|folder>, info <name>, remove <name>", true),
-    ("/mcp", "MCP servers: list, tools, add <name> <command> [args], remove <name>", true),
-    ("/hooks", "Show active hooks, or  /hooks example", true),
-    ("/memory", "Show the KRYPTX.md memory files  (/memory edit-hint)", true),
-    ("/init", "Let the agent write KRYPTX.md for this project", false),
-    ("/trust", "Trust this project's hooks and MCP servers", false),
-    ("/exit", "Quit", false),
-];
+/// Rows of a list that fit on screen, keeping `sel` visible: (first, last+1).
+pub fn window(sel: usize, len: usize, height: usize) -> (usize, usize) {
+    let h = height.max(1).min(len);
+    let start = if sel >= h { sel + 1 - h } else { 0 };
+    (start, (start + h).min(len))
+}
 
-/// Menu entry: (name, description, takes arguments).
-pub type Entry = (String, String, bool);
-
-/// Commands (built-in plus the user's custom ones in `extra`) whose name starts with the typed word
-/// (`typed` includes the leading slash).
-pub fn matching(typed: &str, extra: &[Entry]) -> Vec<Entry> {
-    let t = typed.to_lowercase();
-    COMMANDS.iter().map(|(n, d, a)| (n.to_string(), d.to_string(), *a)).chain(extra.iter().cloned()).filter(|(n, _, _)| n.starts_with(&t)).collect()
+/// Next index when moving up/down in a list of `len` items (wraps around).
+pub fn step(sel: usize, len: usize, down: bool) -> usize {
+    if len == 0 {
+        0
+    } else if down {
+        (sel + 1) % len
+    } else {
+        (sel + len - 1) % len
+    }
 }
 
 #[derive(Default)]
 pub struct Editor {
-    /// custom slash commands (from ~/.kryptx/commands, plugins, the project) shown in the menu
-    pub extra: Vec<Entry>,
     pub buf: Vec<char>,
     pub cur: usize,
-    pub sel: usize,
     hist: Vec<String>,
     hist_i: Option<usize>,
     draft: String,
@@ -64,18 +35,15 @@ impl Editor {
     pub fn set(&mut self, s: &str) {
         self.buf = s.chars().collect();
         self.cur = self.buf.len();
-        self.sel = 0;
     }
     pub fn clear(&mut self) {
         self.buf.clear();
         self.cur = 0;
-        self.sel = 0;
         self.hist_i = None;
     }
     pub fn insert(&mut self, c: char) {
         self.buf.insert(self.cur, c);
         self.cur += 1;
-        self.sel = 0;
     }
     pub fn insert_str(&mut self, s: &str) {
         for c in s.replace("\r\n", "\n").replace('\r', "\n").chars() {
@@ -86,14 +54,12 @@ impl Editor {
         if self.cur > 0 {
             self.cur -= 1;
             self.buf.remove(self.cur);
-            self.sel = 0;
-        }
+            }
     }
     pub fn delete(&mut self) {
         if self.cur < self.buf.len() {
             self.buf.remove(self.cur);
-            self.sel = 0;
-        }
+            }
     }
     pub fn left(&mut self) {
         self.cur = self.cur.saturating_sub(1);
@@ -110,7 +76,6 @@ impl Editor {
     pub fn kill_to_start(&mut self) {
         self.buf.drain(..self.cur);
         self.cur = 0;
-        self.sel = 0;
     }
     pub fn kill_word(&mut self) {
         let mut i = self.cur;
@@ -122,31 +87,6 @@ impl Editor {
         }
         self.buf.drain(i..self.cur);
         self.cur = i;
-        self.sel = 0;
-    }
-
-    /// Slash-command menu is open while the line is just "/word" (no space yet).
-    pub fn menu(&self) -> Vec<Entry> {
-        let t = self.text();
-        if t.starts_with('/') && !t.contains(' ') && !t.contains('\n') {
-            matching(&t, &self.extra)
-        } else {
-            Vec::new()
-        }
-    }
-    pub fn menu_move(&mut self, down: bool) {
-        let n = self.menu().len();
-        if n == 0 {
-            return;
-        }
-        self.sel = if down { (self.sel + 1) % n } else { (self.sel + n - 1) % n };
-    }
-    /// Fills in the highlighted command (plus a space when it takes arguments). Returns it when it needs no arguments.
-    pub fn accept_menu(&mut self) -> Option<String> {
-        let m = self.menu();
-        let (name, _, args) = m.get(self.sel.min(m.len().saturating_sub(1)))?.clone();
-        self.set(&if args { format!("{name} ") } else { name.clone() });
-        if args { None } else { Some(name) }
     }
 
     pub fn push_history(&mut self, s: &str) {
@@ -240,7 +180,9 @@ pub fn style_line(l: &str, in_code: &mut bool) -> String {
         format!("\x1b[2;3m  {t}{RESET}")
     } else if let Some(t) = l.strip_prefix("● ") {
         format!("\x1b[38;5;215m●{RESET} \x1b[1m{t}{RESET}")
-    } else if l.starts_with("  └") || l.starts_with("    ") {
+    } else if let Some(t) = l.strip_prefix("  └") {
+        format!("\x1b[2m  ⎿{t}{RESET}")
+    } else if l.starts_with("    ") {
         format!("\x1b[2m{l}{RESET}")
     } else if let Some(t) = l.strip_prefix("! ") {
         format!("\x1b[31m✗ {t}{RESET}")
@@ -280,19 +222,13 @@ mod t {
     use super::*;
 
     #[test]
-    fn menu_filters_and_completes() {
-        let mut e = Editor::default();
-        e.insert_str("/mo");
-        let names: Vec<String> = e.menu().into_iter().map(|m| m.0).collect();
-        assert_eq!(names, vec!["/model".to_string(), "/models".to_string()]);
-        e.menu_move(true);
-        assert_eq!(e.accept_menu(), None);
-        assert_eq!(e.text(), "/models ");
-        assert!(e.menu().is_empty());
-        e.set("/cl");
-        assert_eq!(e.accept_menu(), Some("/clear".to_string()));
-        e.set("hello");
-        assert!(e.menu().is_empty());
+    fn list_window_and_step() {
+        assert_eq!(window(0, 20, 8), (0, 8));
+        assert_eq!(window(9, 20, 8), (2, 10));
+        assert_eq!(window(1, 3, 8), (0, 3));
+        assert_eq!(step(0, 3, false), 2);
+        assert_eq!(step(2, 3, true), 0);
+        assert_eq!(step(0, 0, true), 0);
     }
 
     #[test]

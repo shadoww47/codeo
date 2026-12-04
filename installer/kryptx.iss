@@ -34,6 +34,7 @@ Name: "addpath"; Description: "Add kryptx to PATH, so you can type kryptx in any
 
 [Files]
 Source: "{#SourceDir}\kryptx.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "kx.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\SECURITY.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 

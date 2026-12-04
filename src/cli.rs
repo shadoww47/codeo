@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.9.23", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.9.24", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -143,6 +143,17 @@ pub enum Cmd {
         /// project folder (its servers load only when trusted)
         #[arg(long)]
         project: Option<PathBuf>,
+    },
+    /// Extension setup used by the AI agent: skill-install|skill-remove|plugin-install|plugin-remove|mcp-add|mcp-remove|memory-add
+    Ext {
+        /// options go before the action: `kryptx ext --home H --project P mcp-add name npx -y pkg`
+        #[arg(long)]
+        home: Option<PathBuf>,
+        #[arg(long)]
+        project: Option<PathBuf>,
+        action: String,
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        a: Vec<String>,
     },
     /// Ask the AI agent one question and print the answer (no interactive terminal needed)
     Ai {
@@ -335,6 +346,39 @@ pub fn run(cli: Cli) -> Result<String, String> {
                     crate::mcp::call(&home, proj, &a[0], &a[1], a.get(2).map(|s| s.as_str()).unwrap_or(""))
                 }
                 _ => Err("usage: mcp list | tools | call <server> <tool> [json]".into()),
+            }
+        }
+        Cmd::Ext { action, a, home, project } => {
+            let home = home.unwrap_or_else(config::data_dir);
+            let first = a.first().cloned().unwrap_or_default();
+            match action.as_str() {
+                "skill-install" => crate::chat_ext::install_skill(&home.join("skills"), &first),
+                "skill-remove" => Ok(if crate::skills::delete_user(&home.join("skills"), &first) { format!("removed skill {first}") } else { format!("no user skill called {first}") }),
+                "plugin-install" => {
+                    let st = crate::plugins::stage(&home, &first)?;
+                    let msg = format!("installed plugin {} ({})", st.plugin.name, st.contents.summary());
+                    crate::plugins::commit(&home, &st)?;
+                    Ok(msg)
+                }
+                "plugin-remove" => crate::plugins::remove(&home, &first).map(|_| format!("removed plugin {first}")),
+                "mcp-add" => {
+                    if a.len() < 2 {
+                        return Err("usage: ext mcp-add <name> <command> [args...]".into());
+                    }
+                    crate::mcp::add_server(&home.join("mcp.json"), &a[0], &a[1], &a[2..]).map(|_| format!("added MCP server {}", a[0]))
+                }
+                "mcp-remove" => crate::mcp::remove_server(&home.join("mcp.json"), &first).map(|hit| if hit { format!("removed MCP server {first}") } else { format!("no MCP server {first} in the user config") }),
+                "memory-add" => {
+                    use std::io::Write;
+                    if first.trim().is_empty() {
+                        return Err("usage: ext memory-add <text>".into());
+                    }
+                    let f = project.unwrap_or_else(|| home.clone()).join("KRYPTX.md");
+                    let mut o = std::fs::OpenOptions::new().create(true).append(true).open(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+                    writeln!(o, "- {}", first.trim()).map_err(|e| e.to_string())?;
+                    Ok(format!("added to {}", f.display()))
+                }
+                _ => Err("usage: ext skill-install|skill-remove|plugin-install|plugin-remove|mcp-add|mcp-remove|memory-add <args>".into()),
             }
         }
         Cmd::Ai { prompt, file } => {

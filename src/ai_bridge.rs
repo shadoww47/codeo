@@ -27,6 +27,13 @@ pub fn plan_dir() -> PathBuf {
     d
 }
 
+/// Folder where the engine and the terminal chat exchange permission requests (request.json / answer / always.txt).
+pub fn ask_dir() -> PathBuf {
+    let d = config::data_dir().join("ask");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
 /// Writes the enabled skills for the Python agent and returns the file path.
 /// Terminal chat (`proj`) also loads plugin and project skills (folders and `.md` files alike).
 fn skills_file(cfg: &Config, proj: Option<&Path>) -> PathBuf {
@@ -36,6 +43,12 @@ fn skills_file(cfg: &Config, proj: Option<&Path>) -> PathBuf {
             for u in crate::skills::load_user(d) {
                 all.retain(|b| b.name != u.name);
                 all.push(u);
+            }
+        }
+        // the user's command files double as skills, so "just ask" works without typing a command name
+        for c in crate::ext::load_commands(&config::data_dir(), Some(p)) {
+            if !all.iter().any(|b| b.name == c.name) {
+                all.push(crate::skills::Skill { name: c.name.clone(), description: format!("(custom command) {}", c.desc), body: crate::ext::expand(&c.body, "(what the user asked for)"), builtin: false });
             }
         }
         all.sort_by(|a, b| a.name.cmp(&b.name));
@@ -73,10 +86,15 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path, pr
     if cfg.thinking {
         a.push("--thinking".into());
     }
-    if cfg.yolo {
+    if proj.is_some() {
+        // terminal chat: its own permission mode (the Android "yolo" switch does not apply)
+        match cfg.perm.as_str() {
+            "yolo" => a.push("--yolo".into()),
+            "auto" => a.push("--confine".into()),
+            _ => a.extend(["--confine".into(), "--ask".into(), ask_dir().display().to_string()]),
+        }
+    } else if cfg.yolo {
         a.push("--yolo".into());
-    } else if proj.is_some() {
-        a.push("--confine".into());
     }
     a.extend(["--notes".into(), notes_path(session).display().to_string(), "--audit".into(), config::audit_path().display().to_string()]);
     a.extend(["--skills".into(), skills_file(cfg, proj).display().to_string()]);
@@ -216,9 +234,13 @@ mod t {
         let c = Config::default();
         let a = engine_args(&c, "go", &[], Path::new("/s/session.json"), Some(Path::new("/proj")));
         assert!(a.windows(2).any(|w| w[0] == "--sandbox" && w[1] == "/proj"));
-        assert!(a.contains(&"--confine".to_string()) && !a.contains(&"--fallback-dir".to_string()) && !a.contains(&"--export".to_string()));
+        assert!(a.contains(&"--confine".to_string()) && a.contains(&"--ask".to_string()) && !a.contains(&"--fallback-dir".to_string()) && !a.contains(&"--export".to_string()));
+        let mut u = Config::default();
+        u.perm = "auto".into();
+        let a = engine_args(&u, "go", &[], Path::new("/s/session.json"), Some(Path::new("/proj")));
+        assert!(a.contains(&"--confine".to_string()) && !a.contains(&"--ask".to_string()));
         let mut y = Config::default();
-        y.yolo = true;
+        y.perm = "yolo".into();
         let a = engine_args(&y, "go", &[], Path::new("/s/session.json"), Some(Path::new("/proj")));
         assert!(a.contains(&"--yolo".to_string()) && !a.contains(&"--confine".to_string()));
     }

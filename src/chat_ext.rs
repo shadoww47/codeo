@@ -61,12 +61,12 @@ pub fn skills_cmd(home: &Path, project: &Path, arg: &str) -> String {
             if out.is_empty() {
                 out = "no skills\n".into();
             }
-            out + "\x1b[2m/skills install <url|path> adds one; the agent loads a skill when it matches the task.\x1b[0m"
+            out + "\x1b[2mAsk the agent to install a skill, or use Ctrl+K > Skills. The agent loads a skill by itself when it fits the task.\x1b[0m"
         }
     }
 }
 
-fn install_skill(user_dir: &Path, src: &str) -> Result<String, String> {
+pub fn install_skill(user_dir: &Path, src: &str) -> Result<String, String> {
     let local = PathBuf::from(src.trim_matches('"'));
     let (text, fallback) = if local.is_dir() {
         let f = local.join("SKILL.md");
@@ -90,14 +90,14 @@ fn install_skill(user_dir: &Path, src: &str) -> Result<String, String> {
 pub fn plugin_list(home: &Path) -> String {
     let v = ext::list_plugins(home);
     if v.is_empty() {
-        return "no plugins installed.\n\x1b[2m/plugin install <user/repo | github or .zip url | folder | .zip file>\x1b[0m".into();
+        return "no plugins installed.\n\x1b[2mAsk the agent to install one, or use Ctrl+K > Plugins (user/repo, GitHub or .zip URL, folder, .zip file)\x1b[0m".into();
     }
     let mut out = String::new();
     for p in v {
         let c = ext::contents(&p.dir);
         out += &format!("  {:<22} {:<8} {}\n", p.name, p.version, c.summary());
     }
-    out + "\x1b[2m/plugin info <name> · /plugin remove <name>\x1b[0m"
+    out + "\x1b[2mCtrl+K > Plugins for details and removal\x1b[0m"
 }
 
 pub fn plugin_info(home: &Path, name: &str) -> String {
@@ -131,15 +131,15 @@ pub fn mcp_cmd(home: &Path, project: &Path, arg: &str) -> String {
         },
         "tools" => {
             let t = mcp::tools_text(home, Some(project));
-            if t.trim().is_empty() { "no MCP servers configured (/mcp add …)".into() } else { t.trim_end().to_string() }
+            if t.trim().is_empty() { "no MCP servers configured (ask the agent to add one, or Ctrl+K > MCP servers)".into() } else { t.trim_end().to_string() }
         }
         _ => {
             let v = mcp::load_servers(home, Some(project));
             let mut out = if v.is_empty() { "no MCP servers configured.\n".to_string() } else { v.iter().map(|s| format!("  {:<16} [{}]  {} {}\n", s.name, s.source, s.command, s.args.join(" "))).collect() };
             if ext::project_needs_trust(project) && !ext::is_trusted(home, project) {
-                out += "\x1b[33mThis project defines MCP servers or hooks; they are off until you type /trust.\x1b[0m\n";
+                out += "\x1b[33mThis project defines MCP servers or hooks; they are off until you trust the project (Ctrl+K > Hooks & memory).\x1b[0m\n";
             }
-            out + "\x1b[2m/mcp add <name> <command> [args] · /mcp tools · /mcp remove <name>\x1b[0m"
+            out + "\x1b[2mCtrl+K > MCP servers adds, tests and removes servers\x1b[0m"
         }
     }
 }
@@ -165,14 +165,14 @@ pub fn hooks_cmd(home: &Path, project: &Path, arg: &str) -> String {
         let is_proj = f == &proj;
         if let Ok(t) = std::fs::read_to_string(f) {
             if t.contains("\"hooks\"") || !is_proj && f.file_name().map_or(false, |n| n == "hooks.json") {
-                out += &format!("  {}{}\n", f.display(), if is_proj && !trusted { "   (off: /trust to enable)" } else { "" });
+                out += &format!("  {}{}\n", f.display(), if is_proj && !trusted { "   (off until the project is trusted)" } else { "" });
             }
         }
     }
     if out.is_empty() {
         out = "no hooks configured.\n".into();
     }
-    out + "\x1b[2m/hooks example writes a template (PreToolUse, PostToolUse, UserPromptSubmit, Stop).\x1b[0m"
+    out + "\x1b[2mCtrl+K > Hooks & memory can write a template (PreToolUse, PostToolUse, UserPromptSubmit, Stop).\x1b[0m"
 }
 
 pub fn memory_cmd(home: &Path, project: &Path) -> String {
@@ -183,7 +183,7 @@ pub fn memory_cmd(home: &Path, project: &Path) -> String {
             _ => out += &format!("{label}: {} (none yet)\n", p.display()),
         }
     }
-    out + "\x1b[2mEdit these files in any editor, or type /init to let the agent write the project one.\x1b[0m"
+    out + "\x1b[2mEdit these files in any editor, or ask the agent to write the project one (\"create a KRYPTX.md for this project\").\x1b[0m"
 }
 
 pub fn trust_cmd(home: &Path, project: &Path) -> String {

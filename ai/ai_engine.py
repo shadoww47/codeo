@@ -776,6 +776,79 @@ def _load_skills(path):
         return []
 
 
+ASK_TOOLS = ("sh", "write_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool")
+
+
+def _describe(act):
+    k = act.get("action")
+    if k == "sh":
+        return str(act.get("cmd", ""))[:300]
+    if k == "write_file":
+        c = str(act.get("content", ""))
+        return "%s (%d lines)" % (act.get("name"), c.count("\n") + 1)
+    if k in ("run_python", "unzip", "export"):
+        return str(act.get("name") or act.get("names") or "")
+    if k == "install":
+        return "pip package " + str(act.get("package", ""))
+    if k == "download":
+        return str(act.get("url", ""))[:200]
+    if k == "mcp":
+        return "%s / %s %s" % (act.get("server"), act.get("tool"), json.dumps(act.get("args", {}))[:150])
+    if k == "plugin_tool":
+        return "%s %s" % (act.get("name"), json.dumps(act.get("args", {}))[:150])
+    if k == "setup":
+        return "%s %s" % (act.get("what"), " ".join(str(x) for x in act.get("args", [])))[:300]
+    return _brief(act)
+
+
+def _always(ask_dir):
+    try:
+        with open(os.path.join(ask_dir, "always.txt"), encoding="utf-8") as f:
+            return set(x.strip() for x in f if x.strip())
+    except OSError:
+        return set()
+
+
+def _ask(ask_dir, act):
+    """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
+    k = act.get("action")
+    if k not in ASK_TOOLS:
+        return True
+    if k in _always(ask_dir) and k != "setup":
+        return True
+    os.makedirs(ask_dir, exist_ok=True)
+    req, ans = os.path.join(ask_dir, "request.json"), os.path.join(ask_dir, "answer")
+    for f in (ans,):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    with open(req, "w", encoding="utf-8") as f:
+        json.dump({"tool": k, "what": _describe(act)}, f, ensure_ascii=False)
+    t0 = time.time()
+    verdict = "n"
+    while time.time() - t0 < 900:
+        if _cancelled():
+            break
+        if os.path.exists(ans):
+            try:
+                with open(ans, encoding="utf-8") as f:
+                    verdict = (f.read().strip().lower() or "n")[:1]
+            except OSError:
+                pass
+            break
+        time.sleep(0.25)
+    for f in (req, ans):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    if verdict == "a" and k != "setup":
+        with open(os.path.join(ask_dir, "always.txt"), "a", encoding="utf-8") as f:
+            f.write(k + "\n")
+    return verdict in ("y", "a")
+
+
 def _wait_plan(flag_dir, plan_text, log):
     """Plan mode: publish the plan, then wait for the user's Approve / Reject (flag files)."""
     os.makedirs(flag_dir, exist_ok=True)
@@ -962,8 +1035,25 @@ class Ext:
         js = args if isinstance(args, str) else json.dumps(args if isinstance(args, dict) else {})
         return self.kx(["mcp", "call", server, tool, js, "--home", self.home, "--project", self.project]) if self.kx else "error: MCP unavailable"
 
+    SETUP = ("skill-install", "skill-remove", "plugin-install", "plugin-remove", "mcp-add", "mcp-remove", "memory-add")
+
+    def setup(self, a):
+        what = str(a.get("what", ""))
+        if what not in self.SETUP:
+            return "error: setup 'what' must be one of %s" % ", ".join(self.SETUP)
+        args = [str(x) for x in (a.get("args") or [])]
+        if not args:
+            return "error: setup needs args"
+        pre = ["--home", self.home]
+        if what == "memory-add":
+            pre += ["--project", self.project]
+        return self.kx(["ext"] + pre + [what] + args) if self.kx else "error: setup unavailable"
+
     def system_text(self):
-        s = ""
+        s = ("\nSetup (when the user asks you to install or remove a skill, plugin or MCP server, or to remember something, do it yourself; the user is asked to approve): "
+             "{\"action\":\"setup\",\"what\":\"skill-install|skill-remove|plugin-install|plugin-remove|mcp-add|mcp-remove|memory-add\",\"args\":[...]}  "
+             "args: skill-install [url or path], plugin-install [user/repo or url or path], mcp-add [name, command, arg1, arg2...] (e.g. npx -y @modelcontextprotocol/server-filesystem .), *-remove [name], memory-add [one line to remember in the project's KRYPTX.md]. "
+             "New skills, plugins and MCP servers are active from the next message.\n")
         mem = self.memory()
         if mem:
             s += "\nProject memory (instructions and facts the user keeps in KRYPTX.md; follow them):\n" + mem
@@ -975,7 +1065,7 @@ class Ext:
         return s
 
 
-def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, ext=None):
+def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, ext=None, ask_dir=None):
     log = log or sys.stdout
     names = []
     images = []
@@ -1114,7 +1204,7 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                     result = "noted"
                 else:
                     result = "error: notes are not enabled or the text was empty"
-            elif act.get("action") in ("plugin_tool", "mcp") and not ext:
+            elif act.get("action") in ("plugin_tool", "mcp", "setup") and not ext:
                 result = "error: plugins and MCP are only available in the terminal chat"
             elif seen[key] > 1:
                 result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
@@ -1122,12 +1212,16 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 blocked = None
                 if ext:
                     blocked, _x = ext.run_hooks("PreToolUse", str(act.get("action")), act)
+                if not blocked and ask_dir and not _ask(ask_dir, act):
+                    blocked = "the user did not allow this action. Do not retry it; explain what you wanted to do or try a different approach."
                 if blocked:
-                    result = "denied by hook: " + blocked
+                    result = blocked if blocked.startswith("the user") else "denied by hook: " + blocked
                 elif act.get("action") == "plugin_tool":
                     result = ext.run_tool(act, sandbox.root)
                 elif act.get("action") == "mcp":
                     result = ext.mcp_call(act)
+                elif act.get("action") == "setup":
+                    result = ext.setup(act)
                 else:
                     result = sandbox.act(act)
                 if ext and not blocked:
@@ -1186,6 +1280,7 @@ def main(argv=None):
     ap.add_argument("--plan", default="", help="plan mode: folder for the approve/reject flag files")
     ap.add_argument("--audit", default="", help="append a JSON line per tool call to this file")
     ap.add_argument("--fallback-dir", default="", help="workspace to use when --sandbox is not writable (Kryptx_out/work)")
+    ap.add_argument("--ask", default="", help="terminal chat: ask the user before running commands, writing files or installing (folder for request/answer files)")
     ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
     ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
     ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
@@ -1203,7 +1298,7 @@ def main(argv=None):
                 sys.exit("agent needs a task")
             sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
             ext = Ext(os.path.abspath(a.home), sb.root, a.trust, (lambda args: kryptx_native.kryptx(args)[:12000]) if subprocess is None else sb._kx) if a.home else None
-            run_agent(cfg, prompt, sb, a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, ext=ext)
+            run_agent(cfg, prompt, sb, a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, ext=ext, ask_dir=a.ask or None)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:
