@@ -16,6 +16,7 @@ AppPublisherURL=https://github.com/shadoww47/kryptx
 DefaultDirName={autopf}\Kryptx
 DefaultGroupName=Kryptx
 UninstallDisplayIcon={app}\kryptx.exe
+SetupIconFile=..\assets\kryptx.ico
 OutputBaseFilename=Kryptx-v{#AppVersion}-windows-setup
 OutputDir=..\dist
 Compression=lzma2

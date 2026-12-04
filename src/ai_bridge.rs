@@ -28,8 +28,18 @@ pub fn plan_dir() -> PathBuf {
 }
 
 /// Writes the enabled skills for the Python agent and returns the file path.
-fn skills_file(cfg: &Config) -> PathBuf {
-    let all = crate::skills::all(&config::data_dir().join("skills"));
+/// Terminal chat (`proj`) also loads plugin and project skills (folders and `.md` files alike).
+fn skills_file(cfg: &Config, proj: Option<&Path>) -> PathBuf {
+    let mut all = crate::skills::all(&config::data_dir().join("skills"));
+    if let Some(p) = proj {
+        for d in crate::ext::skill_dirs(&config::data_dir(), Some(p)).iter().skip(1) {
+            for u in crate::skills::load_user(d) {
+                all.retain(|b| b.name != u.name);
+                all.push(u);
+            }
+        }
+        all.sort_by(|a, b| a.name.cmp(&b.name));
+    }
     let path = config::data_dir().join("skills.json");
     let _ = std::fs::write(&path, crate::skills::engine_json(&all, &cfg.skills_off, &cfg.skills_pin));
     path
@@ -69,7 +79,14 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path, pr
         a.push("--confine".into());
     }
     a.extend(["--notes".into(), notes_path(session).display().to_string(), "--audit".into(), config::audit_path().display().to_string()]);
-    a.extend(["--skills".into(), skills_file(cfg).display().to_string()]);
+    a.extend(["--skills".into(), skills_file(cfg, proj).display().to_string()]);
+    if let (Some(p), false) = (proj, config::is_apk()) {
+        // terminal chat: KRYPTX.md memory, hooks, plugin tools, MCP servers
+        a.extend(["--home".into(), config::data_dir().display().to_string()]);
+        if crate::ext::is_trusted(&config::data_dir(), p) {
+            a.push("--trust".into());
+        }
+    }
     if cfg.plan_mode && proj.is_none() {
         a.extend(["--plan".into(), plan_dir().display().to_string()]);
     }

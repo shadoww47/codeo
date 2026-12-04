@@ -4,7 +4,7 @@
 
 use crate::config::{self, Config};
 use crate::tui_core::{self as core, Editor};
-use crate::{ai_bridge, chats, cli, profiles};
+use crate::{ai_bridge, chat_ext, chats, cli, ext, plugins, profiles};
 use crossterm::event::{self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
 use std::io::{self, IsTerminal, Write};
@@ -119,6 +119,9 @@ impl App {
         }
         s += &format!("{ORANGE}╰{}╯{RST}\r\n", "─".repeat(inner));
         s += &format!("{DIM} Type / for commands · Esc stops the agent · end a line with \\ for a new line · Ctrl+C twice quits{RST}\r\n");
+        if ext::project_needs_trust(&self.dir) && !ext::is_trusted(&config::data_dir(), &self.dir) {
+            s += &format!("\x1b[33m This project has hooks or MCP servers: type /trust to enable them (only for projects you trust){RST}\r\n");
+        }
         if needs_key(&self.cfg) {
             s += &format!("\x1b[33m No API key yet: use /key <key>, /provider <name>, or /models import <file.json>{RST}\r\n");
         }
@@ -145,6 +148,11 @@ impl App {
         self.title.clear();
         self.lines.clear();
         self.files.clear();
+    }
+
+    /// Custom slash commands (user, plugins, project) appear in the "/" menu.
+    fn refresh_extra(&mut self) {
+        self.ed.extra = ext::load_commands(&config::data_dir(), Some(&self.dir)).into_iter().map(|c| (format!("/{}", c.name.trim_start_matches('/')), format!("{} ({})", c.desc, c.source), true)).collect();
     }
 
     fn resolve(&self, p: &str) -> PathBuf {
@@ -347,6 +355,13 @@ fn help_text() -> String {
     for (n, d, _) in core::COMMANDS {
         s += &format!("  {} {d}\n", pad(n, 10));
     }
+    let custom = ext::load_commands(&config::data_dir(), Some(&std::env::current_dir().unwrap_or_default()));
+    if !custom.is_empty() {
+        s += "\nCustom commands:\n";
+        for c in custom {
+            s += &format!("  {} {}\n", pad(&format!("/{}", c.name.trim_start_matches('/')), 10), c.desc);
+        }
+    }
     s += "\nKeys: Enter send · \\ + Enter or Alt+Enter new line · Up/Down history · Esc stop the agent / clear the line · Ctrl+C twice quit\n";
     s += "Anything else you type goes to the AI agent. It works inside the project folder (the folder you started kryptx in).\n";
     s += "Auto-run: the agent may read, write and run commands inside this folder without asking; commands that reach outside are refused. /yolo removes that limit.\n";
@@ -364,6 +379,64 @@ fn tool_cmd(app: &App, name: &str, arg: &str) -> String {
         return format!("not a file: {}", f.display());
     }
     cli::exec_args(&["--out".into(), app.dir.display().to_string(), name.to_string(), f.display().to_string()])
+}
+
+/// Waits for one key: y = true, anything else = false.
+fn confirm(question: &str) -> bool {
+    w(&format!("{question} {DIM}[y/N]{RST} "));
+    loop {
+        if let Ok(Event::Key(k)) = event::read() {
+            if k.kind == KeyEventKind::Release {
+                continue;
+            }
+            let yes = matches!(k.code, KeyCode::Char('y') | KeyCode::Char('Y'));
+            w(if yes { "y\r\n" } else { "n\r\n" });
+            return yes;
+        }
+    }
+}
+
+fn plugin_cmd(app: &mut App, arg: &str) {
+    let home = config::data_dir();
+    let (sub, rest) = arg.split_once(char::is_whitespace).map(|(a, b)| (a, b.trim())).unwrap_or((arg, ""));
+    match sub {
+        "install" | "add" => {
+            say(&format!("{DIM}fetching {rest} …{RST}"));
+            match plugins::stage(&home, rest) {
+                Err(e) => say(&format!("\x1b[31m✗ {e}{RST}")),
+                Ok(st) => {
+                    say(&format!("plugin {} {} — {}", st.plugin.name, st.plugin.version, st.contents.summary()));
+                    if st.contents.tools > 0 || st.contents.hooks || st.contents.mcp {
+                        say("\x1b[33mThis plugin can run code on your computer (Python tools, hooks or MCP servers). Install only plugins you trust.\x1b[0m");
+                    }
+                    if st.replaces {
+                        say("it replaces the plugin of the same name that is installed now");
+                    }
+                    if confirm("Install?") {
+                        match plugins::commit(&home, &st) {
+                            Ok(p) => {
+                                say(&format!("installed in {}", p.display()));
+                                app.refresh_extra();
+                            }
+                            Err(e) => say(&format!("\x1b[31m✗ {e}{RST}")),
+                        }
+                    } else {
+                        plugins::discard(&home, &st);
+                        say("cancelled");
+                    }
+                }
+            }
+        }
+        "remove" | "rm" | "uninstall" => match plugins::remove(&home, rest) {
+            Ok(_) => {
+                say(&format!("removed {rest}"));
+                app.refresh_extra();
+            }
+            Err(e) => say(&format!("\x1b[31m✗ {e}{RST}")),
+        },
+        "info" => say(&chat_ext::plugin_info(&home, rest)),
+        _ => say(&chat_ext::plugin_list(&home)),
+    }
 }
 
 /// Returns true when the chat should quit.
@@ -573,7 +646,26 @@ fn command(app: &mut App, line: &str) -> bool {
             let out = tool_cmd(app, &cmd[1..], arg);
             say(&out);
         }
-        _ => say(&format!("{DIM}unknown command {cmd} — type / to see the menu{RST}")),
+        "/skills" => say(&chat_ext::skills_cmd(&config::data_dir(), &app.dir, arg)),
+        "/plugin" | "/plugins" => plugin_cmd(app, arg),
+        "/mcp" => say(&chat_ext::mcp_cmd(&config::data_dir(), &app.dir, arg)),
+        "/hooks" => say(&chat_ext::hooks_cmd(&config::data_dir(), &app.dir, arg)),
+        "/memory" => say(&chat_ext::memory_cmd(&config::data_dir(), &app.dir)),
+        "/init" => run_turn(app, chat_ext::INIT_PROMPT),
+        "/trust" => {
+            say(&chat_ext::trust_cmd(&config::data_dir(), &app.dir));
+            app.refresh_extra();
+        }
+        _ => {
+            let name = cmd.trim_start_matches('/');
+            match ext::load_commands(&config::data_dir(), Some(&app.dir)).into_iter().find(|c| c.name.trim_start_matches('/') == name) {
+                Some(c) => {
+                    let prompt = ext::expand(&c.body, arg);
+                    run_turn(app, &prompt);
+                }
+                None => say(&format!("{DIM}unknown command {cmd} — type / to see the menu{RST}")),
+            }
+        }
     }
     false
 }
@@ -595,6 +687,7 @@ pub fn run(dir: Option<PathBuf>, resume: bool, first_file: Option<PathBuf>) -> R
     }
     let cfg = Config::load();
     let mut app = App { cfg, dir: dir.canonicalize().unwrap_or(dir), id: chats::new_id(), title: String::new(), lines: Vec::new(), files: Vec::new(), ed: Editor::default(), armed: None };
+    app.refresh_extra();
     let _raw = Raw::on()?;
     w("\x1b[2J\x1b[H");
     app.header();

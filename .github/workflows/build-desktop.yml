@@ -32,7 +32,8 @@ jobs:
           P="Kryptx-v${VER}-${{ matrix.name }}"
           mkdir -p "dist/$P"
           cp target/release/kryptx README.md "dist/$P/"
-          printf '#!/usr/bin/env bash\nset -e\nmkdir -p ~/.local/bin\ninstall -m755 "$(dirname "$0")/kryptx" ~/.local/bin/kryptx\necho "Installed to ~/.local/bin/kryptx. Open a terminal in any project folder and type: kryptx"\n' > "dist/$P/install.sh"
+          cp assets/kryptx.png assets/kryptx.desktop "dist/$P/"
+          cp tools/install-desktop.sh "dist/$P/install.sh"
           chmod +x "dist/$P/install.sh"
           (cd dist && tar czf "$P.tar.gz" "$P" && rm -rf "$P")
           (cd dist && shasum -a 256 *.tar.gz > "SHA256SUMS-${{ matrix.name }}.txt")

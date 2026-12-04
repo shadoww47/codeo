@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kryptx
+Comment=AI terminal chat and reverse-engineering toolkit
+Exec=kryptx
+Icon=kryptx
+Terminal=true
+Categories=Development;Utility;ConsoleOnly;

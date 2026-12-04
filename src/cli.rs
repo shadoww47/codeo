@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.9.22", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.9.23", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -132,6 +132,17 @@ pub enum Cmd {
         resume: bool,
         /// attach a file to the first message
         file: Option<PathBuf>,
+    },
+    /// MCP servers: `mcp list`, `mcp tools`, `mcp call <server> <tool> [json]`
+    Mcp {
+        action: String,
+        a: Vec<String>,
+        /// extension home (default: the Kryptx data folder)
+        #[arg(long)]
+        home: Option<PathBuf>,
+        /// project folder (its servers load only when trusted)
+        #[arg(long)]
+        project: Option<PathBuf>,
     },
     /// Ask the AI agent one question and print the answer (no interactive terminal needed)
     Ai {
@@ -304,6 +315,27 @@ pub fn run(cli: Cli) -> Result<String, String> {
         Cmd::Chat { dir, resume, file } => {
             crate::chat_tui::run(dir, resume, file)?;
             Ok(String::new())
+        }
+        Cmd::Mcp { action, a, home, project } => {
+            let home = home.unwrap_or_else(config::data_dir);
+            let proj = project.as_deref();
+            match action.as_str() {
+                "list" => {
+                    let v = crate::mcp::load_servers(&home, proj);
+                    if v.is_empty() {
+                        return Ok("no MCP servers configured".into());
+                    }
+                    Ok(v.iter().map(|s| format!("{}  [{}]  {} {}", s.name, s.source, s.command, s.args.join(" "))).collect::<Vec<_>>().join("\n"))
+                }
+                "tools" => Ok(crate::mcp::tools_text(&home, proj)),
+                "call" => {
+                    if a.len() < 2 {
+                        return Err("usage: mcp call <server> <tool> [json-args]".into());
+                    }
+                    crate::mcp::call(&home, proj, &a[0], &a[1], a.get(2).map(|s| s.as_str()).unwrap_or(""))
+                }
+                _ => Err("usage: mcp list | tools | call <server> <tool> [json]".into()),
+            }
         }
         Cmd::Ai { prompt, file } => {
             let files: Vec<PathBuf> = file.into_iter().collect();

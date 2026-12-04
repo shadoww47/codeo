@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.9.22"
+version = "1.9.23"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"
@@ -42,6 +42,9 @@ rustpython-stdlib = { version = "0.4", optional = true, default-features = false
 ureq = { version = "2", features = ["tls"] }
 # raw-mode keyboard input for the terminal chat (PC, and Termux on Android)
 crossterm = "0.28"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # RustPython "threading" breaks its sqlite module on desktop (E0277 *mut sqlite3), so only Android gets it.

@@ -260,3 +260,13 @@ CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "versi
 - **Android runs everything in Termux**: the APK no longer embeds Python. The engine is started in Termux through RUN_COMMAND; output comes back through a shared folder (`Download/kryptx_out/.run`). The per-run script deletes itself at once because it carries the API key.
 - New `tools/termux-setup.sh` (installs python/curl, enables `allow-external-apps`, checks storage, downloads the `kryptx` helper for the AI's analysis tools). CI publishes it as `kryptx-termux-aarch64` (that job is allowed to fail without blocking the APK).
 - The APK is built with `--features app`; the plain CLI/chat (also inside Termux) is built without it.
+
+## v1.9.23 - icon, skills, plugins, MCP, hooks, memory, custom commands (PC chat)
+- **Icon**: `kryptx.exe` and the Windows installer carry the { ||| } logo; the Linux/macOS tar.gz has `kryptx.png`, a `kryptx.desktop` entry and an `install.sh` that adds the app-menu entry.
+- **Skills** (`/skills`): `SKILL.md` folders and plain `.md` files both work, from `~/.kryptx/skills`, plugins and `<project>/.kryptx/skills`. `/skills install <github/raw url | file | folder>`, `/skills remove <name>`.
+- **Plugins** (`/plugin install <user/repo | url | .zip | folder>`): a folder with `plugin.json` plus any of `skills/`, `commands/`, `hooks.json`, `tools/*.py`, `mcp.json`. Kryptx shows what it contains and asks before installing. `/plugin list|info|remove`.
+- **MCP servers** (`/mcp add <name> <command> [args]`, `/mcp tools`, `/mcp remove`): stdio servers in `~/.kryptx/mcp.json` (same `mcpServers` format as other tools); the agent sees their tools and calls them. `kryptx mcp list|tools|call` also works from a normal shell.
+- **Hooks** (`/hooks`, `/hooks example`): `PreToolUse` (exit code 2 blocks the tool), `PostToolUse`, `UserPromptSubmit`, `Stop` in `~/.kryptx/settings.json`, plugins, or the project's `.kryptx/settings.json`.
+- **Memory**: `KRYPTX.md` in `~/.kryptx` and in the project root is read at the start of every turn. `/init` has the agent write the project one; `/memory` shows both.
+- **Custom commands**: `~/.kryptx/commands/<name>.md` (or plugin / `<project>/.kryptx/commands`) becomes `/name`; `$ARGUMENTS` and `$1`..`$9` are filled in; they show in the "/" menu.
+- **Trust**: hooks and MCP servers defined inside a project (it might be a cloned repo) stay off until you type `/trust` in that folder. Plugins you install yourself are trusted.

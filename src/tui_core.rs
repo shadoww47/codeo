@@ -25,17 +25,30 @@ pub const COMMANDS: &[(&str, &str, bool)] = &[
     ("/secrets", "URLs, keys and tokens in a file  (/secrets <file>)", true),
     ("/full", "Full pipeline report  (/full <file>)", true),
     ("/export", "Save this chat as Markdown in the project folder", false),
+    ("/skills", "Skills: list, install <url|path>, remove <name>", true),
+    ("/plugin", "Plugins: list, install <github-user/repo|url|zip|folder>, info <name>, remove <name>", true),
+    ("/mcp", "MCP servers: list, tools, add <name> <command> [args], remove <name>", true),
+    ("/hooks", "Show active hooks, or  /hooks example", true),
+    ("/memory", "Show the KRYPTX.md memory files  (/memory edit-hint)", true),
+    ("/init", "Let the agent write KRYPTX.md for this project", false),
+    ("/trust", "Trust this project's hooks and MCP servers", false),
     ("/exit", "Quit", false),
 ];
 
-/// Commands whose name starts with the typed word (`typed` includes the leading slash).
-pub fn matching(typed: &str) -> Vec<(&'static str, &'static str, bool)> {
+/// Menu entry: (name, description, takes arguments).
+pub type Entry = (String, String, bool);
+
+/// Commands (built-in plus the user's custom ones in `extra`) whose name starts with the typed word
+/// (`typed` includes the leading slash).
+pub fn matching(typed: &str, extra: &[Entry]) -> Vec<Entry> {
     let t = typed.to_lowercase();
-    COMMANDS.iter().filter(|(n, _, _)| n.starts_with(&t)).copied().collect()
+    COMMANDS.iter().map(|(n, d, a)| (n.to_string(), d.to_string(), *a)).chain(extra.iter().cloned()).filter(|(n, _, _)| n.starts_with(&t)).collect()
 }
 
 #[derive(Default)]
 pub struct Editor {
+    /// custom slash commands (from ~/.kryptx/commands, plugins, the project) shown in the menu
+    pub extra: Vec<Entry>,
     pub buf: Vec<char>,
     pub cur: usize,
     pub sel: usize,
@@ -113,10 +126,10 @@ impl Editor {
     }
 
     /// Slash-command menu is open while the line is just "/word" (no space yet).
-    pub fn menu(&self) -> Vec<(&'static str, &'static str, bool)> {
+    pub fn menu(&self) -> Vec<Entry> {
         let t = self.text();
         if t.starts_with('/') && !t.contains(' ') && !t.contains('\n') {
-            matching(&t)
+            matching(&t, &self.extra)
         } else {
             Vec::new()
         }
@@ -129,10 +142,10 @@ impl Editor {
         self.sel = if down { (self.sel + 1) % n } else { (self.sel + n - 1) % n };
     }
     /// Fills in the highlighted command (plus a space when it takes arguments). Returns it when it needs no arguments.
-    pub fn accept_menu(&mut self) -> Option<&'static str> {
+    pub fn accept_menu(&mut self) -> Option<String> {
         let m = self.menu();
-        let (name, _, args) = *m.get(self.sel.min(m.len().saturating_sub(1)))?;
-        self.set(&if args { format!("{name} ") } else { name.to_string() });
+        let (name, _, args) = m.get(self.sel.min(m.len().saturating_sub(1)))?.clone();
+        self.set(&if args { format!("{name} ") } else { name.clone() });
         if args { None } else { Some(name) }
     }
 
@@ -270,14 +283,14 @@ mod t {
     fn menu_filters_and_completes() {
         let mut e = Editor::default();
         e.insert_str("/mo");
-        let names: Vec<&str> = e.menu().iter().map(|m| m.0).collect();
-        assert_eq!(names, vec!["/model", "/models"]);
+        let names: Vec<String> = e.menu().into_iter().map(|m| m.0).collect();
+        assert_eq!(names, vec!["/model".to_string(), "/models".to_string()]);
         e.menu_move(true);
         assert_eq!(e.accept_menu(), None);
         assert_eq!(e.text(), "/models ");
         assert!(e.menu().is_empty());
         e.set("/cl");
-        assert_eq!(e.accept_menu(), Some("/clear"));
+        assert_eq!(e.accept_menu(), Some("/clear".to_string()));
         e.set("hello");
         assert!(e.menu().is_empty());
     }

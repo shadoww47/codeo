@@ -365,6 +365,7 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
 {"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/kryptx_out). Files you create or change are also exported automatically at the end
 {"action":"skill","name":"lua-obfuscators"}               load an expert skill (a playbook) listed under "Skills" and follow it; do this first when a skill matches the task
+{"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
 {"action":"note","text":"one fact worth remembering"}      save a finding (key, algorithm, TODO) to the user's notes for this chat; notes are shown to you at the start of every later turn
 {"action":"final","answer":"short summary for the user, name any output files"}
 Format the final answer in Markdown (short headings, bullets, fenced code blocks).
@@ -808,7 +809,173 @@ def _wait_plan(flag_dir, plan_text, log):
     return verdict
 
 
-def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None):
+# --------------------------------------------------------------- extensions (memory, hooks, plugin tools, MCP)
+MEMORY_CAP = 8000
+
+
+class Ext:
+    """KRYPTX.md memory, hooks, plugin Python tools and MCP servers (terminal chat; --home enables it)."""
+
+    def __init__(self, home, project, trust=False, kx=None):
+        self.home, self.project, self.trust, self.kx = home, project, trust, kx
+        self.hooks = self._load_hooks()
+        self.tools = self._load_tools()
+        self._mcp = None
+
+    def _plugin_dirs(self):
+        d = os.path.join(self.home, "plugins")
+        try:
+            return [os.path.join(d, n) for n in sorted(os.listdir(d)) if not n.startswith(".") and os.path.isdir(os.path.join(d, n))]
+        except OSError:
+            return []
+
+    def memory(self):
+        parts = []
+        for label, p in (("user", os.path.join(self.home, "KRYPTX.md")), ("project", os.path.join(self.project, "KRYPTX.md"))):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    t = f.read().strip()
+            except OSError:
+                continue
+            if t:
+                parts.append("[%s memory]\n%s" % (label, t))
+        return "\n\n".join(parts)[:MEMORY_CAP]
+
+    @staticmethod
+    def _read_json(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                v = json.load(f)
+            return v if isinstance(v, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _hook_files(self):
+        fs = [os.path.join(self.home, "settings.json")]
+        for d in self._plugin_dirs():
+            fs += [os.path.join(d, "hooks.json"), os.path.join(d, "hooks", "hooks.json")]
+        if self.trust:
+            fs.append(os.path.join(self.project, ".kryptx", "settings.json"))
+        return fs
+
+    def _load_hooks(self):
+        """-> {event: [(matcher_regex_or_None, command, plugin_dir_or_None)]}; accepts the flat shape
+        {"hooks": {"PreToolUse": [{"matcher": "sh", "command": "..."}]}} and the nested Claude shape
+        {"PreToolUse": [{"matcher": "sh", "hooks": [{"type": "command", "command": "..."}]}]}."""
+        out = {}
+        for f in self._hook_files():
+            data = self._read_json(f)
+            h = data.get("hooks", data)
+            if not isinstance(h, dict):
+                continue
+            base = os.path.dirname(f)
+            for ev, items in h.items():
+                if not isinstance(items, list):
+                    continue
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    m = it.get("matcher")
+                    cmds = [it["command"]] if isinstance(it.get("command"), str) else []
+                    for sub in it.get("hooks", []) if isinstance(it.get("hooks"), list) else []:
+                        if isinstance(sub, dict) and isinstance(sub.get("command"), str):
+                            cmds.append(sub["command"])
+                    for c in cmds:
+                        out.setdefault(ev, []).append((m if isinstance(m, str) and m not in ("", "*") else None, c, base))
+        return out
+
+    def run_hooks(self, event, tool="", payload=None):
+        """-> (blocked_reason_or_None, extra_output). Exit code 2 from a PreToolUse hook blocks the tool."""
+        if subprocess is None or not self.hooks.get(event):
+            return None, ""
+        import tempfile
+        extra, blocked = [], None
+        fd, inp = tempfile.mkstemp(prefix="kx_hook_", suffix=".json")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(payload or {}, f, ensure_ascii=False)
+            for m, cmd, base in self.hooks[event]:
+                if m and not re.search(m, tool or ""):
+                    continue
+                env = dict(os.environ, KRYPTX_EVENT=event, KRYPTX_TOOL=tool or "", KRYPTX_INPUT_FILE=inp, KRYPTX_PROJECT=self.project, KRYPTX_PLUGIN_DIR=base)
+                try:
+                    r = subprocess.run(cmd, shell=True, cwd=self.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                    txt = r.stdout.decode("utf-8", "replace").strip()[:2000]
+                    if r.returncode == 2 and event == "PreToolUse":
+                        blocked = txt or "blocked by a hook"
+                        break
+                    if txt:
+                        extra.append(txt)
+                except Exception as e:
+                    extra.append("hook failed: %s" % e)
+        finally:
+            try:
+                os.remove(inp)
+            except OSError:
+                pass
+        return blocked, "\n".join(extra)
+
+    def _load_tools(self):
+        """Plugin tools: <plugin>/tools/*.py defining NAME, DESCRIPTION and run(args, root)."""
+        tools = {}
+        for d in self._plugin_dirs():
+            td = os.path.join(d, "tools")
+            try:
+                names = sorted(os.listdir(td))
+            except OSError:
+                continue
+            for n in names:
+                if not n.endswith(".py") or n.startswith("_"):
+                    continue
+                p = os.path.join(td, n)
+                try:
+                    ns = {"__name__": "kx_plugin_tool", "__file__": p}
+                    with open(p, encoding="utf-8") as f:
+                        exec(compile(f.read(), p, "exec"), ns)
+                    if callable(ns.get("run")):
+                        name = str(ns.get("NAME") or n[:-3])
+                        tools[name] = (str(ns.get("DESCRIPTION", "")), ns["run"])
+                except Exception:
+                    continue
+        return tools
+
+    def run_tool(self, a, root):
+        name = str(a.get("name", ""))
+        if name not in self.tools:
+            return "error: unknown plugin tool %r. Available: %s" % (name, ", ".join(sorted(self.tools)) or "(none)")
+        r = self.tools[name][1](a.get("args") or {}, root)
+        return str(r)[:8000]
+
+    def mcp_tools(self):
+        if self._mcp is None:
+            self._mcp = ""
+            if self.kx:
+                out = self.kx(["mcp", "tools", "--home", self.home, "--project", self.project])
+                self._mcp = out.strip() if isinstance(out, str) else ""
+        return self._mcp
+
+    def mcp_call(self, a):
+        server, tool = str(a.get("server", "")), str(a.get("tool", ""))
+        if not server or not tool:
+            return "error: mcp needs server and tool"
+        args = a.get("args", {})
+        js = args if isinstance(args, str) else json.dumps(args if isinstance(args, dict) else {})
+        return self.kx(["mcp", "call", server, tool, js, "--home", self.home, "--project", self.project]) if self.kx else "error: MCP unavailable"
+
+    def system_text(self):
+        s = ""
+        mem = self.memory()
+        if mem:
+            s += "\nProject memory (instructions and facts the user keeps in KRYPTX.md; follow them):\n" + mem
+        if self.tools:
+            s += "\nPlugin tools (call with {\"action\":\"plugin_tool\",\"name\":\"<name>\",\"args\":{...}}):\n" + "\n".join("- %s: %s" % (k, v[0]) for k, v in sorted(self.tools.items()))
+        m = self.mcp_tools()
+        if m:
+            s += "\nMCP tools (call with {\"action\":\"mcp\",\"server\":\"<server>\",\"tool\":\"<tool>\",\"args\":{...}}); each line is server/tool:\n" + m[:6000]
+        return s
+
+
+def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, ext=None):
     log = log or sys.stdout
     names = []
     images = []
@@ -850,10 +1017,16 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         for x in sk:
             if x.get("pinned"):
                 system += "\n\nPinned skill (always follow) - %s:\n%s" % (x.get("name"), str(x.get("body", ""))[:6000])
+    if ext:
+        system += ext.system_text()
     nt = _read_notes(notes) if notes else ""
     if nt:
         system += "\nUser notes for this chat (facts you saved earlier, the user may edit them):\n" + nt
     msgs = [{"role": "system", "content": system}] + (_load_session(session) if session else [])
+    if ext:
+        _b, hx = ext.run_hooks("UserPromptSubmit", "", {"prompt": task})
+        if hx:
+            task += "\n\n[hook output]\n" + hx
     utext = task + ("\n\n[Current file in sandbox: %s]" % ", ".join(names) if names else "")
     if images:
         msgs.append({"role": "user", "content": [{"type": "text", "text": utext}] + [{"type": "image_url", "image_url": {"url": u}} for u in images]})
@@ -941,10 +1114,26 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                     result = "noted"
                 else:
                     result = "error: notes are not enabled or the text was empty"
+            elif act.get("action") in ("plugin_tool", "mcp") and not ext:
+                result = "error: plugins and MCP are only available in the terminal chat"
             elif seen[key] > 1:
                 result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
             else:
-                result = sandbox.act(act)
+                blocked = None
+                if ext:
+                    blocked, _x = ext.run_hooks("PreToolUse", str(act.get("action")), act)
+                if blocked:
+                    result = "denied by hook: " + blocked
+                elif act.get("action") == "plugin_tool":
+                    result = ext.run_tool(act, sandbox.root)
+                elif act.get("action") == "mcp":
+                    result = ext.mcp_call(act)
+                else:
+                    result = sandbox.act(act)
+                if ext and not blocked:
+                    _b, hx = ext.run_hooks("PostToolUse", str(act.get("action")), dict(act, result=str(result)[:2000]))
+                    if hx:
+                        result = str(result) + "\n[hook] " + hx
         except Exception as e:  # report to the model so it can self-correct
             result = "error: %s. Fix the cause (path, argument, missing tool) and try a different approach." % e
         _audit(audit, act, result)
@@ -962,6 +1151,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             log.write("  └ %s\n" % x)
     if answer is not None:
         log.write("\n" + answer.strip() + "\n")
+    if ext:
+        ext.run_hooks("Stop", "", {"answer": str(answer or "")[:2000]})
     if session:
         _save_session(session, msgs)
     return answer
@@ -995,6 +1186,8 @@ def main(argv=None):
     ap.add_argument("--plan", default="", help="plan mode: folder for the approve/reject flag files")
     ap.add_argument("--audit", default="", help="append a JSON line per tool call to this file")
     ap.add_argument("--fallback-dir", default="", help="workspace to use when --sandbox is not writable (Kryptx_out/work)")
+    ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
+    ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
     ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
@@ -1008,7 +1201,9 @@ def main(argv=None):
         if a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
-            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo), a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None)
+            sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            ext = Ext(os.path.abspath(a.home), sb.root, a.trust, (lambda args: kryptx_native.kryptx(args)[:12000]) if subprocess is None else sb._kx) if a.home else None
+            run_agent(cfg, prompt, sb, a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, ext=ext)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:

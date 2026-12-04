@@ -13,6 +13,7 @@ pub mod config;
 pub mod deobf;
 pub mod devsh;
 pub mod dex;
+pub mod ext;
 pub mod diff;
 pub mod hexedit;
 pub mod legal;
@@ -24,9 +25,11 @@ pub mod lua_run;
 pub mod lua_strings;
 pub mod lua_unwrap;
 pub mod manifest;
+pub mod mcp;
 pub mod mdhtml;
 pub mod native;
 pub mod pin;
+pub mod plugins;
 pub mod profiles;
 pub mod projects;
 pub mod net;
@@ -49,6 +52,7 @@ pub mod android_perm;
 
 pub mod tui_core;
 pub mod termux;
+pub mod chat_ext;
 /// Claude Code-style terminal chat (PC builds and Termux).
 pub mod chat_tui;
 
