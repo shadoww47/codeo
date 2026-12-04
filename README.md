@@ -1,19 +1,32 @@
-# Kryptx v1.0
-AI terminal for Lua deobfuscation and reverse engineering. Rust app (Android APK + CLI) with a bundled
-zero-dependency Python AI engine (`ai/ai_engine.py`, run by an embedded RustPython - nothing to install).
+# Kryptx
+AI terminal for Lua deobfuscation and reverse engineering (Lua, APK, DEX, ELF, any file), written in Rust.
+One AI agent engine (`ai/ai_engine.py`), two front ends:
 
-## Use
-Open **Files**, attach a file, then type. Everything you type goes to the AI agent (tools: Rust engines,
-web search, scripts, restricted Lua hook). Slash commands run the Rust engines instantly:
-`/inspect /deobf /decrypt /encrypt /strings /hex /elf /apk /open /save /copy /key /provider /model /install /help`
+- **PC (Windows, Linux, macOS)**: a Claude Code-style chat in your terminal. Run `kryptx` in a project folder.
+- **Android app (APK)**: the same agent, with its scripts and shell commands running inside **Termux**.
 
-Supports Lua (source/bytecode, loadstring wrappers, XOR/RC4/Base64, MoonSec/IronBrew/Prometheus fingerprints),
-APK/DEX/manifest, native ELF, and any binary (hex, strings, entropy).
+## PC: `kryptx`
+Type `kryptx` in any folder (or double-click `kryptx.exe`): that folder is the project. Everything you type goes to the
+AI agent, which reads, writes and runs commands **inside the project folder** without asking (commands that reach
+outside it are refused; `/yolo` lifts that). Type `/` for the command menu (arrows + Enter/Tab).
+
+    /help /model /models /provider /key /dir /files /open /new /resume /clear /yolo /thinking /status
+    /inspect /deobf /strings /apk /elf /secrets /full /export /exit
+
+Esc stops the agent, Up/Down is history, a trailing `\` + Enter (or Alt+Enter) adds a new line, Ctrl+C twice quits.
+Chats are saved and continue with `/resume` (or `kryptx chat --resume`). Settings and chats live in `~/.kryptx`
+(Windows: `%APPDATA%\Kryptx`). Model and key profiles: `/models example` writes a template JSON, `/models import <file>` loads it.
+`kryptx ai "question"` asks once without the interactive screen; the other subcommands (`inspect`, `deobf`, ...) still work.
+
+## Android: Termux
+The app runs the AI engine, the scripts it writes and its shell commands in Termux (real python3 and a real shell).
+Settings > Termux has the 3 one-time steps: install Termux, paste one setup command, allow "Run commands in Termux environment", then Test.
+The Rust analysis tools in the app (inspect, deobf, strings, APK, ELF) work without Termux.
 
 ## Build
     cargo test --lib
-    cargo build --release --bin kryptx                          # desktop CLI
-    cargo apk build --release --lib --features embedded-python  # APK (CI does this)
+    cargo build --release --features embedded-python,lua-runner --bin kryptx   # PC chat (CI does this per OS)
+    cargo apk build --release --lib --features app,lua-runner                  # Android APK (CI does this)
 
 ## Git
     git init && git add . && git commit -m "Kryptx v1.0" && git branch -M main
@@ -241,3 +254,9 @@ Same app as Android and Windows. Tag a release and CI attaches `Kryptx-vX-linux-
 
 ## v1.9.21
 CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "version_name should not be set in TOML"); Windows checksum step no longer writes into the folder it is reading.
+
+## v1.9.22 - Termux for Android, terminal chat for PC
+- **PC builds are now a terminal chat** (like Claude Code): prompt line with a live `/` command menu, streamed agent steps, project folder as working directory, auto-run inside it, saved chats + `/resume`, model/key profiles. The desktop window (`kryptx-gui`) and its egui code are gone. The Windows installer now installs `kryptx.exe`, adds it to PATH and creates a Start-menu entry; Linux/macOS get a `.tar.gz` with `install.sh`.
+- **Android runs everything in Termux**: the APK no longer embeds Python. The engine is started in Termux through RUN_COMMAND; output comes back through a shared folder (`Download/kryptx_out/.run`). The per-run script deletes itself at once because it carries the API key.
+- New `tools/termux-setup.sh` (installs python/curl, enables `allow-external-apps`, checks storage, downloads the `kryptx` helper for the AI's analysis tools). CI publishes it as `kryptx-termux-aarch64` (that job is allowed to fail without blocking the APK).
+- The APK is built with `--features app`; the plain CLI/chat (also inside Termux) is built without it.

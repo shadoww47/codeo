@@ -1,4 +1,4 @@
-; Inno Setup script for the Kryptx desktop app. Built by .github/workflows/build-windows.yml
+; Inno Setup script for Kryptx on Windows (a terminal chat, like Claude Code). Built by .github/workflows/build-windows.yml
 ; iscc /DAppVersion=1.9.7 /DSourceDir=..\target\release installer\kryptx.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -15,7 +15,7 @@ AppPublisher=Kryptx
 AppPublisherURL=https://github.com/shadoww47/kryptx
 DefaultDirName={autopf}\Kryptx
 DefaultGroupName=Kryptx
-UninstallDisplayIcon={app}\kryptx-gui.exe
+UninstallDisplayIcon={app}\kryptx.exe
 OutputBaseFilename=Kryptx-v{#AppVersion}-windows-setup
 OutputDir=..\dist
 Compression=lzma2
@@ -29,23 +29,22 @@ DisableProgramGroupPage=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
-Name: "addpath"; Description: "Add the kryptx command-line tool to PATH"; Flags: unchecked
+Name: "addpath"; Description: "Add kryptx to PATH, so you can type kryptx in any folder (recommended)"
 
 [Files]
-Source: "{#SourceDir}\kryptx-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\kryptx.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\SECURITY.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
-Name: "{group}\Kryptx"; Filename: "{app}\kryptx-gui.exe"
-Name: "{autodesktop}\Kryptx"; Filename: "{app}\kryptx-gui.exe"; Tasks: desktopicon
+Name: "{group}\Kryptx"; Filename: "{app}\kryptx.exe"; WorkingDir: "{userdocs}"
+Name: "{autodesktop}\Kryptx"; Filename: "{app}\kryptx.exe"; WorkingDir: "{userdocs}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addpath; Check: NeedsPath(ExpandConstant('{app}'))
 
 [Run]
-Filename: "{app}\kryptx-gui.exe"; Description: "Launch Kryptx"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\kryptx.exe"; Description: "Open Kryptx"; WorkingDir: "{userdocs}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function NeedsPath(Param: string): Boolean;

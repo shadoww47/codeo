@@ -100,7 +100,7 @@ pub fn import_text(text: &str) -> Result<Vec<Profile>, String> {
 /// Places a models file is looked for.
 pub fn candidates() -> Vec<PathBuf> {
     let mut v = vec![crate::config::export_dir().join("kryptx_models.json"), crate::config::data_dir().join("kryptx_models.json")];
-    if cfg!(target_os = "android") {
+    if crate::config::is_apk() {
         v.push(PathBuf::from("/sdcard/Download/kryptx_models.json"));
         v.push(PathBuf::from("/sdcard/Kryptx/inbox/kryptx_models.json"));
     }

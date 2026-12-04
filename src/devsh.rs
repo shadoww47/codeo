@@ -78,6 +78,23 @@ pub fn install_apk_file(path: &str) -> bool {
     ok(&format!("am start -a android.intent.action.VIEW -t application/vnd.android.package-archive -d {} -f 0x10000000", q(&format!("file://{dest}"))))
 }
 
+/// Same, but hidden (no Termux window): used for the AI engine and scripts. Output goes to files in shared storage.
+pub fn termux_run_bg(cmd: &str) -> bool {
+    ok(&format!(
+        "am startservice -n com.termux/com.termux.app.RunCommandService -a com.termux.RUN_COMMAND --es com.termux.RUN_COMMAND_PATH /data/data/com.termux/files/usr/bin/bash --esa com.termux.RUN_COMMAND_ARGUMENTS -c,{} --ez com.termux.RUN_COMMAND_BACKGROUND true",
+        q(&cmd.replace(',', "\\,"))
+    ))
+}
+
+pub fn termux_installed() -> bool {
+    ok("pm path com.termux")
+}
+
+/// Opens Kryptx's own page in Android settings (to grant "Run commands in Termux environment").
+pub fn open_app_settings(pkg: &str) -> bool {
+    ok(&format!("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{pkg} -f 0x10000000"))
+}
+
 /// Shell-uid notification (works on some devices only).
 pub fn notify(title: &str, text: &str) -> bool {
     ok(&format!("cmd notification post -S bigtext -t {} kryptx {}", q(title), q(text)))

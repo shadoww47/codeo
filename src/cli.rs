@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "1.9.21", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
+#[command(name = "kryptx", version = "1.9.22", about = "Kryptx - AI terminal for Lua deobfuscation and reverse engineering")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -122,7 +122,18 @@ pub enum Cmd {
     Full { file: PathBuf },
     /// APK report: manifest, permissions, DEX findings, native libs, embedded Lua
     Apk { file: PathBuf },
-    /// Chat with the AI agent from a desktop terminal
+    /// Claude Code-style chat in this terminal (the current folder is the project)
+    Chat {
+        /// project folder (default: the current folder)
+        #[arg(short, long)]
+        dir: Option<PathBuf>,
+        /// continue the most recent saved chat
+        #[arg(long)]
+        resume: bool,
+        /// attach a file to the first message
+        file: Option<PathBuf>,
+    },
+    /// Ask the AI agent one question and print the answer (no interactive terminal needed)
     Ai {
         prompt: Vec<String>,
         #[arg(short, long)]
@@ -290,6 +301,10 @@ pub fn run(cli: Cli) -> Result<String, String> {
         Cmd::Hex { file, offset, len } => Ok(binfo::hexdump(&util::read_file(&file)?, offset, len)),
         Cmd::Elf { file } => native::elf_report(&util::read_file(&file)?),
         Cmd::Apk { file } => apk::report(&file),
+        Cmd::Chat { dir, resume, file } => {
+            crate::chat_tui::run(dir, resume, file)?;
+            Ok(String::new())
+        }
         Cmd::Ai { prompt, file } => {
             let files: Vec<PathBuf> = file.into_iter().collect();
             ai_bridge::run_agent(&config::Config::load(), &prompt.join(" "), &files, &config::sandbox_dir().join("session_cli.json"), |c| {

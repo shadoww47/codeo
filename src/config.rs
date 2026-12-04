@@ -151,18 +151,19 @@ impl Default for Config {
     }
 }
 
+/// True only inside the Android app (APK). The command-line tool and chat, also when run inside Termux, are not.
+pub fn is_apk() -> bool {
+    cfg!(all(target_os = "android", feature = "app"))
+}
+
 /// App-private writable directory.
 pub fn data_dir() -> PathBuf {
-    let p = if cfg!(target_os = "android") {
+    let p = if is_apk() {
         PathBuf::from("/data/data/com.kryptx.analyzer/files")
     } else {
+        // PC: per-user settings and chats (Windows: %APPDATA%\Kryptx, elsewhere ~/.kryptx); KRYPTX_HOME overrides
         std::env::var_os("KRYPTX_HOME").map(PathBuf::from).unwrap_or_else(|| {
-            if cfg!(feature = "desktop") {
-                // GUI build: per-user app data (Windows: %APPDATA%\Kryptx)
-                std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Kryptx")).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".kryptx"))).unwrap_or_else(|| PathBuf::from("."))
-            } else {
-                PathBuf::from(".")
-            }
+            std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Kryptx")).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".kryptx"))).unwrap_or_else(|| PathBuf::from("."))
         })
     };
     let _ = std::fs::create_dir_all(&p);
@@ -187,7 +188,12 @@ pub fn export_dir() -> PathBuf {
         let _ = std::fs::create_dir_all(&p);
         return p;
     }
-    let p = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download/kryptx_out") } else { data_dir().join("kryptx_out") };
+    let p = if is_apk() {
+        PathBuf::from("/sdcard/Download/kryptx_out")
+    } else {
+        // PC: next to where you run kryptx, like any command-line tool
+        std::env::current_dir().map(|d| d.join("kryptx_out")).unwrap_or_else(|_| data_dir().join("kryptx_out"))
+    };
     if std::fs::create_dir_all(&p).is_err() {
         let q = data_dir().join("kryptx_out");
         let _ = std::fs::create_dir_all(&q);

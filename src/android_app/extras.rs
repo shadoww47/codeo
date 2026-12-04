@@ -76,6 +76,8 @@ pub struct Extras {
     pub mdl_loaded: bool,
     pub mdl_path: String,
     pub mdl_msg: String,
+    pub tx_msg: String,
+    pub tx_busy: bool,
     pub fl_cache: Option<(PathBuf, std::time::Instant, Result<Vec<crate::tools::Entry>, String>)>,
 }
 
@@ -1065,6 +1067,46 @@ impl KryptxApp {
     }
 
     /// Imports a models file (JSON) and keeps a private copy.
+    /// Settings > Termux: the AI, scripts and shell commands run inside Termux.
+    pub(super) fn termux_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let p = self.pal;
+        ui.add(egui::Label::new(RichText::new("The AI, the scripts it writes and its shell commands run inside Termux (real python3 and a real shell). Do these 3 steps once.").size(12.5).color(p.dim)).wrap());
+        let ready = crate::termux::ready();
+        ui.label(RichText::new(if ready { "● Termux is set up" } else { "○ Not set up yet" }).strong().color(if ready { p.accent } else { p.gold }));
+        ui.add_space(4.0);
+        ui.label("1. Install Termux (from F-Droid or its GitHub releases) and open it once.");
+        ui.horizontal(|ui| {
+            if ui.button("Open Termux").clicked() {
+                crate::android_perm::open_package("com.termux");
+            }
+        });
+        ui.label("2. Copy this command, paste it into Termux and press Enter. It installs python, asks for storage access and allows Kryptx.");
+        let cmd = crate::termux::setup_command(&self.cfg.repo);
+        ui.label(RichText::new(&cmd).monospace().size(11.0).color(p.dim));
+        if ui.add(egui::Button::new("Copy setup command").fill(p.accent)).clicked() {
+            copy(ctx, cmd);
+            self.x.tx_msg = "Copied. Open Termux, long-press and paste, then press Enter.".into();
+        }
+        ui.label("3. Give Kryptx the permission \"Run commands in Termux environment\".");
+        if ui.button("Open Kryptx permissions").clicked() {
+            crate::devsh::open_app_settings("com.kryptx.analyzer");
+        }
+        ui.label(RichText::new("There: Permissions > Additional permissions > Run commands in Termux environment > Allow.").small().color(p.dim));
+        ui.add_space(4.0);
+        if ui.add_enabled(!self.x.tx_busy, egui::Button::new("Test Termux")).clicked() {
+            self.x.tx_busy = true;
+            self.x.tx_msg = "Asking Termux…".into();
+            let (tx, ctx) = (self.tx.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(super::Msg::TermuxTest(crate::termux::ping()));
+                ctx.request_repaint();
+            });
+        }
+        if !self.x.tx_msg.is_empty() {
+            ui.add(egui::Label::new(RichText::new(&self.x.tx_msg).monospace().size(11.5).color(p.cream)).wrap());
+        }
+    }
+
     pub(crate) fn mdl_import(&mut self, path: &Path) {
         self.x.mdl_msg = match std::fs::read_to_string(path) {
             Err(e) => format!("Cannot read {}: {e}", path.display()),

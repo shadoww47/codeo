@@ -48,6 +48,9 @@ def _native(req, stream):
 
 def _cancelled():
     """True when the app's Stop button was pressed (embedded interpreter only)."""
+    cf = os.environ.get("KRYPTX_CANCEL_FILE")  # set when the engine runs inside Termux: the app drops this file
+    if cf and os.path.exists(cf):
+        return True
     try:
         return bool(kryptx_native and kryptx_native.cancelled(""))
     except Exception:
@@ -387,7 +390,7 @@ class Sandbox:
         except OSError:
             return False
 
-    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True, allow_shell=False, export_dir="", fallback_dir=""):
+    def __init__(self, root, allow_install=False, timeout=30, allow_exec=True, allow_shell=False, export_dir="", fallback_dir="", confine=False):
         self.root = os.path.abspath(root)
         self.fallback_dir = os.path.abspath(fallback_dir) if fallback_dir else ""
         self.switched = False
@@ -396,6 +399,7 @@ class Sandbox:
         os.makedirs(self.root, exist_ok=True)
         self.allow_install, self.timeout, self.allow_exec = allow_install, timeout, allow_exec
         self.allow_shell, self.export_dir = allow_shell, export_dir
+        self.confine = confine
         self.downloaded = set()
         self.base = {}
         pk = os.path.join(self.root, "pkgs")  # installed packages are importable from scripts the agent runs
@@ -511,6 +515,44 @@ class Sandbox:
             sys.stdout = old
             os.chdir(cwd)
 
+    def _kx(self, args):
+        exe = os.environ.get("KRYPTX_BIN", "kryptx")
+        if os.path.isabs(exe) and not os.path.exists(exe):
+            return "the kryptx helper tool is not installed in Termux (the user can run the Kryptx setup command again: Settings > Termux). Do the analysis with run_python scripts meanwhile."
+        return self._run([exe] + args)
+
+    _CONFINE_BAD = ("sudo ", " su ", "doas ", "mkfs", "shutdown", "reboot", "| sh", "|sh", "| bash", "|bash", "format c:", "del /s", "rd /s", "rmdir /s")
+
+    def _outside(self, cmd):
+        """Auto-run mode: refuse commands that point outside the project folder.
+        A guard rail against mistakes, not a security sandbox (use /yolo to switch it off)."""
+        low = " %s " % cmd.lower()
+        for bad in self._CONFINE_BAD:
+            if bad in low:
+                return "denied: %r is not allowed in auto-run mode (the user can type /yolo to allow everything)" % bad.strip()
+        try:
+            import shlex
+            toks = shlex.split(cmd, posix=(os.name != "nt"))
+        except Exception:
+            toks = cmd.split()
+        for raw in toks:
+            t = raw.strip("\"';|&()<>")
+            if "=" in t and not t.startswith(("/", "~", ".")):
+                t = t.split("=", 1)[1]
+            if not t or t.startswith("-"):
+                continue
+            if t.startswith(("~", "$HOME", "%")):
+                return "denied: %s is outside the project folder (auto-run stays inside %s; the user can type /yolo to allow everything)" % (t, self.root)
+            norm = t.replace("\\", "/")
+            drive = len(t) > 2 and t[1] == ":" and t[2] in "\\/"
+            if not (norm.startswith("/") or drive or ".." in norm.split("/")):
+                continue
+            p = os.path.abspath(os.path.join(self.root, t))
+            inside = p == self.root or p.startswith(self.root + os.sep)
+            if not inside and not p.startswith(("/dev/null", "/usr/", "/bin/", "/lib/")):
+                return "denied: %s is outside the project folder (auto-run stays inside %s; the user can type /yolo to allow everything)" % (t, self.root)
+        return ""
+
     def _run(self, argv):
         env = dict(os.environ)
         env["PYTHONPATH"] = os.path.join(self.root, "pkgs")
@@ -570,6 +612,10 @@ class Sandbox:
             for bad in (" rm -rf /", " rm -fr /", " mkfs", " dd if=", " reboot ", " su ", " pm uninstall", " pm clear", "/data/data"):
                 if bad in low:
                     return "denied: blocked command pattern %r" % bad.strip()
+            if self.confine:
+                why = self._outside(cmd)
+                if why:
+                    return why
             if kryptx_native is not None and hasattr(kryptx_native, "sh"):
                 return kryptx_native.sh(json.dumps({"cmd": cmd, "cwd": self.root, "secs": secs}))[:8000]
             if subprocess is None:
@@ -607,7 +653,7 @@ class Sandbox:
             if subprocess is None:  # embedded: the Rust host has real Lua inside
                 os.chdir(self.root)
                 return kryptx_native.kryptx(args)[:4000]
-            return self._run([os.environ.get("KRYPTX_BIN", "kryptx")] + args)
+            return self._kx(args)
         if k == "run_python":
             if subprocess is None:
                 return self._inproc(a["name"])
@@ -623,7 +669,7 @@ class Sandbox:
             if subprocess is None:  # embedded: call the Rust engines directly
                 os.chdir(self.root)
                 return kryptx_native.kryptx(args)[:4000]
-            return self._run([os.environ.get("KRYPTX_BIN", "kryptx")] + args)
+            return self._kx(args)
         if k == "install":
             pkg = str(a.get("package", ""))
             if not re.fullmatch(r"[A-Za-z0-9._-]{1,60}", pkg):
@@ -942,6 +988,7 @@ def main(argv=None):
     ap.add_argument("--fallback", default="")
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--yolo", action="store_true")
+    ap.add_argument("--confine", action="store_true", help="auto-run shell commands, but only inside --sandbox (terminal chat default)")
     ap.add_argument("--session", default="", help="JSON file keeping the conversation between runs")
     ap.add_argument("--notes", default="", help="notes file shared with the user (agent 'note' action)")
     ap.add_argument("--skills", default="", help="JSON file with the enabled skills")
@@ -961,7 +1008,7 @@ def main(argv=None):
         if a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
-            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo, export_dir=a.export, fallback_dir=a.fallback_dir), a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None)
+            run_agent(cfg, prompt, Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo), a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None)
         elif a.chat:
             print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:

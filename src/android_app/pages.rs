@@ -1063,9 +1063,9 @@ impl KryptxApp {
             ui.add_space(6.0);
             ui.label(RichText::new("Behaviour").strong().color(p.gold));
             ui.checkbox(&mut self.cfg.thinking, "Thinking - AI shows its reasoning and explains each step");
-            ui.checkbox(&mut self.cfg.yolo, "YOLO - AI may run shell commands, download, install and run scripts without asking");
+            ui.checkbox(&mut self.cfg.yolo, "YOLO - AI may run shell commands in Termux, download, install and run scripts without asking");
             if self.cfg.yolo {
-                ui.label(RichText::new("YOLO is on. The AI works inside its sandbox folder, but shell commands are not a hard security boundary (a few dangerous commands are blocked). Turn it off to disable the shell and installs.").small().color(p.gold));
+                ui.label(RichText::new("YOLO is on. The AI works inside the Kryptx_out/work folder, but Termux shell commands are not a hard security boundary (a few dangerous commands are blocked). Turn it off to disable the shell and installs.").small().color(p.gold));
             }
             ui.checkbox(&mut self.cfg.auto_export, "Save files the AI creates (decrypted scripts, reports) to the output folder when a run ends");
             ui.add(egui::Slider::new(&mut self.cfg.timeout_secs, 20..=300).text("wait time (s)"));
@@ -1078,6 +1078,9 @@ impl KryptxApp {
 
             // --- App lock, notifications, backup ---
             ui.add_space(6.0);
+            egui::CollapsingHeader::new(RichText::new("Termux (needed for the AI)").strong().size(17.0).color(p.accent)).default_open(!crate::termux::ready()).show(ui, |ui| {
+                self.termux_section(ui, ctx);
+            });
             egui::CollapsingHeader::new(RichText::new("Models & keys").strong().size(17.0).color(p.accent)).default_open(false).show(ui, |ui| {
                 self.models_section(ui);
             });

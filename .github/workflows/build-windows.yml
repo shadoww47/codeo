@@ -15,8 +15,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build GUI + CLI (embedded Python, Lua 5.4 runner)
-        run: cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx
+      - name: Build kryptx (terminal chat + tools; embedded Python, Lua 5.4 runner)
+        run: cargo build --release --features embedded-python,lua-runner --bin kryptx
 
       - name: Version
         id: v
@@ -34,7 +34,7 @@ jobs:
 
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path target\release\kryptx-gui.exe, target\release\kryptx.exe, README.md -DestinationPath "dist\Kryptx-v${{ steps.v.outputs.ver }}-windows-portable.zip"
+        run: Compress-Archive -Path target\release\kryptx.exe, README.md -DestinationPath "dist\Kryptx-v${{ steps.v.outputs.ver }}-windows-portable.zip"
 
       - name: SHA-256 sums
         shell: pwsh

@@ -26,7 +26,7 @@ pub fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 /// Public Download folder (or a local folder off-device).
 pub fn download_dir() -> PathBuf {
-    let p = if cfg!(target_os = "android") { PathBuf::from("/sdcard/Download/kryptx_out") } else { config::data_dir().join("download") };
+    let p = if crate::config::is_apk() { PathBuf::from("/sdcard/Download/kryptx_out") } else { config::data_dir().join("download") };
     let _ = std::fs::create_dir_all(&p);
     p
 }

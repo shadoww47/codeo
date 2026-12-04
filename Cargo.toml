@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.9.21"
+version = "1.9.22"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"
@@ -13,17 +13,11 @@ crate-type = ["cdylib", "rlib"]
 name = "kryptx"
 path = "src/main.rs"
 
-# Desktop GUI (Windows/Linux/macOS): cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui
-[[bin]]
-name = "kryptx-gui"
-path = "src/gui_main.rs"
-required-features = ["desktop"]
-
 [features]
 default = []
-desktop = ["dep:eframe", "dep:egui"]
-# Embeds the RustPython interpreter so Android users need no python3 / Termux.
-# Build with: cargo apk build --release --lib --features embedded-python
+# The Android app (egui UI + JNI helpers). APK: cargo apk build --release --lib --features app,lua-runner
+app = ["dep:eframe", "dep:egui", "dep:winit", "dep:android-activity", "dep:android_logger", "dep:log", "dep:jni", "dep:ndk-context"]
+# Embeds the RustPython interpreter (PC builds; the Android app uses Termux instead).
 embedded-python = ["dep:rustpython-vm", "dep:rustpython-stdlib", "dep:rustpython-pylib"]
 # Real Lua 5.4 (vendored C source built by the NDK/cc) for the hooked Lua runner.
 lua-runner = ["dep:mlua"]
@@ -46,22 +40,21 @@ rustpython-pylib = { version = "0.4", optional = true, default-features = false,
 rustpython-stdlib = { version = "0.4", optional = true, default-features = false }
 # HTTPS for update checks / model list, and for the embedded interpreter (RustPython has no usable `ssl`)
 ureq = { version = "2", features = ["tls"] }
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
-eframe = { version = "0.29", optional = true, default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
-egui = { version = "0.29", optional = true }
+# raw-mode keyboard input for the terminal chat (PC, and Termux on Android)
+crossterm = "0.28"
 
 [target.'cfg(target_os = "android")'.dependencies]
 # RustPython "threading" breaks its sqlite module on desktop (E0277 *mut sqlite3), so only Android gets it.
 rustpython-vm = { version = "0.4", optional = true, default-features = false, features = ["compiler", "freeze-stdlib", "threading"] }
-eframe = { version = "0.29", default-features = false, features = ["android-native-activity", "glow", "default_fonts"] }
-egui = "0.29"
-winit = "0.30"
-android-activity = { version = "0.6", features = ["native-activity"] }
-android_logger = "0.14"
-log = "0.4"
-jni = "0.21"
-ndk-context = "0.1"
+# the Android app (build the APK with --features app); the plain CLI/chat for Termux is built without it
+eframe = { version = "0.29", optional = true, default-features = false, features = ["android-native-activity", "glow", "default_fonts"] }
+egui = { version = "0.29", optional = true }
+winit = { version = "0.30", optional = true }
+android-activity = { version = "0.6", optional = true, features = ["native-activity"] }
+android_logger = { version = "0.14", optional = true }
+log = { version = "0.4", optional = true }
+jni = { version = "0.21", optional = true }
+ndk-context = { version = "0.1", optional = true }
 
 [profile.release]
 opt-level = "s"

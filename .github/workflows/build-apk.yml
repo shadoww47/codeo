@@ -54,11 +54,11 @@ jobs:
               -dname "CN=Kryptx, OU=Kryptx, O=Kryptx, C=IN"
           fi
 
-      - name: Build APK (embedded RustPython + Lua 5.4 runner)
+      - name: Build APK (Lua 5.4 runner; the AI engine runs in Termux)
         env:
           CC_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
           AR_aarch64_linux_android: ${{ env.ANDROID_NDK_ROOT }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
-        run: cargo apk build --release --lib --features embedded-python,lua-runner
+        run: cargo apk build --release --lib --features app,lua-runner
 
       - name: Show the signer fingerprint
         run: |
@@ -77,20 +77,32 @@ jobs:
           files: target/release/apk/kryptx.apk
           generate_release_notes: true
 
-  cli:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  # The helper tool the Termux setup command downloads (the AI's Lua/APK/DEX/ELF analysis). Does not block the APK.
+  termux:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --bin kryptx --features lua-runner
+      - name: Build kryptx for Termux (aarch64)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk-bundle}}"
+          TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$TC/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
+          cargo build --release --bin kryptx --target aarch64-linux-android --features lua-runner
+          cp target/aarch64-linux-android/release/kryptx kryptx-termux-aarch64
       - uses: actions/upload-artifact@v4
         with:
-          name: kryptx-cli-${{ matrix.os }}
-          path: |
-            target/release/kryptx
-            target/release/kryptx.exe
-          if-no-files-found: ignore
+          name: kryptx-termux-aarch64
+          path: kryptx-termux-aarch64
+      - name: Attach to the GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: kryptx-termux-aarch64

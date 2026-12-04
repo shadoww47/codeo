@@ -381,6 +381,7 @@ enum Msg {
     Upd(extras::UpdEvt),
     SkillImport(Result<(String, String), String>),
     Models(Result<Vec<String>, String>),
+    TermuxTest(Result<String, String>),
 }
 
 pub struct KryptxApp {
@@ -751,6 +752,13 @@ impl KryptxApp {
                     self.cfg.run_pending = false;
                     self.persist();
                     self.after_run();
+                }
+                Msg::TermuxTest(r) => {
+                    self.x.tx_busy = false;
+                    self.x.tx_msg = match r {
+                        Ok(t) => format!("Termux answered:\n{}", t.trim()),
+                        Err(e) => format!("! {e}"),
+                    };
                 }
                 Msg::Upd(e) => self.on_upd(ctx, e),
                 Msg::SkillImport(r) => self.on_skill_import(r),
@@ -1780,6 +1788,13 @@ impl KryptxApp {
                 ] {
                     if ui.add_sized([ui.available_width(), 44.0], egui::Button::new(RichText::new(title).size(15.0)).fill(p.card).stroke(ol(p)).rounding(Rounding::same(14.0))).clicked() {
                         self.input = prompt.to_string();
+                    }
+                }
+                if !crate::termux::ready() {
+                    ui.add_space(6.0);
+                    ui.add(egui::Label::new(RichText::new("The AI runs inside Termux. Set it up once: ☰ > Settings > Termux.").color(p.gold)).wrap());
+                    if ui.button("Open Termux setup").clicked() {
+                        self.page = Page::Settings;
                     }
                 }
                 ui.add_space(10.0);
