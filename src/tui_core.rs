@@ -1,6 +1,19 @@
 //! Pure logic of the terminal chat (no I/O, std only, unit-tested): list helpers for the settings screen,
 //! single-line editor with history, and ANSI styling of the agent's output lines.
 
+/// Welcome scene: `*` stars, `░` clouds, `█`/`▄`/`▀` the Kryptx logo block. Plain text, 60 columns wide;
+/// the chat colours it per character.
+pub fn welcome_art() -> Vec<&'static str> {
+    vec![
+        "      *                      *                 *    ",
+        "   ░░░░░░░░         *                 ▄▄▄▄▄▄▄▄▄▄▄▄  ",
+        " ░░░░░░░░░░░░░░                       █  {  ▌▌▌  }  █  ",
+        "                  ░░░░░░░    *        ▀▀▀▀▀▀▀▀▀▀▀▀  ",
+        "  *              ░░░░░░░░░░░             ▀▀    ▀▀    ",
+        "            *                    *            *      ",
+    ]
+}
+
 /// Rows of a list that fit on screen, keeping `sel` visible: (first, last+1).
 pub fn window(sel: usize, len: usize, height: usize) -> (usize, usize) {
     let h = height.max(1).min(len);
@@ -220,6 +233,14 @@ pub fn dur(secs: u64) -> String {
 #[cfg(test)]
 mod t {
     use super::*;
+
+    #[test]
+    fn art_is_even_width() {
+        let a = welcome_art();
+        assert!(a.len() >= 5);
+        let w = a[0].chars().count();
+        assert!(a.iter().all(|l| l.chars().count() <= w + 3));
+    }
 
     #[test]
     fn list_window_and_step() {

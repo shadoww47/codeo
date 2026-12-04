@@ -277,3 +277,6 @@ CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "versi
 - **Settings screen**: Ctrl+K (or F2, or `?` on an empty line): model, provider and API key, model profiles, permissions, thinking lines, project folder, chats (new, continue, export), skills, plugins, MCP servers, hooks and memory (incl. trust), file tools, status. Arrow keys and Enter only.
 - **Look**: boxed prompt with a status line (mode, model), steps as `● tool(args)` with `⎿` results.
 - **`kx`**: short command for the same program (Linux/macOS `install.sh` links it; Windows installer and portable zip include `kx.cmd`).
+
+## v1.9.25 - welcome screen (PC chat)
+First start (or while no API key is set) opens a Claude Code-style welcome screen: scene, then a numbered "Select how to connect" list (NVIDIA, Groq, OpenRouter, OpenAI, local model, import profiles file, skip) and a hidden API key prompt. Run it again from Ctrl+K > Welcome screen. All lists accept a number key as well as arrows.

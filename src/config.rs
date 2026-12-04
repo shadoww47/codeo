@@ -50,6 +50,8 @@ pub struct Config {
     pub retries: u32,
     pub fallback_model: String,
     pub thinking: bool,
+    /// terminal chat: the welcome / connect screen has been completed once
+    pub welcomed: bool,
     pub yolo: bool,
     /// terminal chat permissions: "ask" (approve each action), "auto" (run inside the project folder), "yolo"
     pub perm: String,
@@ -125,6 +127,7 @@ impl Default for Config {
             retries: 3,
             fallback_model: String::new(),
             thinking: true,
+            welcomed: false,
             yolo: true,
             perm: "ask".into(),
             auto_try: true,

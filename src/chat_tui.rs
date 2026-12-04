@@ -432,21 +432,31 @@ fn rows() -> usize {
     terminal::size().map(|(_, r)| r as usize).unwrap_or(24)
 }
 
-/// Arrow-key list. Enter picks, Esc/q goes back.
+/// Arrow-key list. Enter or a digit picks, Esc/q goes back.
 fn pick(title: &str, hint: &str, items: &[String], start: usize) -> Option<usize> {
+    let header = format!("{ORANGE}\x1b[1m{}{RST}\r\n\r\n", title.replace('\n', "\r\n"));
+    pick_h(&header, title.lines().count() + 2, hint, items, start)
+}
+
+/// Same, with a ready-made header (ANSI text with \r\n line ends) of `header_rows` rows above the list.
+fn pick_h(header: &str, header_rows: usize, hint: &str, items: &[String], start: usize) -> Option<usize> {
     if items.is_empty() {
         return None;
     }
     let mut sel = start.min(items.len() - 1);
     loop {
-        let (a, b) = core::window(sel, items.len(), rows().saturating_sub(6).max(3));
-        let mut s = format!("\x1b[2J\x1b[H{ORANGE}\x1b[1m{}{RST}\r\n\r\n", title.replace('\n', "\r\n"));
+        let (a, b) = core::window(sel, items.len(), rows().saturating_sub(header_rows + 3).max(3));
+        let mut s = format!("\x1b[2J\x1b[H{header}");
         for i in a..b {
-            let t = crate::util::short(&items[i], cols().saturating_sub(5));
+            let t = crate::util::short(&items[i], cols().saturating_sub(9));
+            let (main, rest) = match t.split_once(" · ") {
+                Some((m, r)) => (m.to_string(), format!(" {DIM}· {r}{RST}")),
+                None => (t.clone(), String::new()),
+            };
             if i == sel {
-                s += &format!("{ORANGE} ❯ {t}{RST}\r\n");
+                s += &format!("{ORANGE} ❯ {}. {main}{RST}{rest}\r\n", i + 1);
             } else {
-                s += &format!("   {t}\r\n");
+                s += &format!("   {DIM}{}.{RST} {main}{rest}\r\n", i + 1);
             }
         }
         s += &format!("\r\n{DIM}{hint}{RST}");
@@ -455,6 +465,7 @@ fn pick(title: &str, hint: &str, items: &[String], start: usize) -> Option<usize
             Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match k.code {
                 KeyCode::Up | KeyCode::Char('k') => sel = core::step(sel, items.len(), false),
                 KeyCode::Down | KeyCode::Char('j') => sel = core::step(sel, items.len(), true),
+                KeyCode::Char(d) if d.is_ascii_digit() && d != '0' && (d as usize - '0' as usize) <= items.len() => return Some(d as usize - '1' as usize),
                 KeyCode::Enter => return Some(sel),
                 KeyCode::Esc | KeyCode::Char('q') => return None,
                 KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => return None,
@@ -851,6 +862,7 @@ fn settings(app: &mut App) -> Option<String> {
             "Hooks & memory        hooks, KRYPTX.md, trust".to_string(),
             "File tools            inspect, deobfuscate, APK, strings…".to_string(),
             "Status                version, runtime, folders".to_string(),
+            "Welcome screen        connect a provider again".to_string(),
             "Back to chat".to_string(),
         ];
         let Some(i) = pick(&format!("Kryptx settings  v{VERSION}"), "Up/Down choose · Enter open · Esc back to chat   (you can also just ask the agent to install skills, plugins or MCP servers)", &items, last) else { break };
@@ -900,6 +912,7 @@ fn settings(app: &mut App) -> Option<String> {
                     config::audit_path().display()
                 ),
             ),
+            11 => welcome(app),
             _ => break,
         }
     }
@@ -908,6 +921,98 @@ fn settings(app: &mut App) -> Option<String> {
         app.header();
     }
     run
+}
+
+
+// ---------------------------------------------------------------- welcome / connect screen
+
+fn colour_art(line: &str) -> String {
+    let mut out = String::new();
+    for c in line.chars() {
+        match c {
+            '*' => out += &format!("\x1b[97m{c}{RST}"),
+            '░' => out += &format!("\x1b[90m{c}{RST}"),
+            '█' | '▄' | '▀' | '▌' | '{' | '}' => out += &format!("{ORANGE}{c}{RST}"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// First-run screen: scene plus "Select how to connect". Shown until completed once.
+fn welcome(app: &mut App) {
+    let width = cols().saturating_sub(2).clamp(20, 64);
+    let dots = "┈".repeat(width);
+    let mut head = format!("{ORANGE}\x1b[1mWelcome to Kryptx{RST} {DIM}v{VERSION}{RST}\r\n{DIM}{dots}{RST}\r\n");
+    for l in core::welcome_art() {
+        head += &format!("{}\r\n", colour_art(l));
+    }
+    head += &format!("{DIM}{dots}{RST}\r\n\r\n");
+    head += "Kryptx is an AI agent for your terminal that works in the folder you start it in.\r\nIt runs on your own API key or a model on this computer.\r\n\r\n\x1b[1mSelect how to connect:\x1b[0m\r\n\r\n";
+    let header_rows = core::welcome_art().len() + 11;
+    let ready = !needs_key(&app.cfg);
+    let mut items: Vec<String> = Vec::new();
+    if ready {
+        items.push(format!("Keep my current setup · {} / {}", app.cfg.provider, crate::util::short(&app.cfg.model, 30)));
+    }
+    let base = items.len();
+    items.extend(
+        [
+            "NVIDIA NIM · API key, free tier available",
+            "Groq · API key, very fast",
+            "OpenRouter · API key, many models",
+            "OpenAI · API key",
+            "Local model · Ollama, LM Studio or llama.cpp, no key",
+            "Import my profiles file · kryptx_models.json with several keys",
+            "Skip for now · set it up later with Ctrl+K",
+        ]
+        .map(String::from),
+    );
+    let Some(i) = pick_h(&head, header_rows, "Up/Down or a number · Enter chooses · Esc skips", &items, 0) else {
+        app.cfg.welcomed = true;
+        app.cfg.save();
+        return;
+    };
+    if ready && i == 0 {
+        app.cfg.welcomed = true;
+        app.cfg.save();
+        return;
+    }
+    let provider = match i - base {
+        0 => Some("nvidia"),
+        1 => Some("groq"),
+        2 => Some("openrouter"),
+        3 => Some("openai"),
+        4 => {
+            let locals: Vec<String> = ["Ollama · http://localhost:11434", "LM Studio · http://localhost:1234", "llama.cpp server · http://localhost:8080"].map(String::from).to_vec();
+            pick("Which local server?", "Enter chooses · Esc back", &locals, 0).map(|j| ["ollama", "lmstudio", "llamacpp"][j])
+        }
+        5 => {
+            if let Some(f) = input_text("Import profiles", "path to your kryptx_models.json (Ctrl+K > Model & provider > Model profiles picks a model afterwards)", "", false).filter(|f| !f.is_empty()) {
+                let path = app.resolve(&f);
+                let msg = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| profiles::import_text(&t)) {
+                    Ok(p) => format!("imported {} profiles. Press Ctrl+K > Model & provider > Model profiles to choose a model.", p.len()),
+                    Err(e) => format!("\x1b[31m✗ {e}{RST}"),
+                };
+                show_text("Import profiles", &msg);
+            }
+            None
+        }
+        _ => None,
+    };
+    if let Some(p) = provider {
+        let (e, m) = config::preset(p);
+        app.cfg.provider = p.to_string();
+        app.cfg.endpoint = e.into();
+        app.cfg.model = m.into();
+        if !["ollama", "lmstudio", "llamacpp"].contains(&p) {
+            if let Some(k) = input_text(&format!("{p} API key"), "paste your key (stored in your Kryptx settings, shown as dots)", "", true).filter(|k| !k.is_empty()) {
+                app.cfg.api_key = k;
+            }
+        }
+    }
+    app.cfg.welcomed = true;
+    app.cfg.save();
 }
 
 // ---------------------------------------------------------------- typed shortcuts and entry
@@ -951,6 +1056,10 @@ pub fn run(dir: Option<PathBuf>, resume: bool, first_file: Option<PathBuf>) -> R
     let _raw = Raw::on()?;
     w("\x1b[2J\x1b[H");
     let _ = crossterm::execute!(io::stdout(), terminal::SetTitle("Kryptx"));
+    if !app.cfg.welcomed || needs_key(&app.cfg) {
+        welcome(&mut app);
+        w("\x1b[2J\x1b[H");
+    }
     app.header();
     if let Some(f) = first_file {
         let p = app.resolve(&f.display().to_string());
