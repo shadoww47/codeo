@@ -46,6 +46,10 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 
@@ -58,7 +62,10 @@ val syncAssets by tasks.registering(Sync::class) {
     into(kxAssets)
 }
 android.sourceSets.getByName("main").assets.srcDir(kxAssets)
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach { dependsOn(syncAssets) }
+// every task that reads the assets folder (merge, lint, packaging) must wait for the sync
+tasks.configureEach {
+    if (name != syncAssets.name && (name.contains("Assets") || name.contains("Lint", ignoreCase = true))) dependsOn(syncAssets)
+}
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")

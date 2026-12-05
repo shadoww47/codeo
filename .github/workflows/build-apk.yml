@@ -29,9 +29,10 @@ jobs:
           sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build the web UI (shared with the desktop app; shown inside the app for previews)
+        working-directory: web
         run: |
-          npm --prefix web install --no-audit --no-fund
-          npm --prefix web run build
+          npm install --no-audit --no-fund
+          npm run build
 
       - uses: gradle/actions/setup-gradle@v4
         with:

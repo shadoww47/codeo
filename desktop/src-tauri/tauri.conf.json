@@ -4,8 +4,8 @@
   "version": "2.0.0",
   "identifier": "com.kryptx.desktop",
   "build": {
-    "beforeBuildCommand": "npm --prefix ../web install --no-audit --no-fund && npm --prefix ../web run build",
-    "beforeDevCommand": "npm --prefix ../web run dev",
+    "beforeBuildCommand": "cd ../web && npm install --no-audit --no-fund && npm run build",
+    "beforeDevCommand": "cd ../web && npm run dev",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../../web/dist"
   },
