@@ -299,3 +299,7 @@ The engine is unchanged (Rust analysis tools + the Python agent, skills, plugins
 **PC app**: chat with the same permission prompts, settings (model, key, permissions, skills, plugins, MCP servers, hooks, memory), preview tab, saved chats, welcome screen. Paste works normally because it is a real text box. Installers (.msi / setup.exe, .deb / .AppImage, .dmg) come from the `build-tauri.yml` workflow and are attached to the release next to the terminal builds. Run it on a folder: `kryptx-desktop <folder>`.
 
 Developing: `npm --prefix web install && npm --prefix web run dev` shows the UI in a browser with a mock engine.
+
+## v2.1.0 — Claude-style design everywhere
+
+Android, desktop and the shared web UI now share one look: warm paper-and-terracotta colours (with a dark theme), serif headings and answers (Lora, bundled), a side menu with recent chats, a rounded message card with a round send button, right-aligned user bubbles, plain-text answers, and tidy cards for tool steps and permission prompts. Fonts are bundled so the app looks the same on every phone.

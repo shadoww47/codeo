@@ -105,26 +105,19 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
 
   const cyclePerm = async () => onState(await bridge.set("perm", NEXT[state.perm]));
   const attach = async () => setFiles([...files, ...(await bridge.pickFiles())]);
-  const newChat = async () => {
-    await bridge.newChat();
-    folder.current = new Folder();
-    buf.current = "";
-    setItems([]);
-  };
 
   return (
     <div className="chat">
       <div className="scroll">
         {items.length === 0 && (
           <div className="empty">
-            <div className="mark">{"{ ||| }"}</div>
-            <p>Tell Kryptx what to do in <code>{state.dir}</code>.</p>
-            <p className="dim">It asks before it runs a command, writes a file or installs something.</p>
+            <div className="mark">✻</div>
+            <h1>How can I help you today?</h1>
+            <p className="dim">Working in <code>{state.dir}</code>. I ask before I run a command, write a file or install something.</p>
           </div>
         )}
         {items.map((it) => (
           <div key={it.id} className={`it ${it.kind}`}>
-            {it.kind === "user" && <span className="prompt">❯</span>}
             {it.kind === "step" && <span className="dot">●</span>}
             {it.kind === "error" && <span className="x">✗</span>}
             {it.kind === "ok" && <span className="check">✔</span>}
@@ -155,30 +148,31 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
         </div>
       )}
       <div className="composer">
-        <textarea
-          value={text}
-          rows={2}
-          placeholder="What should Kryptx do?"
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div className="composer-row">
-          <button onClick={() => void attach()} title="Attach files">＋ File</button>
-          <button onClick={() => void newChat()}>New chat</button>
-          <span className="spacer" />
-          {running ? <button className="danger" onClick={() => void bridge.cancel()}>Stop</button> : <button className="primary" disabled={!text.trim()} onClick={() => void send()}>Send</button>}
+        <div className="card">
+          <textarea
+            value={text}
+            rows={2}
+            placeholder="What should Kryptx do?"
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="card-row">
+            <button className="round ghost" onClick={() => void attach()} title="Attach files" aria-label="Attach files">+</button>
+            <button className="pill" onClick={() => void cyclePerm()} title="Click to change">» {PERM_LABEL[state.perm]}</button>
+            <span className="spacer" />
+            <button className="pill" onClick={openSettings}>{state.model}</button>
+            {running ? (
+              <button className="round dark" onClick={() => void bridge.cancel()} title="Stop (Esc)" aria-label="Stop">■</button>
+            ) : (
+              <button className="round send" disabled={!text.trim()} onClick={() => void send()} aria-label="Send">↑</button>
+            )}
+          </div>
         </div>
-      </div>
-      <div className="status">
-        <button className="link" onClick={() => void cyclePerm()} title="Click to change">⏵⏵ {PERM_LABEL[state.perm]}</button>
-        <span className="dim"> · {state.model}</span>
-        <span className="spacer" />
-        <button className="link" onClick={openSettings}>Settings</button>
       </div>
     </div>
   );

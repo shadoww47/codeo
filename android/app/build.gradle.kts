@@ -6,7 +6,7 @@ plugins {
 
 // CI passes these; local builds fall back to defaults.
 // versionCode must beat every APK ever published under this package (the old Rust app used a smaller number).
-val kxVersionName = System.getenv("KRYPTX_VERSION_NAME") ?: "2.0.0"
+val kxVersionName = System.getenv("KRYPTX_VERSION_NAME") ?: "2.1.0"
 val kxVersionCode = System.getenv("KRYPTX_VERSION_CODE")?.toIntOrNull() ?: 2_000_001
 val kxKeystore = System.getenv("KRYPTX_KEYSTORE")
 
