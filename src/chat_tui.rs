@@ -184,6 +184,40 @@ impl App {
     }
 }
 
+/// Text from the system clipboard (Ctrl+V / Shift+Insert). Windows consoles do not send pasted text as one
+/// event, so the chat reads the clipboard itself with the tools every system has.
+fn clipboard() -> Option<String> {
+    use std::process::{Command, Stdio};
+    let run = |prog: &str, args: &[&str]| -> Option<String> {
+        let mut c = Command::new(prog);
+        c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000); // no console window
+        }
+        let o = c.output().ok()?;
+        if !o.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let t = if cfg!(windows) {
+        run("powershell", &["-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"])
+    } else if cfg!(target_os = "macos") {
+        run("pbpaste", &[])
+    } else {
+        run("wl-paste", &["--no-newline"]).or_else(|| run("xclip", &["-selection", "clipboard", "-o"])).or_else(|| run("xsel", &["--clipboard", "--output"]))
+    }?;
+    let t = t.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let t = t.trim_end_matches('\n').to_string();
+    if t.is_empty() { None } else { Some(t) }
+}
+
+fn is_paste_key(k: &event::KeyEvent) -> bool {
+    (k.code == KeyCode::Char('v') && k.modifiers.contains(KeyModifiers::CONTROL)) || (k.code == KeyCode::Insert && k.modifiers.contains(KeyModifiers::SHIFT))
+}
+
 // ---------------------------------------------------------------- prompt (boxed, like Claude Code)
 
 fn draw_prompt(ed: &Editor, status: &str, first: bool) {
@@ -223,6 +257,15 @@ fn read_line(ed: &mut Editor, armed: &mut Option<Instant>, status: &str, keep: b
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
                 let newline_mod = k.modifiers.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
+                // pasted text arrives as fast key events on Windows: an Enter followed at once by more input is part of the paste
+                let in_burst = k.code == KeyCode::Enter && event::poll(Duration::from_millis(8)).unwrap_or(false);
+                if is_paste_key(&k) {
+                    if let Some(t) = clipboard() {
+                        ed.insert_str(&t);
+                    }
+                    draw_prompt(ed, status, false);
+                    continue;
+                }
                 match k.code {
                     KeyCode::Char('c') if ctrl => {
                         if !ed.buf.is_empty() {
@@ -250,7 +293,7 @@ fn read_line(ed: &mut Editor, armed: &mut Option<Instant>, status: &str, keep: b
                     KeyCode::Char('?') if ed.buf.is_empty() => return Got::Settings,
                     KeyCode::Char(c) if !ctrl && !k.modifiers.contains(KeyModifiers::ALT) => ed.insert(c),
                     KeyCode::Enter => {
-                        if newline_mod {
+                        if newline_mod || in_burst {
                             ed.insert('\n');
                         } else if ed.buf.last() == Some(&'\\') {
                             ed.buf.pop();
@@ -490,6 +533,12 @@ fn input_text(title: &str, hint: &str, initial: &str, secret: bool) -> Option<St
             Ok(Event::Paste(s)) => ed.insert_str(s.lines().next().unwrap_or("")),
             Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => {
                 let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+                if is_paste_key(&k) {
+                    if let Some(t) = clipboard() {
+                        ed.insert_str(t.lines().next().unwrap_or("").trim());
+                    }
+                    continue;
+                }
                 match k.code {
                     KeyCode::Enter => return Some(ed.text().trim().to_string()),
                     KeyCode::Esc => return None,

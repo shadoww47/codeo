@@ -1,0 +1,76 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// CI passes these; local builds fall back to defaults.
+// versionCode must beat every APK ever published under this package (the old Rust app used a smaller number).
+val kxVersionName = System.getenv("KRYPTX_VERSION_NAME") ?: "2.0.0"
+val kxVersionCode = System.getenv("KRYPTX_VERSION_CODE")?.toIntOrNull() ?: 2_000_001
+val kxKeystore = System.getenv("KRYPTX_KEYSTORE")
+
+android {
+    namespace = "com.kryptx.analyzer"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "com.kryptx.analyzer"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = kxVersionCode
+        versionName = kxVersionName
+    }
+
+    signingConfigs {
+        if (kxKeystore != null) {
+            create("release") {
+                storeFile = file(kxKeystore)
+                storePassword = System.getenv("KRYPTX_KEYSTORE_PASSWORD")
+                keyAlias = "kryptx"
+                keyPassword = System.getenv("KRYPTX_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (kxKeystore != null) signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+}
+
+// The AI engine (Python), the built-in skills and the React web UI are shared with the other builds.
+val kxAssets = layout.buildDirectory.dir("generated/kxassets")
+val syncAssets by tasks.registering(Sync::class) {
+    from("../../ai/ai_engine.py")
+    from("../../skills") { into("skills") }
+    from("../../web/dist") { into("web") }
+    into(kxAssets)
+}
+android.sourceSets.getByName("main").assets.srcDir(kxAssets)
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach { dependsOn(syncAssets) }
+
+dependencies {
+    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    implementation(composeBom)
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.5")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.webkit:webkit:1.11.0")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+}

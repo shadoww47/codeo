@@ -1,6 +1,6 @@
 [package]
 name = "kryptx"
-version = "1.9.25"
+version = "2.0.0"
 edition = "2021"
 description = "Kryptx - Pure Rust Lua decrypt/deobfuscation lab with an embedded Python AI engine"
 license = "MIT"

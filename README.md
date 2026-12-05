@@ -280,3 +280,22 @@ CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "versi
 
 ## v1.9.25 - welcome screen (PC chat)
 First start (or while no API key is set) opens a Claude Code-style welcome screen: scene, then a numbered "Select how to connect" list (NVIDIA, Groq, OpenRouter, OpenAI, local model, import profiles file, skip) and a hidden API key prompt. Run it again from Ctrl+K > Welcome screen. All lists accept a number key as well as arrows.
+
+## v1.9.26 - paste works on Windows
+Ctrl+V and Shift+Insert paste from the clipboard in the chat and in every input box (API key, paths, URLs). Right-click paste in Windows Terminal also works: an Enter that arrives together with more text is treated as part of the paste, so a multi-line paste no longer sends half-written messages.
+
+## v2.0.0 - new apps: Kotlin + Compose (Android), React + TypeScript + Tauri (PC)
+The engine is unchanged (Rust analysis tools + the Python agent, skills, plugins, MCP, hooks, memory). What changed is the app around it:
+
+| Part | Technology | Folder |
+|------|-----------|--------|
+| Android app | Kotlin + Jetpack Compose, a little Java (file sharing), engine runs in Termux | `android/` |
+| PC app (Windows, Linux, macOS) | Tauri window with a React + TypeScript UI, Rust engine behind it | `desktop/`, `web/` |
+| Web views | the same React UI renders previews and agent-made pages (also inside the Android app via WebView) | `web/` |
+| Terminal chat | unchanged (`kryptx`, `kx`) | `src/chat_tui.rs` |
+
+**Android** (package `com.kryptx.analyzer`, same signing key, so it updates over the old app once the keystore secrets are set): chat with per-action permission prompts, voice dictation, file upload (and Share to Kryptx / Open with Kryptx), a Preview tab (React web view), settings with a Termux check and setup command, saved chats. Build: `gradle -p android assembleRelease` after `npm --prefix web run build`; CI does both. Skills, plugins and MCP servers stay desktop-only for now.
+
+**PC app**: chat with the same permission prompts, settings (model, key, permissions, skills, plugins, MCP servers, hooks, memory), preview tab, saved chats, welcome screen. Paste works normally because it is a real text box. Installers (.msi / setup.exe, .deb / .AppImage, .dmg) come from the `build-tauri.yml` workflow and are attached to the release next to the terminal builds. Run it on a folder: `kryptx-desktop <folder>`.
+
+Developing: `npm --prefix web install && npm --prefix web run dev` shows the UI in a browser with a mock engine.
