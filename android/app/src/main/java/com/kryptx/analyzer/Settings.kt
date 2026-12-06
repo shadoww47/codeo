@@ -34,6 +34,15 @@ enum class Perm(val id: String, val label: String) {
     }
 }
 
+/** The four ways to use the app. */
+enum class Mode(val id: String, val label: String) {
+    CHAT("chat", "Chat"), CODE("code", "Code"), TERMINAL("terminal", "Terminal"), BUILD("build", "Build");
+
+    companion object {
+        fun of(id: String?): Mode = entries.firstOrNull { it.id == id } ?: CHAT
+    }
+}
+
 class Settings(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("kryptx", Context.MODE_PRIVATE)
 
@@ -46,9 +55,42 @@ class Settings(context: Context) {
     var model: String
         get() = p.getString("model", null) ?: Providers.preset(provider).second
         set(v) = p.edit().putString("model", v).apply()
+    /** Stored encrypted with the Android Keystore; an older plain value is encrypted the first time it is read. */
     var apiKey: String
-        get() = p.getString("apiKey", "") ?: ""
-        set(v) = p.edit().putString("apiKey", v).apply()
+        get() {
+            val raw = p.getString("apiKey", "") ?: ""
+            if (raw.isNotEmpty() && !Crypto.isEncrypted(raw)) p.edit().putString("apiKey", Crypto.enc(raw)).apply()
+            return Crypto.dec(raw)
+        }
+        set(v) = p.edit().putString("apiKey", if (v.isEmpty()) "" else Crypto.enc(v)).apply()
+    var lockMode: String
+        get() = p.getString("lockMode", "off") ?: "off"
+        set(v) = p.edit().putString("lockMode", v).apply()
+    /** Seconds in the background before the app locks again (0 = at once). */
+    var lockAfter: Int
+        get() = p.getInt("lockAfter", 60)
+        set(v) = p.edit().putInt("lockAfter", v).apply()
+    var pinHash: String
+        get() = p.getString("pinHash", "") ?: ""
+        set(v) = p.edit().putString("pinHash", v).apply()
+    var pinSalt: String
+        get() = p.getString("pinSalt", "") ?: ""
+        set(v) = p.edit().putString("pinSalt", v).apply()
+    var secure: Boolean
+        get() = p.getBoolean("secure", false)
+        set(v) = p.edit().putBoolean("secure", v).apply()
+    var privacy: Boolean
+        get() = p.getBoolean("privacy", false)
+        set(v) = p.edit().putBoolean("privacy", v).apply()
+    var confirmFiles: Boolean
+        get() = p.getBoolean("confirmFiles", true)
+        set(v) = p.edit().putBoolean("confirmFiles", v).apply()
+    var scanSecrets: Boolean
+        get() = p.getBoolean("scanSecrets", true)
+        set(v) = p.edit().putBoolean("scanSecrets", v).apply()
+    var sigHash: String
+        get() = p.getString("sigHash", "") ?: ""
+        set(v) = p.edit().putString("sigHash", v).apply()
     var perm: Perm
         get() = Perm.of(p.getString("perm", "ask"))
         set(v) = p.edit().putString("perm", v.id).apply()
@@ -61,6 +103,35 @@ class Settings(context: Context) {
     var maxSteps: Int
         get() = p.getInt("maxSteps", 20)
         set(v) = p.edit().putInt("maxSteps", v.coerceIn(4, 60)).apply()
+
+    var theme: String
+        get() = p.getString("theme", "system") ?: "system"
+        set(v) = p.edit().putString("theme", v).apply()
+    var accent: String
+        get() = p.getString("accent", "Terracotta") ?: "Terracotta"
+        set(v) = p.edit().putString("accent", v).apply()
+    var fontScale: Float
+        get() = p.getFloat("fontScale", 1f)
+        set(v) = p.edit().putFloat("fontScale", v).apply()
+    var speak: Boolean
+        get() = p.getBoolean("speak", false)
+        set(v) = p.edit().putBoolean("speak", v).apply()
+    var notify: Boolean
+        get() = p.getBoolean("notify", false)
+        set(v) = p.edit().putBoolean("notify", v).apply()
+    var mode: Mode
+        get() = Mode.of(p.getString("mode", "chat"))
+        set(v) = p.edit().putString("mode", v.id).apply()
+    /** Selected project folder for Code, Terminal and Build (absolute path, empty = none). */
+    var project: String
+        get() = p.getString("project", "") ?: ""
+        set(v) = p.edit().putString("project", v).apply()
+    var recentProjects: List<String>
+        get() = (p.getString("recents", "") ?: "").split("\n").filter { it.isNotBlank() }
+        set(v) = p.edit().putString("recents", v.take(12).joinToString("\n")).apply()
+    var favModels: Set<String>
+        get() = (p.getString("favs", "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
+        set(v) = p.edit().putString("favs", v.joinToString("\n")).apply()
 
     /** Picking a provider also sets its endpoint and default model. */
     fun chooseProvider(name: String) {

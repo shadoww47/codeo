@@ -60,11 +60,32 @@ function Extensions({ bridge }: { bridge: Bridge }) {
   );
 }
 
+function currentTheme(): "system" | "light" | "dark" {
+  try {
+    const v = localStorage.getItem("codeo-theme");
+    return v === "light" || v === "dark" ? v : "system";
+  } catch {
+    return "system";
+  }
+}
+
+export function applyTheme(v: "system" | "light" | "dark", set?: (v: "system" | "light" | "dark") => void): void {
+  try {
+    localStorage.setItem("codeo-theme", v);
+  } catch {
+    /* storage can be blocked */
+  }
+  if (v === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", v);
+  set?.(v);
+}
+
 export function Settings({ bridge, state, onState, onResume }: { bridge: Bridge; state: State; onState: (s: State) => void; onResume: (id: string) => void }) {
   const [chats, setChats] = useState<ChatMeta[]>([]);
   const [key, setKey] = useState("");
   const [model, setModel] = useState(state.model);
   const [dir, setDir] = useState(state.dir);
+  const [theme, setTheme] = useState(currentTheme());
   const set = async (k: string, v: string) => onState(await bridge.set(k, v));
   useEffect(() => void bridge.chats().then(setChats), [bridge]);
 
@@ -108,6 +129,16 @@ export function Settings({ bridge, state, onState, onResume }: { bridge: Bridge;
           </Field>
         )}
       </section>
+      <section>
+        <h3>Appearance</h3>
+        <div className="themes">
+          {(["system", "light", "dark"] as const).map((v) => (
+            <button key={v} className={theme === v ? "on" : ""} onClick={() => applyTheme(v, setTheme)}>
+              {v[0].toUpperCase() + v.slice(1)}
+            </button>
+          ))}
+        </div>
+      </section>
       <Extensions bridge={bridge} />
       <section>
         <h3>Saved chats</h3>
@@ -121,7 +152,7 @@ export function Settings({ bridge, state, onState, onResume }: { bridge: Bridge;
       <section>
         <h3>About</h3>
         <p className="dim">
-          Kryptx {state.version} · {state.runtime} · {state.provider}
+          Codeo {state.version} · {state.runtime} · {state.provider}
         </p>
       </section>
     </div>

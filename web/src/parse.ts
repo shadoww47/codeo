@@ -6,12 +6,13 @@ export interface Item {
   id: number;
   kind: Kind;
   text: string;
+  lang?: string;
 }
 
 let nextId = 1;
 
-export function item(kind: Kind, text: string): Item {
-  return { id: nextId++, kind, text };
+export function item(kind: Kind, text: string, lang?: string): Item {
+  return { id: nextId++, kind, text, lang };
 }
 
 export function classify(line: string): Kind {
@@ -59,7 +60,7 @@ export class Folder {
         this.inCode = false;
       } else {
         this.inCode = true;
-        this.items.push(item("code", ""));
+        this.items.push(item("code", "", line.trim().replace(/^```/, "").trim().split(/\s+/)[0]?.toLowerCase() ?? ""));
       }
       return;
     }

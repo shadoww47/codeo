@@ -336,6 +336,38 @@ local ok, e = pcall(fn)
 print("[hook] finished: " .. tostring(ok) .. " " .. tostring(e) .. " ; layers dumped: " .. n)
 """
 
+CHAT_SYSTEM = ("You are Codeo, a helpful, honest and clear AI assistant for everyday questions, writing, learning and "
+               "programming in any language. Answer directly. Use fenced code blocks with the language name for code. "
+               "You cannot run commands in this mode; if the user wants code run, built or tested, tell them to switch to Code mode.")
+CODE_ROLE = ("You are Codeo, a coding agent for ANY programming language (Python, JavaScript/TypeScript, Kotlin, Java, C, C++, Rust, Go, "
+             "Lua, shell, SQL, web and more). The sandbox folder is the user's project. Read the existing files first, make small focused "
+             "changes, then run, build and test the code and fix what fails. Install missing compilers or runtimes with pkg in the shell "
+             "(Termux). Reply to the user in the language they write in.")
+ROLE = [""]
+
+
+def run_talk(cfg, prompt, files, session):
+    """Chat mode: one streamed reply, no tools. The conversation is kept in the session file."""
+    hist = []
+    if session:
+        try:
+            with open(session) as f:
+                hist = json.load(f)
+        except (OSError, ValueError):
+            hist = []
+    cfg.history = hist if isinstance(hist, list) else []
+    full = prompt
+    if files:
+        full = file_context(files) + "\n\n" + prompt
+    ask_stream(cfg, full, system=CHAT_SYSTEM, keep=True)
+    if session:
+        try:
+            with open(session, "w") as f:
+                json.dump(cfg.history[-60:], f)
+        except OSError:
+            pass
+
+
 # --------------------------------------------------------------- agent sandbox
 AGENT_SYSTEM = SYSTEM + """
 
@@ -371,6 +403,27 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 Format the final answer in Markdown (short headings, bullets, fenced code blocks).
 Rules: be efficient, prefer built-in engines, then lua_hook for VM loaders, then web_search + your own script.
 Write big outputs to files; never print huge data. Always finish with a final answer."""
+
+CODE_AGENT_SYSTEM = """You are Codeo, a coding agent (like Claude Code) working in the user's project folder (the sandbox).
+You help with any programming language: write, read, run, build, test and fix code.
+Each turn reply with EXACTLY ONE JSON object and nothing else:
+{"action":"list_files"}  {"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}
+{"action":"grep","name":"x.py","pattern":"TODO|fixme"}
+{"action":"run_python","name":"x.py"}                    run a Python script you wrote (inside the sandbox)
+{"action":"sh","cmd":"cargo test; ls -la","secs":60}   run a shell command inside the project folder (build, test, git, compilers). Tools you download into bin/ are on PATH
+   On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL
+{"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/)
+{"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
+{"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"export","name":"x.zip"}                       copy a result to the user's output folder. Files you create or change are also exported automatically at the end
+{"action":"skill","name":"..."}                          load a playbook listed under "Skills" and follow it; do this first when one matches the task
+{"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
+{"action":"note","text":"one fact worth remembering"}      save a finding (decision, TODO) to the user's notes for this chat
+{"action":"final","answer":"short summary for the user, name any files you changed"}
+Format the final answer in Markdown (short headings, bullets, fenced code blocks).
+Rules: read before you edit, make small focused changes, run the tests or the program to check your work, install missing tools instead of giving up,
+write big outputs to files and never print huge data. Always finish with a final answer."""
+
 
 KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex", "secrets", "manifest", "lstrings", "full", "clean", "html"}
 
@@ -1095,7 +1148,7 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
     if getattr(sandbox, "switched", False):
         log.write("! sandbox is not accessible - using %s instead\n" % sandbox.root)
     sandbox.mark()
-    system = AGENT_SYSTEM
+    system = (ROLE[0] + "\n\n" + CODE_AGENT_SYSTEM) if ROLE[0] else AGENT_SYSTEM
     if cfg.thinking:
         system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
     if cfg.yolo:
@@ -1263,6 +1316,8 @@ def main(argv=None):
     ap.add_argument("-f", "--file", action="append", default=[])
     ap.add_argument("--stream", action="store_true")
     ap.add_argument("--chat", action="store_true")
+    ap.add_argument("--talk", action="store_true", help="one streamed reply without tools (app chat mode); history in --session")
+    ap.add_argument("--role", default="", choices=["", "code"], help="agent role: code = general coding agent")
     ap.add_argument("--agent", action="store_true")
     ap.add_argument("--sandbox", default=os.environ.get("KRYPTX_SANDBOX", "kryptx_sandbox"))
     ap.add_argument("--allow-install", action="store_true")
@@ -1292,8 +1347,14 @@ def main(argv=None):
         sys.exit("No API key: pass -k, set %s, or save it in Kryptx → AI tab." % PRESETS[a.provider][2])
     prompt = " ".join(a.prompt)
     ctx = file_context(a.file) if a.file else ""
+    if a.role == "code":
+        ROLE[0] = CODE_ROLE
     try:
-        if a.agent:
+        if a.talk:
+            if not prompt:
+                sys.exit("talk needs a message")
+            run_talk(cfg, prompt, a.file, a.session or None)
+        elif a.agent:
             if not prompt:
                 sys.exit("agent needs a task")
             sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)

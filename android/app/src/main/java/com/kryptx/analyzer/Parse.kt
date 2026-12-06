@@ -2,10 +2,10 @@ package com.kryptx.analyzer
 
 enum class Kind { USER, TEXT, STEP, RESULT, ERROR, THOUGHT, CODE, OK }
 
-data class Item(val id: Long, val kind: Kind, val text: String)
+data class Item(val id: Long, val kind: Kind, val text: String, val lang: String = "")
 
 private var counter = 1L
-fun newItem(kind: Kind, text: String) = Item(counter++, kind, text)
+fun newItem(kind: Kind, text: String, lang: String = "") = Item(counter++, kind, text, lang)
 
 /** Engine line grammar (same as the terminal and web UIs). */
 fun classify(line: String): Kind = when {
@@ -44,7 +44,7 @@ class Folder {
                 inCode = false
             } else {
                 inCode = true
-                items.add(newItem(Kind.CODE, ""))
+                items.add(newItem(Kind.CODE, "", line.trim().removePrefix("```").trim().substringBefore(' ').lowercase()))
             }
             return
         }

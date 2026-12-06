@@ -58,7 +58,7 @@ jobs:
           B=desktop/src-tauri/target/release/bundle
           find "$B" -type f \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.rpm' -o -name '*.dmg' \) | while read f; do
             ext="${f##*.}"
-            cp "$f" "dist/Kryptx-desktop-v${V}-${{ matrix.name }}.${ext}"
+            cp "$f" "dist/Codeo-desktop-v${V}-${{ matrix.name }}.${ext}"
           done
           ls -la dist
 

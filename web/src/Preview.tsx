@@ -29,7 +29,7 @@ export function Preview({ bridge, bare }: { bridge: Bridge; bare?: boolean }) {
         <span className="spacer" />
         <button onClick={() => void load()} disabled={busy}>{busy ? "…" : "Refresh"}</button>
       </div>
-      {html.trim() ? <iframe title="preview" sandbox="allow-scripts" srcDoc={html} /> : <div className="empty"><p>No page yet.</p><p className="dim">Ask Kryptx to make a report or a small page; it appears here.</p></div>}
+      {html.trim() ? <iframe title="preview" sandbox="allow-scripts" srcDoc={html} /> : <div className="empty"><p>No page yet.</p><p className="dim">Ask Codeo to build a web page or a small app; it appears here.</p></div>}
     </div>
   );
 }

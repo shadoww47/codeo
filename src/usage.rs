@@ -51,11 +51,6 @@ pub fn today() -> String {
     day_key(now, tz_offset())
 }
 
-#[cfg(all(target_os = "android", feature = "app"))]
-fn tz_offset() -> i64 {
-    crate::android_perm::tz_offset_secs()
-}
-#[cfg(not(all(target_os = "android", feature = "app")))]
 fn tz_offset() -> i64 {
     0
 }

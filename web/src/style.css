@@ -16,16 +16,14 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #262624;
-    --panel: #3a3936;
-    --card: #30302e;
-    --line: #4a4843;
-    --text: #faf9f5;
-    --dim: #a6a39a;
-    --code: #f0a283;
+  :root:not([data-theme="light"]) {
+    --bg: #262624; --panel: #3a3936; --card: #30302e; --line: #4a4843; --text: #faf9f5; --dim: #a6a39a; --code: #f0a283;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #262624; --panel: #3a3936; --card: #30302e; --line: #4a4843; --text: #faf9f5; --dim: #a6a39a; --code: #f0a283;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
@@ -152,3 +150,13 @@ main { flex: 1; min-height: 0; position: relative; }
   .side-open .side { transform: none; }
   .side-open .scrim { display: block; position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .35); }
 }
+
+/* code blocks */
+.codewrap { width: 100%; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); margin: 6px 0; }
+.codehead { display: flex; align-items: center; justify-content: space-between; background: var(--panel); padding: 2px 6px 2px 14px; font-size: 12px; color: var(--dim); }
+.codewrap .codeblock { border: none; border-radius: 0; background: none; overflow-x: auto; white-space: pre; }
+.t-kw { color: #b4492a; font-weight: 600; } .t-str { color: #2f7d4f; } .t-num { color: #9a6a00; } .t-com { color: var(--dim); font-style: italic; } .t-fn { color: #2b63a8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .t-kw { color: #e0907a; } :root:not([data-theme="light"]) .t-str { color: #9ccb8b; } :root:not([data-theme="light"]) .t-num { color: #e6b867; } :root:not([data-theme="light"]) .t-fn { color: #8bb8e8; } }
+:root[data-theme="dark"] .t-kw { color: #e0907a; } :root[data-theme="dark"] .t-str { color: #9ccb8b; } :root[data-theme="dark"] .t-num { color: #e6b867; } :root[data-theme="dark"] .t-fn { color: #8bb8e8; }
+.themes { display: flex; gap: 8px; }
+.themes button.on { background: var(--accent); border-color: var(--accent); color: #fff; }

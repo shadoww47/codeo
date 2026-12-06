@@ -72,7 +72,7 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path, pr
         (None, "out") => config::work_dir(),
         _ => config::sandbox_dir(),
     };
-    a.extend(["--agent".into(), "--sandbox".into(), sandbox.display().to_string(), "--session".into(), session.display().to_string()]);
+    a.extend(["--agent".into(), "--role".into(), "code".into(), "--sandbox".into(), sandbox.display().to_string(), "--session".into(), session.display().to_string()]);
     if proj.is_none() && cfg.workspace != "private" {
         a.extend(["--fallback-dir".into(), config::work_dir().display().to_string()]);
     }

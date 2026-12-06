@@ -23,8 +23,8 @@ class Engine(private val ctx: Context) {
         const val REPO = "shadoww47/kryptx"
         const val SETUP_COMMAND = "KRYPTX_REPO=$REPO curl -fsSL https://raw.githubusercontent.com/$REPO/main/tools/termux-setup.sh | bash"
 
-        private const val NOT_INSTALLED = "Termux is not installed. Install Termux from F-Droid or its GitHub releases (not the old Play Store version), then open Settings > Termux in Kryptx."
-        private const val NOT_ALLOWED = "Android would not hand the job to Termux. In Settings > Termux: (1) run the setup command once in Termux, (2) give Kryptx the permission \"Run commands in Termux environment\" (Android Settings > Apps > Kryptx > Permissions > Additional permissions), then tap Test."
+        const val NOT_INSTALLED = "Termux is not installed. Install Termux from F-Droid or its GitHub releases (not the old Play Store version), then try again. Details: Info > Engine status."
+        const val NOT_ALLOWED = "Android would not hand the job to Termux. Give Codeo the permission \"Run commands in Termux environment\" (Android Settings > Apps > Codeo > Permissions > Additional permissions) and try again. Details: Info > Engine status."
 
         fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
     }
@@ -79,24 +79,18 @@ class Engine(private val ctx: Context) {
         return Result.failure(IllegalStateException("No answer from Termux after 20 seconds. $NOT_ALLOWED"))
     }
 
-    private fun skillsJson(): String {
-        val arr = org.json.JSONArray()
-        val names = ctx.assets.list("skills") ?: emptyArray()
-        for (n in names) {
-            val text = ctx.assets.open("skills/$n").bufferedReader().use { it.readText() }
-            val m = Regex("^---\\s*\\n(.*?)\\n---\\s*\\n(.*)$", RegexOption.DOT_MATCHES_ALL).find(text) ?: continue
-            fun field(k: String) = Regex("^$k:\\s*(.*)$", RegexOption.MULTILINE).find(m.groupValues[1])?.groupValues?.get(1)?.trim().orEmpty()
-            val name = field("name").ifEmpty { n.removeSuffix(".md") }
-            arr.put(JSONObject().put("name", name).put("description", field("description")).put("body", m.groupValues[2].trim()).put("pinned", false))
-        }
-        return JSONObject().put("skills", arr).toString()
-    }
+    private fun skillsJson(): String = SkillStore(ctx).json()
 
-    fun engineArgs(s: Settings, prompt: String, files: List<File>, chatId: String): List<String> {
+    fun engineArgs(s: Settings, prompt: String, files: List<File>, chatId: String, mode: Mode = Mode.CODE, project: String = ""): List<String> {
         val a = mutableListOf("-p", s.provider, "-e", s.endpoint, "-m", s.model)
         if (s.apiKey.isNotEmpty()) a += listOf("-k", s.apiKey)
         files.take(40).forEach { a += listOf("-f", it.path) }
-        a += listOf("--agent", "--sandbox", workDir.path, "--session", File(runDir, "session_$chatId.json").path)
+        if (mode == Mode.CHAT) {
+            a += listOf("--talk", "--session", File(runDir, "talk_$chatId.json").path, "--timeout", "120", "--max-tokens", "4096", "--retries", "3")
+            a += prompt
+            return a
+        }
+        a += listOf("--agent", "--role", "code", "--sandbox", project.ifEmpty { workDir.path }, "--session", File(runDir, "session_$chatId.json").path)
         a += listOf("--timeout", "120", "--max-tokens", "4096", "--retries", "3", "--max-steps", s.maxSteps.toString())
         if (s.thinking) a += "--thinking"
         when (s.perm) {
@@ -119,10 +113,68 @@ class Engine(private val ctx: Context) {
             append("export KRYPTX_CANCEL_FILE=$r/cancel\n")
             append("export KRYPTX_BIN=\"\$HOME/.kryptx/kryptx\"\n")
             append("export PATH=\"\$HOME/.kryptx/bin:\$PATH\"\n")
-            append("if ! command -v python3 >/dev/null 2>&1; then echo 'python3 is not installed in Termux: run the Kryptx setup command (Settings > Termux)' > $r/log.err; echo 127 > $r/done; exit 0; fi\n")
+            append("if ! command -v python3 >/dev/null 2>&1; then echo 'python3 is not installed in Termux: open Info > Engine status in Codeo' > $r/log.err; echo 127 > $r/done; exit 0; fi\n")
             append("python3 -u ${q(File(runDir, "ai_engine.py").path)} ${args.joinToString(" ") { q(it) }} > $r/log 2> $r/log.err\n")
             append("echo \$? > $r/done\n")
         }
+    }
+
+    /** Runs one shell command in [cwd]; the command is written to a file, so no quoting problems. */
+    private fun shellScript(cwd: String): String {
+        val r = q(runDir.path)
+        return buildString {
+            append("rm -f -- \"\$0\"\n")
+            append("cd $r || exit 1\n")
+            append("rm -f $r/done $r/cancel $r/log.err\n: > $r/log\n")
+            append("export PATH=\"\$HOME/.kryptx/bin:\$PATH\" TERM=dumb NO_COLOR=1\n")
+            append("bash -c 'cd \"\$1\" 2>/dev/null || cd \"\$HOME\"; . \"\$2\"; ec=\$?; pwd > \"\$3\"; exit \$ec' _ ${q(cwd)} $r/cmd.sh $r/cwd > $r/log 2>&1 &\n")
+            append("pid=\$!\n")
+            append("while kill -0 \$pid 2>/dev/null; do\n")
+            append("  if [ -f $r/cancel ]; then pkill -TERM -P \$pid 2>/dev/null; kill \$pid 2>/dev/null; break; fi\n")
+            append("  sleep 0.3\n")
+            append("done\n")
+            append("wait \$pid 2>/dev/null\n")
+            append("echo \$? > $r/done\n")
+        }
+    }
+
+    /** Removes conversation files the engine keeps in the shared folder (used by privacy mode). */
+    fun wipeSessions() {
+        try {
+            (runDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("session_") || it.name.startsWith("talk_") || it.name in setOf("log", "log.err", "cmd.sh", "cwd", "done") }.forEach { it.delete() }
+            File(runDir, "in").deleteRecursively()
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Folder the last terminal command ended in (so `cd` sticks between commands). */
+    fun lastCwd(): String? = File(runDir, "cwd").takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun lastExit(): Int? = File(runDir, "done").takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
+
+    /**
+     * First-time setup without any screen: runs the setup command inside Termux and waits for the "ready" mark.
+     * Returns an error text, or null when the engine is ready. Call it off the main thread.
+     */
+    fun autoSetup(onStatus: (String) -> Unit): String? {
+        if (!termuxInstalled()) return NOT_INSTALLED
+        if (termuxReady()) return null
+        runDir.mkdirs()
+        val log = File(runDir, "setup.log").also { it.delete() }
+        if (!termuxRun("($SETUP_COMMAND) > ${q(log.path)} 2>&1")) return NOT_ALLOWED
+        val t0 = System.currentTimeMillis()
+        var shown = ""
+        while (System.currentTimeMillis() - t0 < 20 * 60_000) {
+            if (termuxReady()) return null
+            val last = log.takeIf { it.isFile }?.readText()?.lines()?.lastOrNull { it.isNotBlank() }?.trim().orEmpty().take(90)
+            if (last.isNotEmpty() && last != shown) {
+                shown = last
+                onStatus(last)
+            }
+            if (System.currentTimeMillis() - t0 > 45_000 && !log.isFile) return NOT_ALLOWED
+            Thread.sleep(1500)
+        }
+        return "Setting up took longer than 20 minutes. Open Info > Engine status for details."
     }
 
     @Volatile private var cancelled = false
@@ -153,9 +205,13 @@ class Engine(private val ctx: Context) {
         chatId: String,
         onChunk: (String) -> Unit,
         onAsk: (tool: String, what: String) -> Unit,
+        mode: Mode = Mode.CODE,
+        project: String = "",
+        shell: String? = null,
+        shellCwd: String = "",
     ): String? {
         if (!termuxInstalled()) return NOT_INSTALLED
-        if (!hasAllFiles()) return "Kryptx needs \"All files access\" so Termux can share files with it: Settings > Termux > Allow."
+        if (!hasAllFiles()) return "Codeo needs \"All files access\" so Termux can share files with it: Allow it when Android asks."
         try {
             runDir.mkdirs()
             workDir.mkdirs()
@@ -165,11 +221,16 @@ class Engine(private val ctx: Context) {
         }
         cancelled = false
         resetAsk()
-        File(runDir, "ai_engine.py").writeBytes(ctx.assets.open("ai_engine.py").use { it.readBytes() })
-        File(runDir, "skills.json").writeText(skillsJson())
         listOf("log", "log.err", "done", "cancel").forEach { File(runDir, it).delete() }
         val sh = File(runDir, "run.sh")
-        sh.writeText(script(engineArgs(s, prompt, files, chatId)))
+        if (shell != null) {
+            File(runDir, "cmd.sh").writeText(shell + "\n")
+            sh.writeText(shellScript(shellCwd.ifEmpty { workDir.path }))
+        } else {
+            File(runDir, "ai_engine.py").writeBytes(ctx.assets.open("ai_engine.py").use { it.readBytes() })
+            File(runDir, "skills.json").writeText(skillsJson())
+            sh.writeText(script(engineArgs(s, prompt, files, chatId, mode, project)))
+        }
         if (!termuxRun("bash ${q(sh.path)}")) {
             sh.delete()
             return NOT_ALLOWED

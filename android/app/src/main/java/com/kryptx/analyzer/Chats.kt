@@ -20,14 +20,14 @@ class ChatStore(context: Context) {
         val arr = JSONArray()
         lines.takeLast(3000).forEach { arr.put(JSONObject().put("k", it.k).put("t", it.t)) }
         val o = JSONObject().put("id", id).put("title", title).put("updated", System.currentTimeMillis() / 1000).put("lines", arr)
-        File(dir, "$id.json").writeText(o.toString())
+        File(dir, "$id.json").writeText(Crypto.enc(o.toString()))
     }
 
     fun load(id: String): Pair<String, List<ChatLine>>? {
         val f = File(dir, "$id.json")
         if (!f.isFile) return null
         return try {
-            val o = JSONObject(f.readText())
+            val o = JSONObject(Crypto.dec(f.readText()))
             val a = o.getJSONArray("lines")
             o.optString("title") to (0 until a.length()).map { ChatLine(a.getJSONObject(it).getInt("k"), a.getJSONObject(it).getString("t")) }
         } catch (e: Exception) {
@@ -37,7 +37,7 @@ class ChatStore(context: Context) {
 
     fun list(): List<ChatMeta> = (dir.listFiles { f -> f.extension == "json" } ?: emptyArray()).mapNotNull {
         try {
-            val o = JSONObject(it.readText())
+            val o = JSONObject(Crypto.dec(it.readText()))
             ChatMeta(o.getString("id"), o.optString("title"), o.optLong("updated"))
         } catch (e: Exception) {
             null

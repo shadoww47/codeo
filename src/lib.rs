@@ -45,32 +45,8 @@ pub mod updater;
 pub mod usage;
 pub mod util;
 
-#[cfg(all(target_os = "android", feature = "app"))]
-pub mod android_app;
-#[cfg(all(target_os = "android", feature = "app"))]
-pub mod android_perm;
-
 pub mod tui_core;
 pub mod termux;
 pub mod chat_ext;
 /// Claude Code-style terminal chat (PC builds and Termux).
 pub mod chat_tui;
-
-/// The NativeActivity handle: lets the UI read the system-bar/keyboard rectangle without JNI.
-#[cfg(all(target_os = "android", feature = "app"))]
-pub static ANDROID_APP: std::sync::OnceLock<android_activity::AndroidApp> = std::sync::OnceLock::new();
-
-#[cfg(all(target_os = "android", feature = "app"))]
-#[no_mangle]
-fn android_main(app: android_activity::AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
-    let _ = ANDROID_APP.set(app.clone());
-    let opts = eframe::NativeOptions {
-        event_loop_builder: Some(Box::new(move |b| {
-            b.with_android_app(app);
-        })),
-        ..Default::default()
-    };
-    let _ = eframe::run_native("Kryptx", opts, Box::new(|cc| Ok(Box::new(android_app::KryptxApp::new(cc)))));
-}

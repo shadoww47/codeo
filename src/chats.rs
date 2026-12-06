@@ -93,14 +93,7 @@ pub fn ago(ts: u64) -> String {
     }
 }
 
-/// Hour of day (0-23) in the phone's time zone; other builds report 12 (neutral greeting) because no time-zone source is bundled.
-#[cfg(all(target_os = "android", feature = "app"))]
-pub fn local_hour() -> u32 {
-    let secs = now() as i64 + crate::android_perm::tz_offset_secs();
-    (secs.rem_euclid(86_400) / 3600) as u32
-}
-
-#[cfg(not(all(target_os = "android", feature = "app")))]
+/// Hour of day (0-23) in the phone's time zone; this build reports 12 (neutral greeting) because no time-zone source is bundled.
 pub fn local_hour() -> u32 {
     12
 }

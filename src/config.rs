@@ -157,9 +157,9 @@ impl Default for Config {
     }
 }
 
-/// True only inside the Android app (APK). The command-line tool and chat, also when run inside Termux, are not.
+/// Always false now: the Android app is a separate Kotlin project (android/) and the engine runs as a command-line tool.
 pub fn is_apk() -> bool {
-    cfg!(all(target_os = "android", feature = "app"))
+    false
 }
 
 /// App-private writable directory.

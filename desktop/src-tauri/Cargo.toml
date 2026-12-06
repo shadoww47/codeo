@@ -1,6 +1,6 @@
 [package]
 name = "kryptx-desktop"
-version = "2.1.0"
+version = "2.0.0"
 description = "Kryptx desktop app (React + TypeScript UI, Rust engine)"
 edition = "2021"
 license = "MIT"

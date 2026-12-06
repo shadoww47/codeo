@@ -1,7 +1,11 @@
 package com.kryptx.analyzer
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings as AndroidSettings
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -17,13 +21,20 @@ import java.io.File
 data class Ask(val tool: String, val what: String)
 
 /** What the settings screens show; replaced as a whole when something changes so Compose redraws. */
-data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean)
+data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean, val theme: String, val accent: String, val fontScale: Float, val speak: Boolean, val notify: Boolean, val lockMode: String, val lockAfter: Int, val secure: Boolean, val privacy: Boolean, val confirmFiles: Boolean, val scanSecrets: Boolean)
+
+/** One line in the terminal/build log. kind: 0 command, 1 output, 2 system message. */
+data class TermLine(val id: Long, val text: String, val kind: Int)
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings = Settings(app)
     val engine = Engine(app)
     private val store = ChatStore(app)
     private val main = Handler(Looper.getMainLooper())
+    private val speaker = Speaker(app)
+
+    /** Set by the activity: true while Codeo is on screen (no notification is needed then). */
+    var foreground = true
 
     val items = mutableStateListOf<Item>()
     val files = mutableStateListOf<File>()
@@ -31,14 +42,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var ask by mutableStateOf<Ask?>(null)
     var notice by mutableStateOf<String?>(null)
     var ui by mutableStateOf(snapshot())
+    var mode by mutableStateOf(settings.mode)
+    var project by mutableStateOf(settings.project)
+    var showProjects by mutableStateOf(false)
+    var showModels by mutableStateOf(false)
+    var preparing by mutableStateOf<String?>(null)
+
+    // usage (estimates: about 4 characters per token; the engine's own marks add up in usageIn/usageOut)
+    var usageIn by mutableStateOf(0)
+    var usageOut by mutableStateOf(0)
+    var turns by mutableStateOf(0)
+
+    // terminal and build log
+    val term = mutableStateListOf<TermLine>()
+    var termRunning by mutableStateOf(false)
+    var termCwd by mutableStateOf(project)
+    val history = ArrayList<String>()
+    private var termId = 1L
 
     private var chatId = store.newId()
     private var title = ""
     private val lines = ArrayList<ChatLine>()
     private val folder = Folder()
     private var buf = ""
+    private val lastChat = HashMap<Mode, String>()
 
-    private fun snapshot() = UiSettings(settings.provider, settings.endpoint, settings.model, settings.apiKey.isNotEmpty(), settings.perm, settings.thinking, settings.needsKey, settings.welcomed)
+    val projectsRoot: File get() = File(Environment.getExternalStorageDirectory(), "Codeo/Projects")
+
+    private fun persist() {
+        if (!settings.privacy) store.save(chatId, title, lines)
+    }
+
+    // ---- app lock
+    var locked by mutableStateOf(settings.lockMode != "off")
+    private var stoppedAt = 0L
+
+    fun unlock() {
+        locked = false
+    }
+
+    fun onStopped() {
+        foreground = false
+        stoppedAt = android.os.SystemClock.elapsedRealtime()
+        if (settings.privacy && !running && !termRunning) viewModelScope.launch(Dispatchers.IO) { engine.wipeSessions() }
+    }
+
+    fun onStarted() {
+        foreground = true
+        if (settings.lockMode != "off" && !locked && android.os.SystemClock.elapsedRealtime() - stoppedAt >= settings.lockAfter * 1000L) locked = true
+    }
+
+    fun setSecurity(block: Settings.() -> Unit) {
+        settings.block()
+        refresh()
+    }
+
+    /** What a message would reveal: secret kinds found, plus the attached files that will be read. */
+    class SendCheck(val secrets: List<String>, val files: List<File>)
+
+    fun checkSend(text: String): SendCheck {
+        val secrets = if (settings.scanSecrets) (Secrets.scan(text) + files.flatMap { Secrets.scanFile(it) }).distinct() else emptyList()
+        return SendCheck(secrets, if (settings.confirmFiles) files.toList() else emptyList())
+    }
+
+    private fun snapshot() = UiSettings(settings.provider, settings.endpoint, settings.model, settings.apiKey.isNotEmpty(), settings.perm, settings.thinking, settings.needsKey, settings.welcomed, settings.theme, settings.accent, settings.fontScale, settings.speak, settings.notify, settings.lockMode, settings.lockAfter, settings.secure, settings.privacy, settings.confirmFiles, settings.scanSecrets)
 
     fun refresh() {
         ui = snapshot()
@@ -49,10 +116,86 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         items.addAll(folder.items)
     }
 
+    // ------------------------------------------------------------------ modes and projects
+
+    fun switchMode(m: Mode) {
+        if (m == mode) return
+        val chatty = { x: Mode -> x == Mode.CHAT || x == Mode.CODE }
+        if (chatty(mode) && chatty(m)) {
+            persist()
+            lastChat[mode] = chatId
+            val back = lastChat[m]
+            clearChat()
+            if (back != null) {
+                chatId = back
+                store.load(back)?.let { (t, ls) ->
+                    title = t
+                    lines.addAll(ls)
+                    folder.restore(ls)
+                    show()
+                }
+            }
+        }
+        mode = m
+        settings.mode = m
+    }
+
+    fun setProject(path: String) {
+        project = path
+        termCwd = path
+        settings.project = path
+        settings.recentProjects = (listOf(path) + settings.recentProjects.filter { it != path })
+    }
+
+    fun newProject(name: String): String? {
+        val clean = name.trim().replace(Regex("[^A-Za-z0-9._ -]"), "").trim()
+        if (clean.isEmpty()) return "Type a project name (letters, numbers, - and _)."
+        val d = File(projectsRoot, clean)
+        return try {
+            d.mkdirs()
+            setProject(d.path)
+            null
+        } catch (e: Exception) {
+            "Could not create the folder: ${e.message}"
+        }
+    }
+
+    // ------------------------------------------------------------------ engine readiness (no setup screen)
+
+    /** Makes sure Termux can run jobs: asks for file access, and sets the engine up the first time. Returns an error text or null. */
+    private fun ensureReady(): String? {
+        if (!engine.termuxInstalled()) return Engine.NOT_INSTALLED
+        if (!engine.hasAllFiles()) {
+            main.post {
+                val c = getApplication<Application>()
+                val i = if (Build.VERSION.SDK_INT >= 30) Intent(AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${c.packageName}"))
+                else Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${c.packageName}"))
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                c.startActivity(i)
+            }
+            return "Codeo needs \"All files access\" to share files with Termux. Allow it, come back and send again."
+        }
+        if (engine.termuxReady()) return null
+        main.post { preparing = "Setting up the engine (first time only, a few minutes)…" }
+        val err = engine.autoSetup { s -> main.post { preparing = "Setting up: $s" } }
+        main.post { preparing = null }
+        return err
+    }
+
+    // ------------------------------------------------------------------ chat and code
+
     private fun onChunk(chunk: String) = main.post {
         val (done, rest) = takeLines(buf + chunk)
         buf = rest
         for (l in done) {
+            if (l.startsWith("\u0005")) {
+                val m = Regex("\u0005(\\d+) (\\d+)").find(l)
+                if (m != null) {
+                    usageIn += m.groupValues[1].toInt()
+                    usageOut += m.groupValues[2].toInt()
+                }
+                continue
+            }
             folder.push(l)
             if (l.isNotBlank()) lines.add(ChatLine(lineCode(classify(l)), l))
         }
@@ -63,7 +206,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val t = text.trim()
         if (t.isEmpty() || running) return
         if (settings.needsKey) {
-            notice = "Add your API key first (Settings)."
+            notice = "Add your API key first (Settings > Model)."
+            return
+        }
+        if (mode == Mode.CODE && project.isEmpty()) {
+            notice = "Pick a project folder first."
+            showProjects = true
             return
         }
         if (title.isEmpty()) title = t.lineSequence().first().take(48)
@@ -71,12 +219,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lines.add(ChatLine(0, t))
         show()
         running = true
+        turns++
         val attached = files.toList()
         files.clear()
         val id = chatId
+        val m = mode
+        val proj = project
         viewModelScope.launch(Dispatchers.IO) {
             val err = try {
-                engine.run(settings, t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } })
+                ensureReady() ?: engine.run(settings, t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } }, m, proj)
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
@@ -90,10 +241,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     folder.items.add(newItem(Kind.ERROR, err))
                     lines.add(ChatLine(6, err))
                 }
+                // chat mode has no usage marks from the engine: estimate from the text
+                if (m == Mode.CHAT) {
+                    usageIn += t.length / 4
+                    usageOut += (lines.lastOrNull { it.k == 1 }?.t?.length ?: 0) / 4
+                }
                 show()
                 running = false
                 ask = null
-                store.save(chatId, title, lines)
+                persist()
+                val answer = folder.items.lastOrNull { it.kind == Kind.TEXT }?.text.orEmpty()
+                if (err == null && settings.speak && answer.isNotBlank() && foreground) speaker.speak(answer)
+                if (settings.notify && !foreground) Notifier.done(getApplication<Application>(), if (err == null) "Codeo finished" else "Codeo stopped", err ?: answer.ifBlank { "Your task is done." })
             }
         }
     }
@@ -104,6 +263,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancel() {
+        speaker.stop()
         viewModelScope.launch(Dispatchers.IO) { engine.cancel() }
         // a pending question counts as "no"
         if (ask != null) answer("n")
@@ -115,13 +275,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val f = FileShare.copyToDir(getApplication(), uri, File(engine.runDir, "in"))
                 main.post { files.add(f) }
             } catch (e: Exception) {
-                main.post { notice = "Could not attach the file: ${e.message}. Kryptx needs All files access (Settings > Termux)." }
+                main.post { notice = "Could not attach the file: ${e.message}. Codeo needs All files access." }
             }
         }
     }
 
-    fun newChat() {
-        store.save(chatId, title, lines)
+    private fun clearChat() {
         chatId = store.newId()
         title = ""
         lines.clear()
@@ -129,14 +288,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         buf = ""
         files.clear()
         items.clear()
+        usageIn = 0
+        usageOut = 0
+        turns = 0
+    }
+
+    fun newChat() {
+        persist()
+        clearChat()
         viewModelScope.launch(Dispatchers.IO) { engine.resetAsk() }
     }
 
     fun chats(): List<ChatMeta> = store.list()
 
+    /** Rough size of this chat in tokens (about 4 characters each). */
+    fun chatTokens(): Int = lines.sumOf { it.t.length } / 4
+
     fun loadChat(id: String) {
         val (t, ls) = store.load(id) ?: return
-        store.save(chatId, title, lines)
+        persist()
         chatId = id
         title = t
         lines.clear()
@@ -148,5 +318,100 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setPerm(p: Perm) {
         settings.perm = p
         refresh()
+    }
+
+    fun setModel(provider: String?, model: String) {
+        if (provider != null && provider != settings.provider) settings.chooseProvider(provider)
+        settings.model = model
+        refresh()
+    }
+
+    fun setAccent(name: String) {
+        settings.accent = name
+        Accents.set(name)
+        refresh()
+    }
+
+    fun setFontScale(f: Float) {
+        settings.fontScale = f
+        refresh()
+    }
+
+    fun setSpeak(on: Boolean) {
+        settings.speak = on
+        if (!on) speaker.stop()
+        refresh()
+    }
+
+    fun setNotify(on: Boolean) {
+        settings.notify = on
+        refresh()
+    }
+
+    fun stopSpeaking() = speaker.stop()
+
+    fun exportMarkdown(): String = Export.markdown(title, lines)
+    fun exportTitle(): String = title
+
+    fun setTheme(t: String) {
+        settings.theme = t
+        refresh()
+    }
+
+    // ------------------------------------------------------------------ terminal and build
+
+    private fun termAdd(text: String, kind: Int) {
+        term.add(TermLine(termId++, text, kind))
+        if (term.size > 1500) repeat(300) { term.removeAt(0) }
+    }
+
+    fun clearTerm() = term.clear()
+
+    /** Runs one shell command in the current folder; output streams into [term]. */
+    fun runShell(cmd: String) {
+        val c = cmd.trim()
+        if (c.isEmpty() || termRunning) return
+        if (history.lastOrNull() != c) history.add(c)
+        termAdd(c, 0)
+        termRunning = true
+        val cwd = termCwd.ifEmpty { project.ifEmpty { engine.workDir.path } }
+        viewModelScope.launch(Dispatchers.IO) {
+            val err = ensureReady()
+            if (err != null) {
+                main.post {
+                    termAdd(err, 2)
+                    termRunning = false
+                }
+                return@launch
+            }
+            val pending = StringBuilder()
+            val e = try {
+                engine.run(settings, "", emptyList(), "term", { chunk ->
+                    main.post {
+                        pending.append(BuildTools.clean(chunk))
+                        val parts = pending.toString().split("\n")
+                        pending.setLength(0)
+                        pending.append(parts.last())
+                        parts.dropLast(1).forEach { termAdd(it, 1) }
+                    }
+                }, { _, _ -> }, Mode.TERMINAL, "", shell = c, shellCwd = cwd)
+            } catch (x: Exception) {
+                x.message ?: x.toString()
+            }
+            val code = engine.lastExit()
+            val cd = engine.lastCwd()
+            main.post {
+                if (pending.isNotEmpty()) termAdd(pending.toString(), 1)
+                if (e != null) termAdd(e, 2)
+                else if (code != null && code != 0) termAdd("exit $code", 2)
+                if (cd != null) termCwd = cd
+                termRunning = false
+                if (settings.notify && !foreground) Notifier.done(getApplication<Application>(), if (code == 0) "Command finished" else "Command failed", c.take(100))
+            }
+        }
+    }
+
+    fun stopShell() {
+        viewModelScope.launch(Dispatchers.IO) { engine.cancel() }
     }
 }

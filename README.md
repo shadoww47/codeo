@@ -1,5 +1,5 @@
 # Kryptx
-AI terminal for Lua deobfuscation and reverse engineering (Lua, APK, DEX, ELF, any file), written in Rust.
+**Codeo** (formerly Kryptx): an AI coding assistant for phone and PC - chat, a coding agent for any language, a terminal and build tools. Rust engine, Kotlin Android app, React + Tauri desktop app.
 One AI agent engine (`ai/ai_engine.py`), two front ends:
 
 - **PC (Windows, Linux, macOS)**: a Claude Code-style chat in your terminal. Run `kryptx` in a project folder.
@@ -26,7 +26,7 @@ The Rust analysis tools in the app (inspect, deobf, strings, APK, ELF) work with
 ## Build
     cargo test --lib
     cargo build --release --features embedded-python,lua-runner --bin kryptx   # PC chat (CI does this per OS)
-    cargo apk build --release --lib --features app,lua-runner                  # Android APK (CI does this)
+    gradle -p android assembleRelease                                          # Android app (CI does this)
 
 ## Git
     git init && git add . && git commit -m "Kryptx v1.0" && git branch -M main
@@ -303,3 +303,8 @@ Developing: `npm --prefix web install && npm --prefix web run dev` shows the UI 
 ## v2.1.0 — Claude-style design everywhere
 
 Android, desktop and the shared web UI now share one look: warm paper-and-terracotta colours (with a dark theme), serif headings and answers (Lora, bundled), a side menu with recent chats, a rounded message card with a round send button, right-aligned user bubbles, plain-text answers, and tidy cards for tool steps and permission prompts. Fonts are bundled so the app looks the same on every phone.
+
+
+## v2.0.0 — Codeo
+
+First Codeo release (rename of Kryptx): new name and icon, Claude-style design with animations, four modes on Android (Chat, Code, Terminal, Build), project folders, model switcher, skills, search, share/export, accent colour and text size, read aloud, notifications, app lock, encrypted key and chats, privacy mode, wipe all data, secret scanner, tamper warnings, R8 shrinking and HTTPS-only networking. Lua deobfuscation and APK reverse engineering were removed from the apps and the agent.

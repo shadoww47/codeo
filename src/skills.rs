@@ -12,9 +12,14 @@ pub struct Skill {
 }
 
 pub const BUILTIN: &[(&str, &str)] = &[
-    ("lua-obfuscators", include_str!("../skills/lua-obfuscators.md")),
-    ("elf-native-crypto", include_str!("../skills/elf-native-crypto.md")),
-    ("apk-reverse", include_str!("../skills/apk-reverse.md")),
+    ("code-review", include_str!("../skills/code-review.md")),
+    ("explain-code", include_str!("../skills/explain-code.md")),
+    ("fix-failing-tests", include_str!("../skills/fix-failing-tests.md")),
+    ("git-helper", include_str!("../skills/git-helper.md")),
+    ("new-project", include_str!("../skills/new-project.md")),
+    ("readme-writer", include_str!("../skills/readme-writer.md")),
+    ("refactor", include_str!("../skills/refactor.md")),
+    ("write-tests", include_str!("../skills/write-tests.md")),
 ];
 
 /// Lowercase file-safe name.
@@ -162,11 +167,11 @@ mod t {
     #[test]
     fn builtins_are_valid() {
         let b = builtins();
-        assert_eq!(b.len(), 3);
+        assert_eq!(b.len(), 8);
         for s in &b {
-            assert!(!s.description.is_empty() && s.body.len() > 500, "{}", s.name);
+            assert!(!s.description.is_empty() && s.body.len() > 100, "{}", s.name);
         }
-        assert!(b.iter().any(|s| s.name == "lua-obfuscators"));
+        assert!(b.iter().any(|s| s.name == "code-review"));
     }
     #[test]
     fn raw_urls() {

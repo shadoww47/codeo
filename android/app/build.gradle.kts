@@ -6,7 +6,7 @@ plugins {
 
 // CI passes these; local builds fall back to defaults.
 // versionCode must beat every APK ever published under this package (the old Rust app used a smaller number).
-val kxVersionName = System.getenv("KRYPTX_VERSION_NAME") ?: "2.1.0"
+val kxVersionName = System.getenv("KRYPTX_VERSION_NAME") ?: "2.0.0"
 val kxVersionCode = System.getenv("KRYPTX_VERSION_CODE")?.toIntOrNull() ?: 2_000_001
 val kxKeystore = System.getenv("KRYPTX_KEYSTORE")
 
@@ -35,7 +35,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (kxKeystore != null) signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -57,7 +58,6 @@ android {
 val kxAssets = layout.buildDirectory.dir("generated/kxassets")
 val syncAssets by tasks.registering(Sync::class) {
     from("../../ai/ai_engine.py")
-    from("../../skills") { into("skills") }
     from("../../web/dist") { into("web") }
     into(kxAssets)
 }
@@ -71,6 +71,8 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.3")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.5")

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bridge, KxEvent, SavedLine, State } from "./types";
 import { Folder, item, takeLines, type Item } from "./parse";
 import { Rich } from "./Rich";
+import { CodeBlock } from "./CodeBlock";
 
 const TOOL_TITLE: Record<string, string> = {
   sh: "run this command",
@@ -11,7 +12,7 @@ const TOOL_TITLE: Record<string, string> = {
   download: "download this",
   unzip: "unpack this archive",
   export: "copy this to the output folder",
-  setup: "change your Kryptx setup",
+  setup: "change your Codeo setup",
   mcp: "call this MCP tool",
   plugin_tool: "run this plugin tool",
 };
@@ -121,12 +122,12 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
             {it.kind === "step" && <span className="dot">●</span>}
             {it.kind === "error" && <span className="x">✗</span>}
             {it.kind === "ok" && <span className="check">✔</span>}
-            {it.kind === "result" ? <pre>{it.text}</pre> : it.kind === "code" ? <pre className="codeblock">{it.text}</pre> : it.kind === "text" ? <Rich text={it.text} /> : <span className="body">{it.text}</span>}
+            {it.kind === "result" ? <pre>{it.text}</pre> : it.kind === "code" ? <CodeBlock code={it.text} lang={it.lang ?? ""} /> : it.kind === "text" ? <Rich text={it.text} /> : <span className="body">{it.text}</span>}
           </div>
         ))}
         {ask && (
           <div className="ask">
-            <div className="ask-title">Allow Kryptx to {TOOL_TITLE[ask.tool] ?? "do this"}?</div>
+            <div className="ask-title">Allow Codeo to {TOOL_TITLE[ask.tool] ?? "do this"}?</div>
             <pre>{ask.what}</pre>
             <div className="ask-buttons">
               <button className="primary" onClick={() => void answer("y")}>Yes (y)</button>
@@ -152,7 +153,7 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
           <textarea
             value={text}
             rows={2}
-            placeholder="What should Kryptx do?"
+            placeholder="Message Codeo"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {

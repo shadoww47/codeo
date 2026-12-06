@@ -1,5 +1,5 @@
 //! In-app updater helpers (pure, unit-tested): file names, digest parsing, stale-APK detection.
-//! Download lives in `net`, installing in `android_perm`, UI in `android_app::extras`.
+//! Download lives in `net`.
 
 /// Local file name for a release tag, e.g. `v1.8.1` -> `Kryptx-v1.8.1.apk`.
 pub fn apk_name(tag: &str) -> String {
