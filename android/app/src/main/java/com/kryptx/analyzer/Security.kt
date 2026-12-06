@@ -183,6 +183,7 @@ object Tamper {
         val fp = fingerprint(ctx)
         if (fp.isNotEmpty()) {
             if (s.sigHash.isEmpty()) s.sigHash = fp
+            if (BuildConfig.EXPECTED_SIG.isNotEmpty() && !fp.replace(":", "").equals(BuildConfig.EXPECTED_SIG, ignoreCase = true)) out += "This copy is not signed with the official Codeo key. Only use it if you built it yourself."
             else if (s.sigHash != fp) out += "The app's signing certificate changed since you first opened it. Only continue if you installed an update yourself."
         }
         if (rooted()) out += "This phone looks rooted. Other apps with root can read Codeo's data."

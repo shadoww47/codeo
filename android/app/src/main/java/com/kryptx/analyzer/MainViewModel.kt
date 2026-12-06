@@ -21,7 +21,7 @@ import java.io.File
 data class Ask(val tool: String, val what: String)
 
 /** What the settings screens show; replaced as a whole when something changes so Compose redraws. */
-data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean, val theme: String, val accent: String, val fontScale: Float, val speak: Boolean, val notify: Boolean, val lockMode: String, val lockAfter: Int, val secure: Boolean, val privacy: Boolean, val confirmFiles: Boolean, val scanSecrets: Boolean)
+data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean, val theme: String, val accent: String, val fontScale: Float, val speak: Boolean, val notify: Boolean, val lockMode: String, val lockAfter: Int, val secure: Boolean, val privacy: Boolean, val confirmFiles: Boolean, val scanSecrets: Boolean, val useMemory: Boolean = true)
 
 /** One line in the terminal/build log. kind: 0 command, 1 output, 2 system message. */
 data class TermLine(val id: Long, val text: String, val kind: Int)
@@ -46,6 +46,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var project by mutableStateOf(settings.project)
     var showProjects by mutableStateOf(false)
     var showModels by mutableStateOf(false)
+    /** Text waiting to be put into the message box (from the prompt library). */
+    var draft by mutableStateOf<String?>(null)
+    /** File open in the editor. */
+    var editTarget by mutableStateOf<File?>(null)
+
+    var wantFiles by mutableStateOf(false)
+
+    /** Opens (and creates, if needed) the project's CODEO.md in the editor. */
+    fun openNotes() {
+        if (project.isEmpty()) { notice = "Pick a project folder first."; showProjects = true; return }
+        val f = File(project, "CODEO.md")
+        if (!f.exists()) try { f.writeText("# Project notes\n\nWhat this project is, how to run it, decisions made.\n") } catch (e: Exception) { notice = "Could not create CODEO.md: ${e.message}"; return }
+        editTarget = f
+        wantFiles = true
+    }
+
+    // compare two models
+    var cmpA by mutableStateOf("")
+    var cmpB by mutableStateOf("")
+    var cmpRunning by mutableStateOf(false)
     var preparing by mutableStateOf<String?>(null)
 
     // usage (estimates: about 4 characters per token; the engine's own marks add up in usageIn/usageOut)
@@ -105,7 +125,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return SendCheck(secrets, if (settings.confirmFiles) files.toList() else emptyList())
     }
 
-    private fun snapshot() = UiSettings(settings.provider, settings.endpoint, settings.model, settings.apiKey.isNotEmpty(), settings.perm, settings.thinking, settings.needsKey, settings.welcomed, settings.theme, settings.accent, settings.fontScale, settings.speak, settings.notify, settings.lockMode, settings.lockAfter, settings.secure, settings.privacy, settings.confirmFiles, settings.scanSecrets)
+    private fun snapshot() = UiSettings(settings.provider, settings.endpoint, settings.model, settings.apiKey.isNotEmpty(), settings.perm, settings.thinking, settings.needsKey, settings.welcomed, settings.theme, settings.accent, settings.fontScale, settings.speak, settings.notify, settings.lockMode, settings.lockAfter, settings.secure, settings.privacy, settings.confirmFiles, settings.scanSecrets, settings.useMemory)
 
     fun refresh() {
         ui = snapshot()
@@ -147,16 +167,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.recentProjects = (listOf(path) + settings.recentProjects.filter { it != path })
     }
 
-    fun newProject(name: String): String? {
+    fun newProject(name: String, template: Template? = null): String? {
         val clean = name.trim().replace(Regex("[^A-Za-z0-9._ -]"), "").trim()
         if (clean.isEmpty()) return "Type a project name (letters, numbers, - and _)."
         val d = File(projectsRoot, clean)
         return try {
             d.mkdirs()
+            if (template != null) Templates.create(template, d)
             setProject(d.path)
             null
         } catch (e: Exception) {
             "Could not create the folder: ${e.message}"
+        }
+    }
+
+    /** Memory and the project's CODEO.md, added in front of what you type. */
+    private fun preamble(proj: String): String {
+        if (!settings.useMemory) return ""
+        val parts = ArrayList<String>()
+        if (settings.memory.isNotBlank()) parts.add("About the user:\n" + settings.memory.trim().take(2000))
+        if (proj.isNotEmpty()) {
+            val f = File(proj, "CODEO.md")
+            if (f.isFile) try { parts.add("Project notes (CODEO.md):\n" + f.readText().take(4000)) } catch (e: Exception) { }
+        }
+        return if (parts.isEmpty()) "" else "[Background, not a request]\n" + parts.joinToString("\n\n") + "\n[End of background]\n\n"
+    }
+
+    /** Asks the same question to two models, one after the other, in chat mode with no history. */
+    fun compare(q: String, a: String, b: String) {
+        if (cmpRunning || q.isBlank()) return
+        if (settings.needsKey) { notice = "Add your API key first (Settings > Model)."; return }
+        cmpRunning = true
+        cmpA = ""
+        cmpB = ""
+        viewModelScope.launch(Dispatchers.IO) {
+            var err: String? = ensureReady()
+            for ((i, m) in listOf(a, b).withIndex()) {
+                if (err != null) break
+                val sb = StringBuilder()
+                var pend = ""
+                err = try {
+                    engine.run(settings, q.trim(), emptyList(), "cmp${System.currentTimeMillis()}$i", { c ->
+                        pend += c
+                        val (done, rest) = takeLines(pend)
+                        pend = rest
+                        for (l in done) if (!l.startsWith("\u0005")) sb.appendLine(l)
+                        main.post { if (i == 0) cmpA = sb.toString().trim() else cmpB = sb.toString().trim() }
+                    }, { _, _ -> }, Mode.CHAT, "", modelOverride = m)
+                } catch (e: Exception) { e.message ?: e.toString() }
+                if (pend.isNotBlank() && !pend.startsWith("\u0005")) sb.append(pend)
+                val text = sb.toString().trim()
+                main.post { if (i == 0) cmpA = text else cmpB = text }
+            }
+            main.post {
+                cmpRunning = false
+                if (err != null) notice = err
+            }
         }
     }
 
@@ -227,7 +293,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val proj = project
         viewModelScope.launch(Dispatchers.IO) {
             val err = try {
-                ensureReady() ?: engine.run(settings, t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } }, m, proj)
+                ensureReady() ?: engine.run(settings, if (m == Mode.TERMINAL || m == Mode.BUILD) t else preamble(proj) + t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } }, m, proj)
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }

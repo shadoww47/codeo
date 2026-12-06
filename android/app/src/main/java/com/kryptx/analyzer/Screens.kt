@@ -214,6 +214,7 @@ fun ProjectDialog(vm: MainViewModel) {
     val ctx = LocalContext.current
     var name by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var tpl by remember { mutableStateOf<Template?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             val p = treeToPath(uri)
@@ -236,10 +237,15 @@ fun ProjectDialog(vm: MainViewModel) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("New project name") }, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = {
-                    error = vm.newProject(name)
+                    error = vm.newProject(name, tpl)
                     if (error == null) vm.showProjects = false
                 }) { Text("Create") }
             }
+            Text("Start from a template", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Templates.all.forEach { t -> Pill(t.label, on = tpl?.id == t.id) { tpl = if (tpl?.id == t.id) null else t } }
+            }
+            tpl?.let { Text(it.about, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
             error?.let { Text(it, color = Bad, fontSize = 13.sp) }
             val shown = (recents + inRoot).distinct()
             if (shown.isNotEmpty()) Text("Recent and in Codeo/Projects", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
@@ -496,6 +502,13 @@ fun TipsScreen() {
             "Search and export" to "Side menu > Search chats finds any past message. Share this chat or Save chat as Markdown (saved in Download/Codeo/exports).",
             "Look and sound" to "Settings: accent colour, text size, read answers aloud, and a notification when a task finishes while Codeo is in the background.",
             "Security" to "Settings > Security and privacy: lock the app, hide it in recents, privacy mode, secret scanner, wipe all data. The side menu has a Privacy and security page.",
+            "Project templates" to "When you create a project (the project chip), pick a template first: web page, Python, Rust, Node, Discord bot, C, Lua or Java. It adds starter files you can build and run.",
+            "Files and editor" to "Side menu > Files and editor: browse the project, edit files with colours, save, create and delete. CODEO.md holds notes the agent reads every time.",
+            "Web preview" to "Side menu > Web preview shows your project's index.html, or a server on localhost (start one from Build).",
+            "Prompt library" to "Ready-made prompts for learning, debugging and building, with {fields} to fill in. Save your own.",
+            "Compare models" to "Ask two models the same question and read both answers.",
+            "Local model" to "Side menu > Local model: install Ollama in Termux, download a small model and chat with it offline.",
+            "Memory" to "Settings > Memory: facts Codeo always knows about you. Stored encrypted.",
             "Files" to "Tap + to attach files, or share a file to Codeo from another app.",
             "Permissions" to "Tap the » chip in the message box (Code mode): Ask before every action, Auto-run inside the folder, or YOLO (no questions).",
             "Stop" to "The ■ button stops the agent or the running command.",
@@ -519,6 +532,10 @@ fun AboutScreen(ctx: Context) {
         Card {
             Text("2.0 - first Codeo release", fontWeight = FontWeight.SemiBold)
             Text("New name and icon, Claude-style design with animations, four modes (Chat, Code, Terminal, Build), project folders, model switcher, skills, search, share and export, accent colour and text size, read aloud, notifications, app lock, encrypted key and chats, privacy mode, secret scanner, wipe all data and a Privacy page. Lua deobfuscation and APK reverse engineering were removed.", fontSize = 14.sp)
+        }
+        Card {
+            Text("2.0 - also in this release", fontWeight = FontWeight.SemiBold)
+            Text("Project templates, file browser and editor, web preview, prompt library, compare two models, local model helper (Ollama), memory and CODEO.md, tutor skills.", fontSize = 14.sp)
         }
         SectionTitle("Licences")
         Text("Lora font by Cyreal, SIL Open Font License 1.1. DejaVu fonts, free Bitstream Vera/DejaVu licence. Jetpack Compose and AndroidX, Apache 2.0.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

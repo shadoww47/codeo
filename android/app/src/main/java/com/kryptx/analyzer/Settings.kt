@@ -119,6 +119,12 @@ class Settings(context: Context) {
     var notify: Boolean
         get() = p.getBoolean("notify", false)
         set(v) = p.edit().putBoolean("notify", v).apply()
+    var memory: String
+        get() = Crypto.dec(p.getString("memory", "") ?: "")
+        set(v) = p.edit().putString("memory", if (v.isEmpty()) "" else Crypto.enc(v)).apply()
+    var useMemory: Boolean
+        get() = p.getBoolean("useMemory", true)
+        set(v) = p.edit().putBoolean("useMemory", v).apply()
     var mode: Mode
         get() = Mode.of(p.getString("mode", "chat"))
         set(v) = p.edit().putString("mode", v.id).apply()

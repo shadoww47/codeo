@@ -249,8 +249,37 @@ def ask_stream(cfg, prompt, system=SYSTEM, keep=False, out=None):
     out.write("\n")
     text = "".join(full)
     if keep:
-        cfg.history += [{"role": "user", "content": prompt}, {"role": "assistant", "content": text}]
+        cfg.history += [{"role": "user", "content": _hist_text(prompt)}, {"role": "assistant", "content": text}]
     return text
+
+
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def _hist_text(p):
+    """History keeps only the words of a message that had images (base64 would swamp the context)."""
+    if isinstance(p, list):
+        return "".join(x.get("text", "") for x in p if x.get("type") == "text") + "\n[an image was attached here]"
+    return p
+
+
+def image_parts(paths):
+    """OpenAI-style image parts for vision models; images over 5 MB are skipped."""
+    import base64
+    out = []
+    for p in paths:
+        mt = IMAGE_TYPES.get(os.path.splitext(p)[1].lower())
+        if not mt:
+            continue
+        try:
+            with open(p, "rb") as f:
+                data = f.read(5_000_001)
+        except OSError:
+            continue
+        if len(data) > 5_000_000:
+            continue
+        out.append({"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mt, base64.b64encode(data).decode())}})
+    return out
 
 
 def file_context(paths):
@@ -357,8 +386,12 @@ def run_talk(cfg, prompt, files, session):
             hist = []
     cfg.history = hist if isinstance(hist, list) else []
     full = prompt
-    if files:
-        full = file_context(files) + "\n\n" + prompt
+    others = [f for f in (files or []) if os.path.splitext(f)[1].lower() not in IMAGE_TYPES]
+    if others:
+        full = file_context(others) + "\n\n" + prompt
+    imgs = image_parts(files or [])
+    if imgs:
+        full = [{"type": "text", "text": full}] + imgs
     ask_stream(cfg, full, system=CHAT_SYSTEM, keep=True)
     if session:
         try:

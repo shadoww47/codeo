@@ -63,6 +63,9 @@ jobs:
           if [[ "$REF" == v* ]]; then export KRYPTX_VERSION_NAME="${REF#v}"; else export KRYPTX_VERSION_NAME="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"; fi
           # always higher than any APK published before (the Rust app's versionCode was far smaller)
           export KRYPTX_VERSION_CODE=$((2000000 + GITHUB_RUN_NUMBER))
+          # the app compares its own signing certificate with this value and warns on a mismatch
+          export KRYPTX_SIG_SHA256="$(keytool -list -v -keystore "$KRYPTX_KEYSTORE" -storepass "$KRYPTX_KEYSTORE_PASSWORD" -alias kryptx 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: *//' | tr -d ':' | tr -d '[:space:]')"
+          echo "Embedded signer fingerprint: ${KRYPTX_SIG_SHA256:-none}"
           gradle -p android assembleRelease --no-daemon
           mkdir -p dist
           cp android/app/build/outputs/apk/release/app-release.apk dist/kryptx.apk

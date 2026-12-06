@@ -181,7 +181,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 }
 
 private enum class Screen(val label: String) {
-    CHAT("Chat"), CODE("Code"), TERMINAL("Terminal"), BUILD("Build"), PREVIEW("Preview"), SETTINGS("Settings"),
+    CHAT("Chat"), CODE("Code"), TERMINAL("Terminal"), BUILD("Build"), PREVIEW("Preview"), FILES("Files"), SITE("Web preview"), PROMPTS("Prompt library"), COMPARE("Compare models"), LOCAL("Local model"), SETTINGS("Settings"),
     SEARCH("Search chats"), PRIVACY("Privacy and security"), USAGE("Usage and context"), ENGINE("Engine status"), TIPS("Tips and shortcuts"), ABOUT("About")
 }
 
@@ -228,6 +228,7 @@ fun CodeoApp(vm: MainViewModel) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val recents = remember(drawer.currentValue, vm.items.size) { vm.chats() }
+    LaunchedEffect(vm.wantFiles) { if (vm.wantFiles) { vm.wantFiles = false; screen = Screen.FILES } }
     fun go(s: Screen) {
         screen = s
         when (s) {
@@ -258,7 +259,12 @@ fun CodeoApp(vm: MainViewModel) {
                     DrawerRow("Code", screen == Screen.CODE) { go(Screen.CODE) }
                     DrawerRow("Terminal", screen == Screen.TERMINAL) { go(Screen.TERMINAL) }
                     DrawerRow("Build and test", screen == Screen.BUILD) { go(Screen.BUILD) }
-                    DrawerRow("Preview", screen == Screen.PREVIEW) { go(Screen.PREVIEW) }
+                    DrawerRow("Files and editor", screen == Screen.FILES) { go(Screen.FILES) }
+                    DrawerRow("Web preview", screen == Screen.SITE) { go(Screen.SITE) }
+                    DrawerRow("Preview of code in chat", screen == Screen.PREVIEW) { go(Screen.PREVIEW) }
+                    DrawerRow("Prompt library", screen == Screen.PROMPTS) { go(Screen.PROMPTS) }
+                    DrawerRow("Compare models", screen == Screen.COMPARE) { go(Screen.COMPARE) }
+                    DrawerRow("Local model (Ollama)", screen == Screen.LOCAL) { go(Screen.LOCAL) }
                     DrawerRow("Search chats", screen == Screen.SEARCH) { go(Screen.SEARCH) }
                     DrawerRow("Share this chat") {
                         Export.share(ctx, vm.exportTitle(), vm.exportMarkdown())
@@ -323,6 +329,11 @@ fun CodeoApp(vm: MainViewModel) {
                     Screen.TERMINAL -> TerminalScreen(vm)
                     Screen.BUILD -> BuildScreen(vm)
                     Screen.PREVIEW -> PreviewScreen(vm)
+                    Screen.FILES -> FilesScreen(vm)
+                    Screen.SITE -> SiteScreen(vm)
+                    Screen.PROMPTS -> PromptsScreen(vm) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
+                    Screen.COMPARE -> CompareScreen(vm)
+                    Screen.LOCAL -> LocalScreen(vm)
                     Screen.SETTINGS -> SettingsScreen(vm) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
                     Screen.SEARCH -> SearchScreen(vm) { id ->
                         vm.loadChat(id)
@@ -429,6 +440,7 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
     val dictation = remember { Dictation(ctx) }
     var listening by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { dictation.stop() } }
+    LaunchedEffect(vm.draft) { vm.draft?.let { text = it; vm.draft = null } }
 
     val scope = rememberCoroutineScope()
     var check by remember { mutableStateOf<MainViewModel.SendCheck?>(null) }
@@ -795,6 +807,8 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
         }
 
         Card { SkillsSection(ctx) }
+
+        Card { MemorySection(vm) { vm.openNotes() } }
 
         SectionTitle("Saved chats")
         Card {

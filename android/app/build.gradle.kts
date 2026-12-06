@@ -20,6 +20,7 @@ android {
         targetSdk = 34
         versionCode = kxVersionCode
         versionName = kxVersionName
+        buildConfigField("String", "EXPECTED_SIG", "\"${System.getenv("KRYPTX_SIG_SHA256") ?: ""}\"")
     }
 
     signingConfigs {
@@ -46,7 +47,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     lint {
         checkReleaseBuilds = false
         abortOnError = false

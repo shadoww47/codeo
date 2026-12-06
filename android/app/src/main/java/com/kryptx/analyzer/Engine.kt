@@ -81,8 +81,8 @@ class Engine(private val ctx: Context) {
 
     private fun skillsJson(): String = SkillStore(ctx).json()
 
-    fun engineArgs(s: Settings, prompt: String, files: List<File>, chatId: String, mode: Mode = Mode.CODE, project: String = ""): List<String> {
-        val a = mutableListOf("-p", s.provider, "-e", s.endpoint, "-m", s.model)
+    fun engineArgs(s: Settings, prompt: String, files: List<File>, chatId: String, mode: Mode = Mode.CODE, project: String = "", model: String? = null): List<String> {
+        val a = mutableListOf("-p", s.provider, "-e", s.endpoint, "-m", model ?: s.model)
         if (s.apiKey.isNotEmpty()) a += listOf("-k", s.apiKey)
         files.take(40).forEach { a += listOf("-f", it.path) }
         if (mode == Mode.CHAT) {
@@ -209,6 +209,7 @@ class Engine(private val ctx: Context) {
         project: String = "",
         shell: String? = null,
         shellCwd: String = "",
+        modelOverride: String? = null,
     ): String? {
         if (!termuxInstalled()) return NOT_INSTALLED
         if (!hasAllFiles()) return "Codeo needs \"All files access\" so Termux can share files with it: Allow it when Android asks."
@@ -229,7 +230,7 @@ class Engine(private val ctx: Context) {
         } else {
             File(runDir, "ai_engine.py").writeBytes(ctx.assets.open("ai_engine.py").use { it.readBytes() })
             File(runDir, "skills.json").writeText(skillsJson())
-            sh.writeText(script(engineArgs(s, prompt, files, chatId, mode, project)))
+            sh.writeText(script(engineArgs(s, prompt, files, chatId, mode, project, modelOverride)))
         }
         if (!termuxRun("bash ${q(sh.path)}")) {
             sh.delete()
