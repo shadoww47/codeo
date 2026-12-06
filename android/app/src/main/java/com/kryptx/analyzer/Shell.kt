@@ -1,0 +1,568 @@
+package com.kryptx.analyzer
+
+import android.view.HapticFeedbackConstants
+import android.view.View
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Tap feedback (the "Haptic feedback" setting). */
+object Feel {
+    var on = true
+    fun tap(v: View) {
+        if (on) try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (e: Exception) { }
+    }
+}
+
+object Look {
+    var style by mutableStateOf("default")
+}
+
+private val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val Bad2 = Color(0xFFD1453B)
+
+fun greeting(name: String): String {
+    val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    val g = when { h < 5 -> "Good evening"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }
+    return if (name.isBlank()) g else "$g, $name"
+}
+
+fun dateText(ms: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(ms))
+
+// ---------------------------------------------------------------------------------------------- side menu
+
+@Composable
+fun NavRow(glyph: String, label: String, selected: Boolean = false, onClick: () -> Unit) {
+    val view = LocalView.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(9.dp))
+            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(glyph, fontSize = 20.sp, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.width(38.dp))
+        Text(label, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
+    }
+}
+
+@Composable
+fun MenuHeader(t: String) {
+    Text(t, color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 26.dp, top = 18.dp, bottom = 4.dp))
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun LongRow(glyph: String, label: String, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    val view = LocalView.current
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(9.dp))
+            .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+            .combinedClickable(onClick = { Feel.tap(view); onClick() }, onLongClick = { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onLong() })
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(glyph, fontSize = 16.sp, color = Muted, modifier = Modifier.width(34.dp))
+        Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
+    }
+}
+
+/** Rename, pin and delete menu for a saved chat. */
+@Composable
+fun ChatMenu(vm: MainViewModel, c: ChatMeta, dismiss: () -> Unit) {
+    var rename by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    var t by remember { mutableStateOf(c.title) }
+    val pinned = c.id in vm.settings.pinnedChats
+    if (rename) AlertDialog(
+        onDismissRequest = dismiss, title = { Text("Rename chat") },
+        text = { OutlinedTextField(value = t, onValueChange = { t = it }, singleLine = true) },
+        confirmButton = { TextButton(enabled = t.isNotBlank(), onClick = { vm.renameChat(c.id, t); dismiss() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+    ) else if (confirm) AlertDialog(
+        onDismissRequest = dismiss, title = { Text("Delete this chat?") }, text = { Text(c.title.ifEmpty { "(untitled)" }) },
+        confirmButton = { TextButton(onClick = { vm.deleteChat(c.id); dismiss() }) { Text("Delete", color = Bad2) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+    ) else AlertDialog(
+        onDismissRequest = dismiss, title = { Text(c.title.ifEmpty { "(untitled)" }, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column {
+                TextButton(onClick = { rename = true }) { Text("Rename") }
+                TextButton(onClick = { vm.togglePinChat(c.id); dismiss() }) { Text(if (pinned) "Unpin" else "Pin") }
+                TextButton(onClick = { confirm = true }) { Text("Delete", color = Bad2) }
+            }
+        },
+        confirmButton = { TextButton(onClick = dismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newChat: () -> Unit, loadChat: (String) -> Unit) {
+    val recents = remember(vm.version, vm.items.size) { vm.chats() }
+    val pins = vm.settings.pinnedChats
+    val projects = remember(vm.version) { vm.projects(false).take(4) }
+    var menuFor by remember { mutableStateOf<ChatMeta?>(null) }
+    var more by remember { mutableStateOf(false) }
+    menuFor?.let { c -> ChatMenu(vm, c) { menuFor = null } }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp)) {
+            Row(Modifier.padding(start = 26.dp, top = 24.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Codeo", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 30.sp)
+                Spacer(Modifier.width(8.dp))
+                Starburst(22.sp)
+            }
+            NavRow("◌", "Chats", screen == Screen.CHAT) { go(Screen.CHAT) }
+            NavRow("▤", "Projects", screen == Screen.PROJECTS) { go(Screen.PROJECTS) }
+            NavRow("</>", "Code", screen == Screen.CODE) { go(Screen.CODE) }
+            NavRow("▦", "Files", screen == Screen.FILES) { go(Screen.FILES) }
+            NavRow("❖", "Artifacts", screen == Screen.GALLERY) { go(Screen.GALLERY) }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
+            if (projects.isNotEmpty()) {
+                MenuHeader("Projects")
+                projects.forEach { p ->
+                    LongRow("▤", p.name, p.path == vm.project && screen == Screen.CODE, { vm.selectProject(p.path); go(Screen.CODE) }, { go(Screen.PROJECTS) })
+                }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
+            }
+            val pinned = recents.filter { it.id in pins }
+            if (pinned.isNotEmpty()) {
+                MenuHeader("Pinned")
+                pinned.forEach { c -> LongRow("★", c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+            }
+            MenuHeader(if (vm.incognito) "Recents (this chat is incognito)" else "Recents")
+            val others = recents.filter { it.id !in pins }
+            if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
+            others.take(30).forEach { c -> LongRow("◦", c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
+            NavRow(if (more) "▾" else "▸", "More", false) { more = !more }
+            if (more) {
+                listOf(
+                    Screen.PREVIEW to "Preview of code in chat",
+                    Screen.PROMPTS to "Prompt library", Screen.COMPARE to "Compare models", Screen.LOCAL to "Local model (Ollama)", Screen.SEARCH to "Search chats",
+                    Screen.PRIVACY to "Privacy and security", Screen.USAGE to "Usage and context", Screen.ENGINE to "Engine status", Screen.TIPS to "Tips and shortcuts", Screen.ABOUT to "About",
+                ).forEach { (sc, l) -> LongRow("·", l, screen == sc, { go(sc) }, {}) }
+            }
+        }
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val view = LocalView.current
+            Box(
+                Modifier.size(58.dp).clip(CircleShape).background(Accents.color).clickable { Feel.tap(view); go(Screen.SETTINGS) },
+                contentAlignment = Alignment.Center,
+            ) { Text((vm.ui.userName.firstOrNull() ?: '⚙').uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
+            Spacer(Modifier.weight(1f))
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground).clickable { Feel.tap(view); newChat() }.padding(horizontal = 26.dp, vertical = 17.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { Text("+  New chat", color = MaterialTheme.colorScheme.background, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- projects
+
+@Composable
+fun NewProjectSheet(vm: MainViewModel, dismiss: () -> Unit, created: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var goal by remember { mutableStateOf("") }
+    var tpl by remember { mutableStateOf<Template?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    SheetDialog(onDismiss = dismiss) {
+        Text("Create a project", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Text("What are you working on?", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("Name your project") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
+            Text("What are you trying to achieve?", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            OutlinedTextField(value = goal, onValueChange = { goal = it }, minLines = 3, maxLines = 6, placeholder = { Text("Describe your project, goals, or subject") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
+            Text("Start from a template (optional)", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Templates.all.forEach { t -> Pill(t.label, on = tpl?.id == t.id) { tpl = if (tpl?.id == t.id) null else t } }
+            }
+            tpl?.let { Text(it.about, fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp)) }
+            Text("The goal is saved as CODEO.md in the project, and the agent reads it every time.", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 10.dp))
+            error?.let { Text(it, color = Bad2, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+        }
+        Button(
+            enabled = name.isNotBlank(), shape = RoundedCornerShape(50),
+            onClick = {
+                error = vm.createProject(name, goal, tpl)
+                if (error == null) created()
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
+        ) { Text("Create project", fontSize = 16.sp) }
+    }
+}
+
+@Composable
+private fun ProjectMenu(vm: MainViewModel, p: MainViewModel.ProjectInfo, archived: Boolean, dismiss: () -> Unit) {
+    var mode by remember { mutableStateOf("menu") }
+    var name by remember { mutableStateOf(p.name) }
+    var error by remember { mutableStateOf<String?>(null) }
+    when (mode) {
+        "rename" -> AlertDialog(
+            onDismissRequest = dismiss, title = { Text("Rename project") },
+            text = { Column { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true); error?.let { Text(it, color = Bad2, fontSize = 13.sp) } } },
+            confirmButton = { TextButton(onClick = { error = vm.renameProject(p.path, name); if (error == null) dismiss() }) { Text("Rename") } },
+            dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+        )
+        "delete" -> AlertDialog(
+            onDismissRequest = dismiss, title = { Text("Delete ${p.name}?") },
+            text = { Column { Text("This deletes the folder and every file in it from your phone. It cannot be undone."); error?.let { Text(it, color = Bad2, fontSize = 13.sp) } } },
+            confirmButton = { TextButton(onClick = { error = vm.deleteProject(p.path); if (error == null) dismiss() }) { Text("Delete", color = Bad2) } },
+            dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+        )
+        else -> AlertDialog(
+            onDismissRequest = dismiss, title = { Text(p.name) },
+            text = {
+                Column {
+                    TextButton(onClick = { mode = "rename" }) { Text("Rename") }
+                    TextButton(onClick = { error = vm.duplicateProject(p.path); if (error == null) dismiss() }) { Text("Duplicate") }
+                    TextButton(onClick = { vm.togglePinProject(p.path); dismiss() }) { Text(if (p.pinned) "Unpin" else "Pin") }
+                    TextButton(onClick = { vm.toggleArchiveProject(p.path); dismiss() }) { Text(if (archived) "Move back to Yours" else "Archive") }
+                    TextButton(onClick = { mode = "delete" }) { Text("Delete", color = Bad2) }
+                    error?.let { Text(it, color = Bad2, fontSize = 13.sp) }
+                }
+            },
+            confirmButton = { TextButton(onClick = dismiss) { Text("Close") } },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var archived by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
+    var menuFor by remember { mutableStateOf<MainViewModel.ProjectInfo?>(null) }
+    var page by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val list = remember(vm.version, archived, query) { vm.projects(archived).filter { it.name.contains(query, true) } }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val p = treeToPath(uri)
+            if (p == null) error = "Could not read that folder." else {
+                vm.selectProject(p)
+                vm.version++
+                openCode()
+            }
+        }
+    }
+    if (sheet) NewProjectSheet(vm, { sheet = false }) { sheet = false; openCode() }
+    menuFor?.let { p -> ProjectMenu(vm, p, archived) { menuFor = null } }
+    val open = page
+    if (open != null) {
+        val info = File(open)
+        val goal = remember(open) { runCatching { File(info, "CODEO.md").readText().lines().drop(1).joinToString("\n").trim().take(600) }.getOrDefault("") }
+        val chats = remember(open, vm.version) { vm.chatsFor(open) }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
+            TextButton(onClick = { page = null }) { Text("← Projects") }
+            Text(info.name, fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
+            Text(open, fontSize = 12.sp, color = Muted, fontFamily = MonoFont, modifier = Modifier.padding(bottom = 10.dp))
+            if (goal.isNotEmpty()) Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
+                Text(goal, fontSize = 14.sp, modifier = Modifier.padding(14.dp))
+            }
+            Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.selectProject(open); vm.newChat(); openCode() }) { Text("New chat here") }
+                OutlinedButton(onClick = { vm.selectProject(open); vm.openNotes() }) { Text("Edit goal") }
+            }
+            Text("Chats in this project", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+            if (chats.isEmpty()) Text("No chats yet. Chats you have in Code mode with this project selected show up here.", fontSize = 13.sp, color = Muted)
+            chats.forEach { c ->
+                Text(c.title.ifEmpty { "(untitled)" }, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { vm.selectProject(open); openChat(c.id) }.padding(vertical = 12.dp, horizontal = 6.dp))
+            }
+        }
+        return
+    }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search projects") },
+                    shape = RoundedCornerShape(50), modifier = Modifier.weight(1f),
+                )
+                Box {
+                    TextButton(onClick = { filter = true }) { Text(if (archived) "Archived ▾" else "Yours ▾") }
+                    DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
+                        DropdownMenuItem(text = { Text("Yours") }, onClick = { archived = false; filter = false })
+                        DropdownMenuItem(text = { Text("Archived") }, onClick = { archived = true; filter = false })
+                    }
+                }
+            }
+            error?.let { Text(it, color = Bad2, fontSize = 13.sp) }
+            OutlinedButton(onClick = { pick.launch(null) }, modifier = Modifier.padding(vertical = 4.dp)) { Text("Open an existing folder…") }
+            if (list.isEmpty()) Text(
+                if (archived) "Nothing archived." else "No projects yet. Tap New project to make one. Each project is a folder on your phone in Codeo/Projects.",
+                color = Muted, modifier = Modifier.padding(top = 20.dp),
+            )
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(list, key = { it.path }) { p ->
+                    val view = LocalView.current
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
+                            .combinedClickable(onClick = { Feel.tap(view); page = p.path }, onLongClick = { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); menuFor = p })
+                            .padding(horizontal = 8.dp, vertical = 14.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(p.name, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (p.pinned) Text("  ★", color = Accents.color, fontSize = 16.sp)
+                            if (p.path == vm.project) Text("  · selected", color = Muted, fontSize = 13.sp)
+                        }
+                        Text(dateText(p.modified), color = Muted, fontSize = 15.sp)
+                    }
+                }
+                item { Spacer(Modifier.height(90.dp)) }
+            }
+        }
+        val view = LocalView.current
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(18.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground)
+                .clickable { Feel.tap(view); sheet = true }.padding(horizontal = 24.dp, vertical = 16.dp),
+        ) { Text("+  New project", color = MaterialTheme.colorScheme.background, fontSize = 17.sp, fontWeight = FontWeight.Medium) }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- artifacts (files Codeo made)
+
+private val webExt = setOf("html", "htm", "css", "js")
+private val docExt = setOf("md", "txt", "csv", "json")
+private val codeExt = setOf("py", "rs", "kt", "java", "c", "cpp", "h", "go", "ts", "tsx", "lua", "sh", "rb", "php", "swift", "cs")
+
+@Composable
+fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Unit) {
+    var filter by remember { mutableStateOf("all") }
+    var query by remember { mutableStateOf("") }
+    val all = remember(vm.version) {
+        val out = ArrayList<File>()
+        vm.projects(false).forEach { p -> File(p.path).walkTopDown().maxDepth(4).onEnter { it.name != "node_modules" && it.name != ".git" && it.name != "target" }.filter { it.isFile && it.extension.lowercase() in webExt + docExt + codeExt }.take(200).forEach { out.add(it) } }
+        out.sortedByDescending { it.lastModified() }.take(300)
+    }
+    val shown = all.filter {
+        val e = it.extension.lowercase()
+        (filter == "all" || (filter == "web" && e in webExt) || (filter == "code" && e in codeExt) || (filter == "docs" && e in docExt)) && it.name.contains(query, true)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search files") }, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth())
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("all" to "All", "web" to "Web", "code" to "Code", "docs" to "Docs").forEach { (id, l) -> Pill(l, on = filter == id) { filter = id } }
+        }
+        if (shown.isEmpty()) Text("Files Codeo and you create in your projects show up here, newest first.", color = Muted, modifier = Modifier.padding(top = 16.dp))
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(shown, key = { it.path }) { f ->
+                val e = f.extension.lowercase()
+                val view = LocalView.current
+                Surface(
+                    shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                        Feel.tap(view)
+                        if (e == "html" || e == "htm") { vm.openSite("file://${f.path}"); openSite() } else { vm.editTarget = f; openEditor() }
+                    },
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                            Text(if (e in webExt) "◧" else if (e in docExt) "▤" else "</>", color = Accents.color, fontSize = 16.sp)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(f.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text((f.parentFile?.name ?: "") + " · Edited " + dateText(f.lastModified()), fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- settings pieces
+
+@Composable
+fun SettingRow(glyph: String, title: String, value: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
+    val view = LocalView.current
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { Feel.tap(view); onClick() } else Modifier).padding(horizontal = 16.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(glyph, fontSize = 20.sp, modifier = Modifier.width(40.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 18.sp)
+            if (value != null) Text(value, fontSize = 16.sp, color = Muted)
+        }
+        trailing?.invoke()
+    }
+}
+
+@Composable
+fun SettingGroup(content: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Column { content() }
+    }
+}
+
+@Composable
+private fun Tile(label: String, selected: Boolean, light: Boolean?, onClick: () -> Unit) {
+    val bgOuter = when (light) { true -> Color(0xFFF5F2EA); false -> Color(0xFF1B1B1A); null -> Color(0xFF1B1B1A) }
+    val card = when (light) { true -> Color.White; false -> Color(0xFF2B2B29); null -> Color(0xFF2B2B29) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick)) {
+        Box(
+            Modifier.size(width = 98.dp, height = 66.dp).clip(RoundedCornerShape(10.dp)).background(bgOuter)
+                .then(if (selected) Modifier.border(2.dp, Accents.color, RoundedCornerShape(10.dp)) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(width = 80.dp, height = 48.dp).clip(RoundedCornerShape(10.dp)).background(card)) {
+                Box(Modifier.padding(start = 10.dp, top = 11.dp).size(width = 38.dp, height = 4.dp).clip(CircleShape).background(if (light == true) Color(0xFF8C8A82) else Color(0xFFB9B6AC)))
+                Box(Modifier.padding(start = 10.dp, top = 19.dp).size(width = 28.dp, height = 4.dp).clip(CircleShape).background(if (light == true) Color(0xFF8C8A82) else Color(0xFFB9B6AC)))
+                Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(10.dp).clip(CircleShape).background(Accents.color))
+            }
+        }
+        Text(label, fontSize = 14.sp, color = if (selected) Accents.color else Muted, modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+@Composable
+fun ColorModeTiles(current: String, set: (String) -> Unit) {
+    Column(Modifier.padding(16.dp)) {
+        Text("◐  Color mode", fontSize = 18.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Tile("Light", current == "light", true) { set("light") }
+            Tile("Dark", current == "dark", false) { set("dark") }
+            Tile("System", current == "system", null) { set("system") }
+        }
+    }
+}
+
+@Composable
+fun AppSettingsGroup(vm: MainViewModel) {
+    var nameDialog by remember { mutableStateOf(false) }
+    var tabMenu by remember { mutableStateOf(false) }
+    var fontMenu by remember { mutableStateOf(false) }
+    var n by remember { mutableStateOf(vm.ui.userName) }
+    if (nameDialog) AlertDialog(
+        onDismissRequest = { nameDialog = false }, title = { Text("What should I call you?") },
+        text = { OutlinedTextField(value = n, onValueChange = { n = it }, singleLine = true) },
+        confirmButton = { TextButton(onClick = { vm.setUserName(n); nameDialog = false }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { nameDialog = false }) { Text("Cancel") } },
+    )
+    SectionTitle("App")
+    SettingGroup {
+        SettingRow("☺", "Your name", vm.ui.userName.ifEmpty { "Not set" }) { n = vm.ui.userName; nameDialog = true }
+        Box {
+            SettingRow("▯", "Default tab", when (vm.ui.defaultTab) { "code" -> "Code"; "last" -> "Last used"; else -> "Chat" }) { tabMenu = true }
+            DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
+                listOf("chat" to "Chat", "code" to "Code", "last" to "Last used").forEach { (id, l) ->
+                    DropdownMenuItem(text = { Text(l) }, onClick = { vm.setSecurity { defaultTab = id }; tabMenu = false })
+                }
+            }
+        }
+        SettingRow("≋", "Haptic feedback", trailing = {
+            Switch(checked = vm.ui.haptics, onCheckedChange = { v -> vm.setSecurity { haptics = v }; Feel.on = v })
+        })
+    }
+    SectionTitle("Appearance")
+    SettingGroup {
+        ColorModeTiles(vm.ui.theme) { vm.setTheme(it) }
+    }
+    SettingGroup {
+        Box {
+            SettingRow("Tт", "Font style", when (vm.ui.fontStyle) { "mono" -> "Mono"; else -> "Default" }) { fontMenu = true }
+            DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
+                listOf("default" to "Default", "mono" to "Mono").forEach { (id, l) ->
+                    DropdownMenuItem(text = { Text(l) }, onClick = { vm.setSecurity { fontStyle = id }; Look.style = id; fontMenu = false })
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------- home pieces
+
+@Composable
+fun StarterChips(mode: Mode, pick: (String) -> Unit) {
+    val items = if (mode == Mode.CODE) listOf(
+        "Build a website" to "Build a simple website with a home page, an about page and a contact form. Put the files in the project folder and show me how to open it.",
+        "Fix failing tests" to "Run the tests, find out why they fail and fix them.",
+        "Add a feature" to "I want to add a feature to this project: ",
+        "Explain this project" to "Look through this project and explain what it does and how it is organised.",
+    ) else listOf(
+        "Learn to code" to "Teach me to code from zero. Ask me what I want to build, then give me the first small lesson and an exercise.",
+        "Fix a bug" to "I have a bug. I will paste the code and the error, and you tell me the cause and the fix.",
+        "Build a website" to "Help me plan a simple website, then write the HTML, CSS and JavaScript for it.",
+        "Explain code" to "Explain this code step by step: ",
+        "Write something" to "Help me write: ",
+    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().padding(top = 22.dp)) {
+        items.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                row.forEach { (l, p) -> Pill(l) { pick(p) } }
+            }
+        }
+    }
+}
+
+@Composable
+fun LimitCard(vm: MainViewModel) {
+    val msg = vm.limit ?: return
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Limit reached", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Text("Your provider says you have used up its rate limit or quota. Wait a little, or switch to another model.", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 2.dp))
+            Text(msg, fontSize = 11.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, fontFamily = MonoFont, modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.showModels = true }, shape = RoundedCornerShape(50)) { Text("Switch model") }
+                TextButton(onClick = { vm.limit = null }) { Text("Dismiss") }
+            }
+        }
+    }
+}

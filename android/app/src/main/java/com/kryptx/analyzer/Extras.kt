@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -82,17 +83,34 @@ val Orange: Color get() = Accents.color
 fun motionOn(ctx: Context): Boolean =
     try { AndroidSettings.Global.getFloat(ctx.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f } catch (e: Exception) { true }
 
-/** The ✻ mark; turns slowly while [spinning]. */
+/** The Codeo mark in the app: a rounded flower. While [spinning] it turns slowly and its colours shimmer; otherwise it is the accent colour. */
 @Composable
-fun Starburst(size: TextUnit, spinning: Boolean = false, seconds: Int = 10) {
+fun Starburst(size: TextUnit, spinning: Boolean = false, seconds: Int = 10) = Bloom(size, spinning, seconds)
+
+@Composable
+fun Bloom(size: TextUnit, thinking: Boolean = false, seconds: Int = 10) {
     val ctx = LocalContext.current
-    val on = spinning && remember { motionOn(ctx) }
-    val angle = if (on) {
-        val t = rememberInfiniteTransition(label = "spin")
-        val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(seconds * 1000, easing = LinearEasing)), label = "angle")
-        a
-    } else 0f
-    Text("✻", color = Orange, fontSize = size, modifier = Modifier.rotate(angle))
+    val on = thinking && remember { motionOn(ctx) }
+    val t = rememberInfiniteTransition(label = "bloom")
+    val turn by t.animateFloat(0f, 360f, infiniteRepeatable(tween(maxOf(seconds, 4) * 1000, easing = LinearEasing)), label = "turn")
+    val hue by t.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "hue")
+    val dp = with(androidx.compose.ui.platform.LocalDensity.current) { size.toDp() }
+    val accent = Orange
+    Canvas(Modifier.size(dp * 1.1f).rotate(if (on) turn else 0f)) {
+        val w = this.size.width
+        val c = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
+        for (i in 0 until 8) {
+            val col = if (on) Color.hsv((hue + i * 45f) % 360f, 0.55f, 0.95f) else accent
+            androidx.compose.ui.graphics.drawscope.rotate(i * 45f, c) {
+                drawOval(
+                    col.copy(alpha = if (i % 2 == 0) 1f else 0.78f),
+                    topLeft = androidx.compose.ui.geometry.Offset(c.x - w * 0.115f, c.y - w * 0.46f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.23f, w * 0.34f),
+                )
+            }
+        }
+        drawCircle(Color.White.copy(alpha = 0.85f), radius = w * 0.07f, center = c)
+    }
 }
 
 /** Three dots that pulse one after the other while the agent works. */
@@ -257,7 +275,7 @@ fun SearchScreen(vm: MainViewModel, open: (String) -> Unit) {
         if (q.trim().length >= 2 && hits.isEmpty() && !busy) Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp))
         LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
             items(hits, key = { it.id }) { h ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).clickable { open(h.id) }.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(9.dp)).clickable { open(h.id) }.padding(horizontal = 10.dp, vertical = 10.dp)) {
                     Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(h.snippet, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

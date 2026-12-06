@@ -125,6 +125,34 @@ class Settings(context: Context) {
     var useMemory: Boolean
         get() = p.getBoolean("useMemory", true)
         set(v) = p.edit().putBoolean("useMemory", v).apply()
+    var userName: String
+        get() = p.getString("userName", "") ?: ""
+        set(v) = p.edit().putString("userName", v.trim().take(30)).apply()
+    var nameAsked: Boolean
+        get() = p.getBoolean("nameAsked", false)
+        set(v) = p.edit().putBoolean("nameAsked", v).apply()
+    /** "default" or "mono". */
+    var fontStyle: String
+        get() = p.getString("fontStyle", "default") ?: "default"
+        set(v) = p.edit().putString("fontStyle", v).apply()
+    var haptics: Boolean
+        get() = p.getBoolean("haptics", true)
+        set(v) = p.edit().putBoolean("haptics", v).apply()
+    /** "chat", "code" or "last". */
+    var defaultTab: String
+        get() = p.getString("defaultTab", "chat") ?: "chat"
+        set(v) = p.edit().putString("defaultTab", v).apply()
+    private fun list(k: String): Set<String> = (p.getString(k, "") ?: "").split("\n").filter { it.isNotBlank() }.toSet()
+    private fun putList(k: String, v: Set<String>) = p.edit().putString(k, v.joinToString("\n")).apply()
+    var pinnedProjects: Set<String>
+        get() = list("pinP")
+        set(v) = putList("pinP", v)
+    var archivedProjects: Set<String>
+        get() = list("arcP")
+        set(v) = putList("arcP", v)
+    var pinnedChats: Set<String>
+        get() = list("pinC")
+        set(v) = putList("pinC", v)
     var mode: Mode
         get() = Mode.of(p.getString("mode", "chat"))
         set(v) = p.edit().putString("mode", v.id).apply()

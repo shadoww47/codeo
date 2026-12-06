@@ -11,7 +11,7 @@
   --ok: #3f9b6a;
   --bad: #d1453b;
   --code: #b4492a;
-  --serif: "Lora", Georgia, "Times New Roman", serif;
+  --serif: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   color-scheme: light;
 }
@@ -83,7 +83,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .it .x { color: var(--bad); }
 .it .check { color: var(--ok); }
 .it.user { justify-content: flex-end; margin-top: 22px; }
-.it.user .body { background: var(--panel); border-radius: 20px; padding: 10px 16px; max-width: 85%; white-space: pre-wrap; }
+.it.user .body { background: var(--panel); border-radius: 12px; padding: 10px 16px; max-width: 85%; white-space: pre-wrap; }
 .it.step { margin-top: 12px; }
 .it.step .body { font-weight: 600; font-size: 14px; }
 .it.result { margin-left: 18px; }
@@ -95,16 +95,16 @@ main { flex: 1; min-height: 0; position: relative; }
 .rich h4 { margin: 14px 0 4px; font-size: 18px; font-weight: 600; }
 .rich .gap { height: 10px; }
 .rich .bullet { padding-left: 12px; }
-.codeblock { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; color: var(--text); width: 100%; font-size: 13px; }
+.codeblock { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; color: var(--text); width: 100%; font-size: 13px; }
 .working { color: var(--accent); margin: 12px 0; }
-.ask { border: 1px solid var(--accent); border-radius: 20px; padding: 14px 16px; margin: 14px 0; background: var(--card); }
+.ask { border: 1px solid var(--accent); border-radius: 12px; padding: 14px 16px; margin: 14px 0; background: var(--card); }
 .ask-title { font: 600 17px var(--serif); margin-bottom: 8px; }
 .ask pre { background: var(--panel); border-radius: 10px; padding: 8px 10px; font-size: 13px; margin-bottom: 10px; max-height: 160px; overflow: auto; }
 .ask-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 .files { padding: 0 20px 6px; display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { background: var(--panel); border-radius: 999px; padding: 3px 12px; font-size: 13px; cursor: pointer; }
 .composer { padding: 6px 16px calc(14px + env(safe-area-inset-bottom)); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 12px 12px 10px 16px; box-shadow: 0 2px 10px rgba(0, 0, 0, .06); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 12px 10px 16px; box-shadow: 0 2px 10px rgba(0, 0, 0, .06); }
 .card textarea { width: 100%; resize: none; border: none; background: none; padding: 4px 0 8px; font-size: 16px; outline: none !important; }
 .card-row { display: flex; align-items: center; gap: 6px; }
 .round { width: 36px; height: 36px; padding: 0; border-radius: 50%; font-size: 18px; line-height: 1; display: grid; place-items: center; }

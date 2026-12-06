@@ -112,7 +112,7 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
       <div className="scroll">
         {items.length === 0 && (
           <div className="empty">
-            <div className="mark">✻</div>
+            <div className="mark">C</div>
             <h1>How can I help you today?</h1>
             <p className="dim">Working in <code>{state.dir}</code>. I ask before I run a command, write a file or install something.</p>
           </div>
@@ -136,7 +136,7 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
             </div>
           </div>
         )}
-        {running && !ask && <div className="working">✻ Working… <span className="dim">Esc to stop</span></div>}
+        {running && !ask && <div className="working">C Working… <span className="dim">Esc to stop</span></div>}
         <div ref={bottom} />
       </div>
       {files.length > 0 && (

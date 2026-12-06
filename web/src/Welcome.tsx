@@ -26,7 +26,7 @@ export function Welcome({ bridge, onState, onDone }: { bridge: Bridge; state?: S
 
   return (
     <div className="welcome">
-      <div className="mark">✻</div>
+      <div className="mark">C</div>
       <h1>Welcome to Codeo</h1>
       <p>Codeo is an AI coding assistant that works in a folder on your computer. It runs on your own API key, or on a model on this device.</p>
       <h3>How do you want to connect?</h3>

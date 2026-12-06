@@ -93,7 +93,7 @@ fun CodeBlock(code: String, lang: String) {
     val pal = if (isDark(MaterialTheme.colorScheme.background)) Highlight.dark else Highlight.light
     val text = remember(code, lang, pal) { Highlight.apply(code, lang, pal) }
     var copied by remember { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(9.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(lang.ifEmpty { "code" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -120,18 +120,19 @@ fun SheetDialog(onDismiss: () -> Unit, content: @Composable androidx.compose.fou
 
 @Composable
 private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Column(Modifier.padding(16.dp)) { content() }
     }
 }
 
 @Composable
 fun Pill(label: String, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
     val bg by androidx.compose.animation.animateColorAsState(if (on) Accent else MaterialTheme.colorScheme.surfaceVariant, androidx.compose.animation.core.tween(200), label = "pill")
     Text(
         label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onClick).padding(horizontal = 13.dp, vertical = 8.dp),
+        modifier = modifier.clip(RoundedCornerShape(50)).background(bg).clickable { Feel.tap(view); onClick() }.padding(horizontal = 13.dp, vertical = 8.dp),
     )
 }
 
@@ -272,7 +273,7 @@ fun TermLog(vm: MainViewModel, modifier: Modifier) {
     val state = rememberLazyListState()
     LaunchedEffect(vm.term.size) { if (vm.term.isNotEmpty()) state.scrollToItem(vm.term.size - 1) }
     SelectionContainer {
-        LazyColumn(state = state, modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(14.dp)).padding(10.dp)) {
+        LazyColumn(state = state, modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)).padding(10.dp)) {
             if (vm.term.isEmpty()) item { Text("Output appears here.", fontFamily = MonoFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(vm.term, key = { it.id }) { l ->
                 when (l.kind) {
@@ -508,6 +509,9 @@ fun TipsScreen() {
             "Prompt library" to "Ready-made prompts for learning, debugging and building, with {fields} to fill in. Save your own.",
             "Compare models" to "Ask two models the same question and read both answers.",
             "Local model" to "Side menu > Local model: install Ollama in Termux, download a small model and chat with it offline.",
+            "Side menu" to "Tap ☰. Long-press a chat to rename, pin or delete it. Projects shows your project folders; long-press one to rename, duplicate, pin, archive or delete. Artifacts lists files made in your projects.",
+            "Incognito" to "Tap the ghost at the top right of an empty chat. Nothing is saved or searchable.",
+            "Voice mode" to "Tap the ≋ button when the message box is empty, speak, and the answer is read aloud.",
             "Memory" to "Settings > Memory: facts Codeo always knows about you. Stored encrypted.",
             "Files" to "Tap + to attach files, or share a file to Codeo from another app.",
             "Permissions" to "Tap the » chip in the message box (Code mode): Ask before every action, Auto-run inside the folder, or YOLO (no questions).",
@@ -535,7 +539,7 @@ fun AboutScreen(ctx: Context) {
         }
         Card {
             Text("2.0 - also in this release", fontWeight = FontWeight.SemiBold)
-            Text("Project templates, file browser and editor, web preview, prompt library, compare two models, local model helper (Ollama), memory and CODEO.md, tutor skills.", fontSize = 14.sp)
+            Text("Tidier layout: Chat and Code at the top, with Agent, Files, Terminal, Build and Web as tabs inside Code; Settings is a list that opens one page per topic; project and permission chips sit above the message box. New look: ribbon-C app icon with a rounded-flower mark in the app, squarer cards with round buttons, all-sans text. New side menu like the Claude app (Chats, Projects, Code, Files, Artifacts), a Projects screen with search, pin, archive, rename, duplicate and delete, project goals saved as CODEO.md, chats grouped per project, Claude-style settings rows with colour-mode tiles and a font style, incognito chat, long-press chat menu (rename, pin, delete), voice mode, starter chips, a limit-reached card, haptics, default tab, and your name. Also: project templates, file browser and editor, web preview, prompt library, compare two models, local model helper (Ollama), memory and CODEO.md, tutor skills.", fontSize = 14.sp)
         }
         SectionTitle("Licences")
         Text("Lora font by Cyreal, SIL Open Font License 1.1. DejaVu fonts, free Bitstream Vera/DejaVu licence. Jetpack Compose and AndroidX, Apache 2.0.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

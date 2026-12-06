@@ -133,13 +133,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         enableEdgeToEdge()
         handleShare(intent)
         Accents.set(vm.settings.accent)
+        Feel.on = vm.settings.haptics
+        Look.style = vm.settings.fontStyle
         setContent {
             val dark = when (vm.ui.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             val d = androidx.compose.ui.platform.LocalDensity.current
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * vm.ui.fontScale)) {
             MaterialTheme(
-                typography = KxTypography,
-                shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(24.dp)),
+                typography = kxTypography(),
+                shapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(9.dp)),
                 colorScheme = if (dark) darkScheme(Accents.color) else lightScheme(Accents.color),
             ) {
                 LaunchedEffect(vm.ui.secure) {
@@ -180,14 +182,15 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
 }
 
-private enum class Screen(val label: String) {
-    CHAT("Chat"), CODE("Code"), TERMINAL("Terminal"), BUILD("Build"), PREVIEW("Preview"), FILES("Files"), SITE("Web preview"), PROMPTS("Prompt library"), COMPARE("Compare models"), LOCAL("Local model"), SETTINGS("Settings"),
+enum class Screen(val label: String) {
+    CHAT("Chat"), CODE("Code"), TERMINAL("Terminal"), BUILD("Build"), PREVIEW("Preview"), FILES("Files"), PROJECTS("Projects"), GALLERY("Artifacts"), SITE("Web preview"), PROMPTS("Prompt library"), COMPARE("Compare models"), LOCAL("Local model"), SETTINGS("Settings"),
     SEARCH("Search chats"), PRIVACY("Privacy and security"), USAGE("Usage and context"), ENGINE("Engine status"), TIPS("Tips and shortcuts"), ABOUT("About")
 }
 
 /** Round icon-style button drawn from a glyph, so no icon library is needed. */
 @Composable
 fun RoundBtn(label: String, bg: Color, fg: Color, bordered: Boolean = false, enabled: Boolean = true, size: Int = 36, onClick: () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val sc by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.86f else 1f, androidx.compose.animation.core.spring(stiffness = 600f), label = "press")
@@ -195,7 +198,7 @@ fun RoundBtn(label: String, bg: Color, fg: Color, bordered: Boolean = false, ena
     Box(
         Modifier.size(size.dp).graphicsLayer { scaleX = sc; scaleY = sc }.clip(CircleShape).background(bgAnim)
             .then(if (bordered) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, CircleShape) else Modifier)
-            .clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick),
+            .clickable(interactionSource = src, indication = null, enabled = enabled) { Feel.tap(view); onClick() },
         contentAlignment = Alignment.Center,
     ) { Text(label, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
 }
@@ -218,16 +221,35 @@ private fun DrawerRow(label: String, selected: Boolean = false, onClick: () -> U
 
 @Composable
 fun CodeoApp(vm: MainViewModel) {
-    var screen by remember { mutableStateOf(when (vm.mode) { Mode.CHAT -> Screen.CHAT; Mode.CODE -> Screen.CODE; Mode.TERMINAL -> Screen.TERMINAL; Mode.BUILD -> Screen.BUILD }) }
+    var screen by remember {
+        mutableStateOf(
+            when (vm.ui.defaultTab) {
+                "code" -> Screen.CODE
+                "last" -> when (vm.mode) { Mode.CHAT -> Screen.CHAT; Mode.CODE -> Screen.CODE; Mode.TERMINAL -> Screen.TERMINAL; Mode.BUILD -> Screen.BUILD }
+                else -> Screen.CHAT
+            },
+        )
+    }
+    LaunchedEffect(Unit) { vm.switchMode(if (screen == Screen.CODE) Mode.CODE else if (screen == Screen.CHAT) Mode.CHAT else vm.mode) }
+    var askName by remember { mutableStateOf(!vm.settings.nameAsked) }
+    var nameText by remember { mutableStateOf("") }
     var welcome by remember { mutableStateOf(!vm.ui.welcomed || vm.ui.needsKey) }
     if (welcome) {
         WelcomeScreen(vm) { welcome = false }
         return
     }
+    if (askName) AlertDialog(
+        onDismissRequest = { vm.setUserName(""); askName = false },
+        title = { Text("What should I call you?") },
+        text = { OutlinedTextField(value = nameText, onValueChange = { nameText = it }, singleLine = true, placeholder = { Text("Your name") }) },
+        confirmButton = { TextButton(onClick = { vm.setUserName(nameText); askName = false }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = { vm.setUserName(""); askName = false }) { Text("Skip") } },
+    )
     val ctx = LocalContext.current
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val recents = remember(drawer.currentValue, vm.items.size) { vm.chats() }
+    LaunchedEffect(vm.wantSite) { if (vm.wantSite) { vm.wantSite = false; screen = Screen.SITE } }
     LaunchedEffect(vm.wantFiles) { if (vm.wantFiles) { vm.wantFiles = false; screen = Screen.FILES } }
     fun go(s: Screen) {
         screen = s
@@ -241,55 +263,16 @@ fun CodeoApp(vm: MainViewModel) {
         scope.launch { drawer.close() }
     }
     val isMode = screen in listOf(Screen.CHAT, Screen.CODE, Screen.TERMINAL, Screen.BUILD)
+    val workspace = screen in listOf(Screen.CODE, Screen.FILES, Screen.TERMINAL, Screen.BUILD, Screen.SITE)
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background, modifier = Modifier.width(300.dp)) {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Row(Modifier.padding(start = 26.dp, top = 22.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Starburst(24.sp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Codeo", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 24.sp)
-                    }
-                    DrawerRow("+  New chat") {
-                        vm.newChat()
-                        go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
-                    }
-                    DrawerRow("Chat", screen == Screen.CHAT) { go(Screen.CHAT) }
-                    DrawerRow("Code", screen == Screen.CODE) { go(Screen.CODE) }
-                    DrawerRow("Terminal", screen == Screen.TERMINAL) { go(Screen.TERMINAL) }
-                    DrawerRow("Build and test", screen == Screen.BUILD) { go(Screen.BUILD) }
-                    DrawerRow("Files and editor", screen == Screen.FILES) { go(Screen.FILES) }
-                    DrawerRow("Web preview", screen == Screen.SITE) { go(Screen.SITE) }
-                    DrawerRow("Preview of code in chat", screen == Screen.PREVIEW) { go(Screen.PREVIEW) }
-                    DrawerRow("Prompt library", screen == Screen.PROMPTS) { go(Screen.PROMPTS) }
-                    DrawerRow("Compare models", screen == Screen.COMPARE) { go(Screen.COMPARE) }
-                    DrawerRow("Local model (Ollama)", screen == Screen.LOCAL) { go(Screen.LOCAL) }
-                    DrawerRow("Search chats", screen == Screen.SEARCH) { go(Screen.SEARCH) }
-                    DrawerRow("Share this chat") {
-                        Export.share(ctx, vm.exportTitle(), vm.exportMarkdown())
-                        scope.launch { drawer.close() }
-                    }
-                    DrawerRow("Save chat as Markdown") {
-                        vm.notice = Export.save(vm.exportTitle(), vm.exportMarkdown())
-                        go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
-                    }
-                    Text("Info", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 26.dp, top = 16.dp, bottom = 4.dp))
-                    DrawerRow("Privacy and security", screen == Screen.PRIVACY) { go(Screen.PRIVACY) }
-                    DrawerRow("Usage and context", screen == Screen.USAGE) { go(Screen.USAGE) }
-                    DrawerRow("Engine status", screen == Screen.ENGINE) { go(Screen.ENGINE) }
-                    DrawerRow("Tips and shortcuts", screen == Screen.TIPS) { go(Screen.TIPS) }
-                    DrawerRow("About", screen == Screen.ABOUT) { go(Screen.ABOUT) }
-                    DrawerRow("Settings", screen == Screen.SETTINGS) { go(Screen.SETTINGS) }
-                    Text("Recents", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 26.dp, top = 16.dp, bottom = 4.dp))
-                    if (recents.isEmpty()) Text("No chats yet", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 16.dp))
-                    recents.take(30).forEach { c ->
-                        DrawerRow(c.title.ifEmpty { "(untitled)" }) {
-                            vm.loadChat(c.id)
-                            go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
-                        }
-                    }
-                }
+            ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.background, modifier = Modifier.width(320.dp)) {
+                DrawerContent(
+                    vm, screen, { sc -> go(sc) },
+                    { vm.newChat(); go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) },
+                    { id -> vm.loadChat(id); go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) },
+                )
             }
         },
     ) {
@@ -297,18 +280,39 @@ fun CodeoApp(vm: MainViewModel) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundBtn("☰", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) { scope.launch { drawer.open() } }
                 Text(
-                    if (isMode) "Codeo" else screen.label,
+                    if (vm.incognito) "Incognito chat" else if (isMode || workspace) "Codeo" else screen.label,
                     fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 19.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
                 )
-                RoundBtn("+", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
+                if (vm.incognito) RoundBtn("✕", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
+                    vm.newChat()
+                    go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
+                } else if (isMode && (screen == Screen.CHAT || screen == Screen.CODE) && vm.items.isEmpty()) RoundBtn("👻", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
+                    vm.startIncognito()
+                } else RoundBtn("+", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
                     vm.newChat()
                     go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
                 }
             }
-            if (isMode) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(Screen.CHAT, Screen.CODE, Screen.TERMINAL, Screen.BUILD).forEach { sc -> Pill(sc.label, on = screen == sc) { go(sc) } }
+            if (screen == Screen.CHAT || workspace) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Pill("Chat", on = screen == Screen.CHAT) { go(Screen.CHAT) }
+                    Pill("Code", on = workspace) { go(Screen.CODE) }
+                    if (vm.project.isNotEmpty() && workspace) Text(
+                        "▣ " + vm.project.substringAfterLast('/'), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(start = 8.dp).clickable { vm.showProjects = true },
+                    )
+                }
+            }
+            if (workspace) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(Screen.CODE to "Agent", Screen.FILES to "Files", Screen.TERMINAL to "Terminal", Screen.BUILD to "Build", Screen.SITE to "Web").forEach { (sc, l) ->
+                        Text(
+                            l, fontSize = 14.sp, fontWeight = if (screen == sc) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (screen == sc) Orange else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { go(sc) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
+                    }
                 }
             }
             val warns = remember { Tamper.warnings(ctx, vm.settings) }
@@ -330,6 +334,8 @@ fun CodeoApp(vm: MainViewModel) {
                     Screen.BUILD -> BuildScreen(vm)
                     Screen.PREVIEW -> PreviewScreen(vm)
                     Screen.FILES -> FilesScreen(vm)
+                    Screen.PROJECTS -> ProjectsScreen(vm, { go(Screen.CODE) }) { id -> vm.loadChat(id); go(Screen.CODE) }
+                    Screen.GALLERY -> GalleryScreen(vm, { screen = Screen.FILES }, { screen = Screen.SITE })
                     Screen.SITE -> SiteScreen(vm)
                     Screen.PROMPTS -> PromptsScreen(vm) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
                     Screen.COMPARE -> CompareScreen(vm)
@@ -380,9 +386,9 @@ fun WelcomeScreen(vm: MainViewModel, done: () -> Unit) {
         options.forEach { (id, label) ->
             val on = provider == id
             Surface(
-                shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface,
                 border = androidx.compose.foundation.BorderStroke(if (on) 2.dp else 1.dp, if (on) Orange else MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).clickable { provider = id },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).clickable { provider = id },
             ) { Text(label, modifier = Modifier.padding(16.dp), fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal) }
         }
         if (needsKey) {
@@ -492,17 +498,20 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                     Column(Modifier.fillMaxWidth().padding(top = 90.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Starburst(44.sp, spinning = true, seconds = 14)
                         Spacer(Modifier.height(10.dp))
-                        Text(if (vm.mode == Mode.CODE) "What shall we build?" else "How can I help you today?", fontFamily = SerifFont, fontSize = 30.sp, lineHeight = 36.sp, textAlign = TextAlign.Center)
+                        Text(if (vm.incognito) "Incognito chat" else greeting(vm.ui.userName), fontFamily = SerifFont, fontSize = 30.sp, lineHeight = 36.sp, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            if (vm.mode == Mode.CODE) "Pick a project folder, then tell me what to write, run, build or fix. I ask before I run a command, write a file or install something."
+                            if (vm.incognito) "This chat is not saved in your history or search, and it is wiped when you close it."
+                            else if (vm.mode == Mode.CODE) "Pick a project folder, then tell me what to write, run, build or fix. I ask before I run a command, write a file or install something."
                             else "Ask anything: questions, writing, learning, code in any language. Switch to Code mode to build and run things.",
                             color = dim, fontSize = 14.sp, textAlign = TextAlign.Center,
                         )
+                        if (!vm.incognito) StarterChips(vm.mode) { p -> text = p }
                     }
                 }
             }
             itemsIndexed(vm.items, key = { _, it -> it.id }) { idx, it -> FadeIn(animate = idx >= vm.items.size - 2 && vm.running) { ItemView(it, dim) } }
+            if (!vm.running && vm.items.lastOrNull()?.kind == Kind.TEXT) item { Row(Modifier.padding(top = 4.dp, bottom = 10.dp)) { Bloom(14.sp) } }
             if (vm.ask != null) item { AskCard(vm) }
             if (vm.running && vm.ask == null) item {
                 Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -518,6 +527,11 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                 TextButton(onClick = { vm.notice = null }) { Text("OK") }
             }
         }
+        LimitCard(vm)
+        if (vm.mode == Mode.CODE) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("▣ ${if (vm.project.isEmpty()) "Choose project" else vm.project.substringAfterLast('/')}", modifier = Modifier.widthIn(max = 200.dp)) { vm.showProjects = true }
+            Pill("» ${vm.ui.perm.label}") { vm.setPerm(vm.ui.perm.next()) }
+        }
         if (vm.files.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).horizontalScroll(rememberScrollState())) {
                 vm.files.forEach { f ->
@@ -527,12 +541,8 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill("✻ ${vm.ui.model.substringAfterLast('/')}  ▾", modifier = Modifier.widthIn(max = 260.dp)) { vm.showModels = true }
-            if (vm.mode == Mode.CODE) Pill("▣ ${if (vm.project.isEmpty()) "Choose project" else vm.project.substringAfterLast('/')}  ▾", modifier = Modifier.widthIn(max = 220.dp)) { vm.showProjects = true }
-        }
         Surface(
-            shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp,
+            shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp,
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
@@ -549,11 +559,8 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RoundBtn("+", Color.Transparent, MaterialTheme.colorScheme.onSurface, bordered = true) { pick.launch(arrayOf("*/*")) }
                     Spacer(Modifier.width(8.dp))
-                    if (vm.mode == Mode.CODE) Text(
-                        "» ${vm.ui.perm.label}", fontSize = 13.sp, color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).clip(RoundedCornerShape(50)).clickable { vm.setPerm(vm.ui.perm.next()) }.padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                    Spacer(Modifier.weight(1f))
+                    Pill("◆ ${vm.ui.model.substringAfterLast('/')}", modifier = Modifier.widthIn(max = 150.dp)) { vm.showModels = true }
+                    Spacer(Modifier.weight(1f, fill = true))
                     RoundBtn(if (listening) "■" else "🎤", Color.Transparent, if (listening) Red else dim) {
                         if (listening) {
                             dictation.stop()
@@ -566,7 +573,18 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                         if (running) {
                             RoundBtn("■", MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.surface) { vm.cancel() }
                         } else {
-                            RoundBtn("↑", if (text.isNotBlank()) Orange else MaterialTheme.colorScheme.surfaceVariant, if (text.isNotBlank()) Color.White else dim, enabled = text.isNotBlank()) {
+                            RoundBtn(if (text.isNotBlank()) "↑" else "≋", if (text.isNotBlank()) Orange else MaterialTheme.colorScheme.onBackground, if (text.isNotBlank()) Color.White else MaterialTheme.colorScheme.background, enabled = true) {
+                                if (text.isBlank()) {
+                                    // voice mode: speak, it is sent when you stop talking, and the answer is read aloud
+                                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { mic.launch(Manifest.permission.RECORD_AUDIO); return@RoundBtn }
+                                    listening = true
+                                    dictation.start(
+                                        onPartialText = { p -> text = p },
+                                        onFinalText = { f -> listening = false; text = ""; if (f.isNotBlank()) { vm.speakNext = true; vm.send(f) } },
+                                        onFail = { m -> vm.notice = m; listening = false },
+                                    )
+                                    return@RoundBtn
+                                }
                                 scope.launch {
                                     val chk = withContext(kotlinx.coroutines.Dispatchers.IO) { vm.checkSend(text) }
                                     if (chk.secrets.isEmpty() && chk.files.isEmpty()) {
@@ -590,7 +608,7 @@ fun ItemView(it: Item, dim: Color) {
     SelectionContainer {
         when (it.kind) {
             Kind.USER -> Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), horizontalArrangement = Arrangement.End) {
-                Surface(color = surf, shape = RoundedCornerShape(20.dp), modifier = Modifier.widthIn(max = 320.dp)) {
+                Surface(color = surf, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 320.dp)) {
                     Text(it.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
                 }
             }
@@ -622,7 +640,7 @@ fun ItemView(it: Item, dim: Color) {
 @Composable
 fun AskCard(vm: MainViewModel) {
     val a = vm.ask ?: return
-    Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, Orange), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, Orange), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text("Allow Codeo to ${toolTitle(a.tool)}?", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
@@ -657,15 +675,33 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
     var key by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
     var chats by remember { mutableStateOf(vm.chats()) }
+    var page by remember { mutableStateOf("") }
+    androidx.activity.compose.BackHandler(enabled = page != "") { page = "" }
 
     @Composable
     fun Card(content: @Composable () -> Unit) {
-        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
             Column(Modifier.padding(16.dp)) { content() }
         }
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        if (page == "") {
+            SettingGroup {
+                SettingRow("✻", "Model", ui.provider + " · " + ui.model.substringAfterLast('/')) { page = "model" }
+                SettingRow("◐", "Appearance and app", "Colour mode, accent, font, name") { page = "look" }
+                SettingRow("⛨", "Security and privacy", "Lock, privacy mode, wipe") { page = "sec" }
+                SettingRow("≋", "Voice and alerts", "Read aloud, notifications") { page = "voice" }
+                SettingRow("»", "Agent", "Steps, thinking lines") { page = "agent" }
+                SettingRow("★", "Skills", "Playbooks the agent can use") { page = "skills" }
+                SettingRow("☺", "Memory", "What Codeo should always know") { page = "memory" }
+                SettingRow("◌", "Saved chats", "${chats.size} saved") { page = "chats" }
+                SettingRow("ⓘ", "About", "Version ${BuildConfigVersion.name(ctx)}") { page = "about" }
+            }
+        } else {
+            TextButton(onClick = { page = "" }) { Text("← Settings") }
+        }
+        if (page == "model") {
         SectionTitle("Model")
         Card {
             Box {
@@ -689,12 +725,9 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             TextButton(onClick = { vm.showModels = true }) { Text("Browse and switch models…") }
         }
 
-        SectionTitle("Appearance")
-        Card {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (id, label) -> Pill(label, on = ui.theme == id) { vm.setTheme(id) } }
-            }
         }
+        if (page == "look") {
+        AppSettingsGroup(vm)
 
         Card {
             Text("Accent colour", fontWeight = FontWeight.SemiBold)
@@ -713,6 +746,8 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             }
         }
 
+        }
+        if (page == "sec") {
         SectionTitle("Security and privacy")
         Card {
             val act = ctx as? androidx.fragment.app.FragmentActivity
@@ -772,6 +807,8 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             }
         }
 
+        }
+        if (page == "voice") {
         SectionTitle("Voice and alerts")
         Card {
             val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> vm.setNotify(ok) }
@@ -790,6 +827,8 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             }
         }
 
+        }
+        if (page == "agent") {
         SectionTitle("Agent")
         Card {
             Text("Permissions (Code mode)", fontWeight = FontWeight.SemiBold)
@@ -806,10 +845,16 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             }
         }
 
+        }
+        if (page == "skills") {
         Card { SkillsSection(ctx) }
 
+        }
+        if (page == "memory") {
         Card { MemorySection(vm) { vm.openNotes() } }
 
+        }
+        if (page == "chats") {
         SectionTitle("Saved chats")
         Card {
             if (chats.isEmpty()) Text("No saved chats yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -827,22 +872,26 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             }
         }
 
+        }
+        if (page == "about") {
         SectionTitle("About")
         Text("Codeo ${BuildConfigVersion.name(ctx)} · ${ui.provider}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Engine status, usage, tips and licences are in the side menu under Info.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Spacer(Modifier.height(40.dp))
     }
 }
 
 
-val AppFont = FontFamily(
+private val DefaultFont = FontFamily(
     Font(R.font.dejavusans, FontWeight.Normal),
     Font(R.font.dejavusans_bold, FontWeight.Bold),
 )
+val AppFont: FontFamily get() = when (Look.style) { "mono" -> MonoFont; else -> DefaultFont }
 val MonoFont = FontFamily(Font(R.font.dejavusansmono, FontWeight.Normal))
-val SerifFont = FontFamily(Font(R.font.lora, FontWeight.Normal), Font(R.font.lora, FontWeight.Medium), Font(R.font.lora, FontWeight.SemiBold), Font(R.font.lora, FontWeight.Bold))
+val SerifFont = FontFamily(Font(R.font.dejavusans, FontWeight.Normal), Font(R.font.dejavusans, FontWeight.Medium), Font(R.font.dejavusans_bold, FontWeight.SemiBold), Font(R.font.dejavusans_bold, FontWeight.Bold))
 
-private val KxTypography: Typography = Typography().let { t ->
+private fun kxTypography(): Typography = Typography().let { t ->
     fun TextStyle.f() = copy(fontFamily = AppFont)
     t.copy(
         displayLarge = t.displayLarge.f(), displayMedium = t.displayMedium.f(), displaySmall = t.displaySmall.f(),

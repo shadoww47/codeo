@@ -54,7 +54,7 @@ export function App() {
     <div className={sideOpen ? "app side-open" : "app"}>
       <aside className="side">
         <div className="brand">
-          <span className="mark">✻</span>
+          <span className="mark">C</span>
           <span className="name">Codeo</span>
         </div>
         <button className="nav new" onClick={() => void newChat()}>

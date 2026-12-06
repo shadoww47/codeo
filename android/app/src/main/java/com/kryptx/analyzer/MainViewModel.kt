@@ -21,7 +21,7 @@ import java.io.File
 data class Ask(val tool: String, val what: String)
 
 /** What the settings screens show; replaced as a whole when something changes so Compose redraws. */
-data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean, val theme: String, val accent: String, val fontScale: Float, val speak: Boolean, val notify: Boolean, val lockMode: String, val lockAfter: Int, val secure: Boolean, val privacy: Boolean, val confirmFiles: Boolean, val scanSecrets: Boolean, val useMemory: Boolean = true)
+data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean, val theme: String, val accent: String, val fontScale: Float, val speak: Boolean, val notify: Boolean, val lockMode: String, val lockAfter: Int, val secure: Boolean, val privacy: Boolean, val confirmFiles: Boolean, val scanSecrets: Boolean, val useMemory: Boolean = true, val userName: String = "", val fontStyle: String = "default", val haptics: Boolean = true, val defaultTab: String = "chat")
 
 /** One line in the terminal/build log. kind: 0 command, 1 output, 2 system message. */
 data class TermLine(val id: Long, val text: String, val kind: Int)
@@ -52,6 +52,145 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var editTarget by mutableStateOf<File?>(null)
 
     var wantFiles by mutableStateOf(false)
+
+    /** Bumped when chats or projects change, so lists redraw. */
+    var version by mutableStateOf(0)
+    var incognito by mutableStateOf(false)
+    /** Set when the provider answered with a rate limit or quota error. */
+    var limit by mutableStateOf<String?>(null)
+    /** Read the next answer aloud (voice mode). */
+    var speakNext = false
+    /** Web page the Web preview screen should open. */
+    var siteUrl by mutableStateOf("")
+
+    fun startIncognito() {
+        persist()
+        clearChat()
+        incognito = true
+        viewModelScope.launch(Dispatchers.IO) { engine.resetAsk() }
+    }
+
+    fun renameChat(id: String, t: String) {
+        if (t.isBlank()) return
+        if (id == chatId) title = t.trim().take(80)
+        store.rename(id, t)
+        version++
+    }
+
+    fun deleteChat(id: String) {
+        store.delete(id)
+        settings.pinnedChats = settings.pinnedChats - id
+        if (id == chatId) clearChat()
+        version++
+    }
+
+    fun togglePinChat(id: String) {
+        val s = settings.pinnedChats
+        settings.pinnedChats = if (id in s) s - id else s + id
+        version++
+    }
+
+    fun setUserName(n: String) {
+        settings.userName = n
+        settings.nameAsked = true
+        refresh()
+    }
+
+    // ---- projects
+    class ProjectInfo(val path: String, val name: String, val modified: Long, val pinned: Boolean)
+
+    fun projects(archived: Boolean): List<ProjectInfo> {
+        val all = LinkedHashSet<String>()
+        projectsRoot.listFiles { f -> f.isDirectory }?.forEach { all.add(it.path) }
+        settings.recentProjects.filter { File(it).isDirectory }.forEach { all.add(it) }
+        val pins = settings.pinnedProjects
+        val arc = settings.archivedProjects
+        return all.filter { (it in arc) == archived }.map { ProjectInfo(it, File(it).name, File(it).lastModified(), it in pins) }
+            .sortedWith(compareByDescending<ProjectInfo> { it.pinned }.thenByDescending { it.modified })
+    }
+
+    fun chatsFor(path: String): List<ChatMeta> = store.list().filter { it.project == path }
+
+    fun togglePinProject(path: String) {
+        val s = settings.pinnedProjects
+        settings.pinnedProjects = if (path in s) s - path else s + path
+        version++
+    }
+
+    fun toggleArchiveProject(path: String) {
+        val s = settings.archivedProjects
+        settings.archivedProjects = if (path in s) s - path else s + path
+        version++
+    }
+
+    private fun swapPath(old: String, new: String?) {
+        settings.recentProjects = settings.recentProjects.mapNotNull { if (it == old) new else it }
+        settings.pinnedProjects = settings.pinnedProjects.mapNotNull { if (it == old) new else it }.toSet()
+        settings.archivedProjects = settings.archivedProjects.mapNotNull { if (it == old) new else it }.toSet()
+        if (project == old) {
+            project = new ?: ""
+            termCwd = project
+            settings.project = project
+        }
+    }
+
+    fun renameProject(path: String, name: String): String? {
+        val clean = name.trim().replace(Regex("[^A-Za-z0-9._ -]"), "").trim()
+        if (clean.isEmpty()) return "Type a project name."
+        val src = File(path)
+        val dst = File(src.parentFile, clean)
+        if (dst.exists()) return "A project with that name already exists."
+        if (!src.renameTo(dst)) return "Could not rename the folder."
+        swapPath(path, dst.path)
+        version++
+        return null
+    }
+
+    fun duplicateProject(path: String): String? {
+        val src = File(path)
+        var n = 1
+        var dst = File(src.parentFile, src.name + " copy")
+        while (dst.exists()) dst = File(src.parentFile, src.name + " copy " + (++n))
+        return try {
+            src.copyRecursively(dst)
+            version++
+            null
+        } catch (e: Exception) {
+            "Could not copy: ${e.message}"
+        }
+    }
+
+    fun deleteProject(path: String): String? {
+        return try {
+            if (!File(path).deleteRecursively()) "Some files could not be deleted."
+            else {
+                swapPath(path, null)
+                version++
+                null
+            }
+        } catch (e: Exception) {
+            "Could not delete: ${e.message}"
+        }
+    }
+
+    /** Creates a project folder; the goal is saved in CODEO.md so the agent always reads it. */
+    fun createProject(name: String, goal: String, template: Template?): String? {
+        val err = newProject(name, template)
+        if (err != null) return err
+        if (goal.isNotBlank()) try {
+            File(project, "CODEO.md").writeText("# ${File(project).name}\n\n${goal.trim()}\n")
+        } catch (e: Exception) {
+        }
+        version++
+        return null
+    }
+
+    /** Opens a web page in the Web preview screen. */
+    fun openSite(url: String) {
+        siteUrl = url
+        wantSite = true
+    }
+    var wantSite by mutableStateOf(false)
 
     /** Opens (and creates, if needed) the project's CODEO.md in the editor. */
     fun openNotes() {
@@ -90,7 +229,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val projectsRoot: File get() = File(Environment.getExternalStorageDirectory(), "Codeo/Projects")
 
     private fun persist() {
-        if (!settings.privacy) store.save(chatId, title, lines)
+        if (!settings.privacy && !incognito) store.save(chatId, title, lines, if (mode == Mode.CODE) project else "")
     }
 
     // ---- app lock
@@ -104,7 +243,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onStopped() {
         foreground = false
         stoppedAt = android.os.SystemClock.elapsedRealtime()
-        if (settings.privacy && !running && !termRunning) viewModelScope.launch(Dispatchers.IO) { engine.wipeSessions() }
+        if ((settings.privacy || incognito) && !running && !termRunning) viewModelScope.launch(Dispatchers.IO) { engine.wipeSessions() }
     }
 
     fun onStarted() {
@@ -125,7 +264,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return SendCheck(secrets, if (settings.confirmFiles) files.toList() else emptyList())
     }
 
-    private fun snapshot() = UiSettings(settings.provider, settings.endpoint, settings.model, settings.apiKey.isNotEmpty(), settings.perm, settings.thinking, settings.needsKey, settings.welcomed, settings.theme, settings.accent, settings.fontScale, settings.speak, settings.notify, settings.lockMode, settings.lockAfter, settings.secure, settings.privacy, settings.confirmFiles, settings.scanSecrets, settings.useMemory)
+    private fun snapshot() = UiSettings(settings.provider, settings.endpoint, settings.model, settings.apiKey.isNotEmpty(), settings.perm, settings.thinking, settings.needsKey, settings.welcomed, settings.theme, settings.accent, settings.fontScale, settings.speak, settings.notify, settings.lockMode, settings.lockAfter, settings.secure, settings.privacy, settings.confirmFiles, settings.scanSecrets, settings.useMemory, settings.userName, settings.fontStyle, settings.haptics, settings.defaultTab)
 
     fun refresh() {
         ui = snapshot()
@@ -303,6 +442,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     lines.add(ChatLine(1, buf.trim()))
                 }
                 buf = ""
+                limit = if (err != null && Regex("429|rate.?limit|quota|too many requests|exceeded", RegexOption.IGNORE_CASE).containsMatchIn(err)) err.take(200) else null
                 if (err != null) {
                     folder.items.add(newItem(Kind.ERROR, err))
                     lines.add(ChatLine(6, err))
@@ -317,7 +457,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ask = null
                 persist()
                 val answer = folder.items.lastOrNull { it.kind == Kind.TEXT }?.text.orEmpty()
-                if (err == null && settings.speak && answer.isNotBlank() && foreground) speaker.speak(answer)
+                if (err == null && (settings.speak || speakNext) && answer.isNotBlank() && foreground) speaker.speak(answer)
+                speakNext = false
                 if (settings.notify && !foreground) Notifier.done(getApplication<Application>(), if (err == null) "Codeo finished" else "Codeo stopped", err ?: answer.ifBlank { "Your task is done." })
             }
         }
@@ -361,6 +502,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newChat() {
         persist()
+        incognito = false
         clearChat()
         viewModelScope.launch(Dispatchers.IO) { engine.resetAsk() }
     }

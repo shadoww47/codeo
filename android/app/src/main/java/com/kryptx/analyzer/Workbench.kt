@@ -69,7 +69,7 @@ private val Err = Color(0xFFD1453B)
 
 @Composable
 private fun Box2(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Column(Modifier.padding(16.dp)) { content() }
     }
 }
@@ -194,7 +194,7 @@ private fun EditorView(file: File, close: () -> Unit) {
         }
         if (msg.isNotEmpty()) Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (problem != null) Text(problem, modifier = Modifier.padding(top = 12.dp), color = Err)
-        else Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxSize().padding(vertical = 8.dp)) {
+        else Surface(shape = RoundedCornerShape(9.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxSize().padding(vertical = 8.dp)) {
             BasicTextField(
                 value = text, onValueChange = { text = it; msg = "" },
                 textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = MonoFont, fontSize = 13.sp, lineHeight = 19.sp),
@@ -215,7 +215,7 @@ fun SiteScreen(vm: MainViewModel) {
     val pages = remember(vm.project) {
         if (vm.project.isEmpty()) emptyList() else File(vm.project).walkTopDown().maxDepth(3).filter { it.isFile && it.extension.lowercase() in setOf("html", "htm") }.take(30).toList()
     }
-    var url by remember { mutableStateOf(pages.firstOrNull { it.name == "index.html" }?.let { "file://${it.path}" } ?: pages.firstOrNull()?.let { "file://${it.path}" } ?: "") }
+    var url by remember { mutableStateOf(vm.siteUrl.ifEmpty { null } ?: pages.firstOrNull { it.name == "index.html" }?.let { "file://${it.path}" } ?: pages.firstOrNull()?.let { "file://${it.path}" } ?: "") }
     var web by remember { mutableStateOf<WebView?>(null) }
     fun norm(u: String): String = when {
         u.startsWith("/") -> "file://$u"
@@ -317,7 +317,7 @@ fun PromptsScreen(vm: MainViewModel, use: () -> Unit) {
         }
         LazyColumn(Modifier.fillMaxSize()) {
             items(list, key = { (if (it.builtIn) "b:" else "c:") + it.title }) { sp ->
-                Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).clickable { picked = sp }) {
+                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).clickable { picked = sp }) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(sp.title, fontWeight = FontWeight.SemiBold)
