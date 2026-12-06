@@ -68,7 +68,7 @@ object BuildTools {
     }
 
     private val risky = listOf(
-        Regex("""\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(/|~|\$HOME|\*|\.\s*$)"""),
+        Regex("""\brm\s+(-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(/|~|[$]HOME|\*|\.\s*$)"""),
         Regex("""\brm\s+-[a-zA-Z]*r[a-zA-Z]*\s+/"""),
         Regex("""\bmkfs(\.\w+)?\b"""),
         Regex("""\bdd\s+.*\bof=/dev/"""),
