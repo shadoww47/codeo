@@ -219,7 +219,7 @@ fun ProjectDialog(vm: MainViewModel) {
         if (uri != null) {
             val p = treeToPath(uri)
             if (p == null) error = "Could not read that folder." else {
-                vm.setProject(p)
+                vm.selectProject(p)
                 vm.showProjects = false
             }
         }
@@ -254,7 +254,7 @@ fun ProjectDialog(vm: MainViewModel) {
                     p.removePrefix(Environment.getExternalStorageDirectory().path + "/"), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     fontWeight = if (p == vm.project) FontWeight.SemiBold else FontWeight.Normal,
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (p == vm.project) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent).clickable {
-                        vm.setProject(p)
+                        vm.selectProject(p)
                         vm.showProjects = false
                     }.padding(horizontal = 12.dp, vertical = 11.dp),
                 )

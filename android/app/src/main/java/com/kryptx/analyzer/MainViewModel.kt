@@ -160,7 +160,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settings.mode = m
     }
 
-    fun setProject(path: String) {
+    fun selectProject(path: String) {
         project = path
         termCwd = path
         settings.project = path
@@ -174,7 +174,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return try {
             d.mkdirs()
             if (template != null) Templates.create(template, d)
-            setProject(d.path)
+            selectProject(d.path)
             null
         } catch (e: Exception) {
             "Could not create the folder: ${e.message}"
