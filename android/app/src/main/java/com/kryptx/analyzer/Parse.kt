@@ -1,6 +1,6 @@
 package com.kryptx.analyzer
 
-enum class Kind { USER, TEXT, STEP, RESULT, ERROR, THOUGHT, CODE, OK }
+enum class Kind { USER, TEXT, STEP, RESULT, ERROR, THOUGHT, CODE, OK, PLAN, DIFF }
 
 data class Item(val id: Long, val kind: Kind, val text: String, val lang: String = "")
 
@@ -9,6 +9,8 @@ fun newItem(kind: Kind, text: String, lang: String = "") = Item(counter++, kind,
 
 /** Engine line grammar (same as the terminal and web UIs). */
 fun classify(line: String): Kind = when {
+    line.startsWith("\u2610 ") || line.startsWith("\u2611 ") -> Kind.PLAN
+    line.startsWith("\u0394 ") || line.startsWith("\u2502") -> Kind.DIFF
     line.startsWith("~ ") -> Kind.THOUGHT
     line.startsWith("● ") -> Kind.STEP
     line.startsWith("  └") || line.startsWith("    ") -> Kind.RESULT
@@ -19,6 +21,8 @@ fun classify(line: String): Kind = when {
 
 fun strip(line: String, kind: Kind): String = when (kind) {
     Kind.THOUGHT, Kind.STEP, Kind.ERROR, Kind.OK -> line.drop(2)
+    Kind.PLAN -> line
+    Kind.DIFF -> if (line.startsWith("\u0394 ")) line.drop(2) else line.drop(1)
     Kind.RESULT -> line.replace(Regex("^ {2}└ ?"), "").replace(Regex("^ {4}"), "")
     else -> line
 }
@@ -29,6 +33,8 @@ fun lineCode(kind: Kind): Int = when (kind) {
     Kind.RESULT -> 3
     Kind.ERROR -> 6
     Kind.THOUGHT -> 8
+    Kind.PLAN -> 9
+    Kind.DIFF -> 10
     else -> 1
 }
 
@@ -57,6 +63,15 @@ class Folder {
         val kind = classify(line)
         val text = strip(line, kind)
         when {
+            kind == Kind.PLAN -> {
+                if (last?.kind == Kind.PLAN) items[items.lastIndex] = last.copy(text = last.text + "\n" + text)
+                else {
+                    val old = items.indexOfLast { x -> x.kind == Kind.PLAN }
+                    if (old >= 0) items.removeAt(old)
+                    items.add(newItem(kind, text))
+                }
+            }
+            kind == Kind.DIFF && !line.startsWith("\u0394 ") && last?.kind == Kind.DIFF -> items[items.lastIndex] = last.copy(text = last.text + "\n" + text)
             kind == Kind.RESULT && last?.kind == Kind.RESULT -> items[items.lastIndex] = last.copy(text = last.text + "\n" + text)
             kind == Kind.TEXT && last?.kind == Kind.TEXT -> items[items.lastIndex] = last.copy(text = last.text + "\n" + text)
             kind == Kind.THOUGHT && last?.kind == Kind.THOUGHT -> items[items.lastIndex] = last.copy(text = last.text + " " + text)

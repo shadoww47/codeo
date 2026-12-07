@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -96,7 +96,7 @@ fun Bloom(size: TextUnit, thinking: Boolean = false, seconds: Int = 10) {
     val hue by t.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "hue")
     val dp = with(androidx.compose.ui.platform.LocalDensity.current) { size.toDp() }
     val accent = Orange
-    Canvas(Modifier.size(dp * 1.1f).rotate(if (on) turn else 0f)) {
+    Canvas(Modifier.size(dp * 1.1f).then(androidx.compose.ui.Modifier.rotate(if (on) turn else 0f))) {
         val w = this.size.width
         val c = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
         for (i in 0 until 8) {

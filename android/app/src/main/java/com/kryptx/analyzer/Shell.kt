@@ -566,3 +566,62 @@ fun LimitCard(vm: MainViewModel) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------- plan and diff cards
+
+@Composable
+fun PlanCard(text: String) {
+    val rows = text.lines().filter { r -> r.isNotBlank() }
+    val done = rows.count { r -> r.startsWith("\u2611") }
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Plan  ·  $done of ${rows.size} done", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Muted)
+            rows.forEach { r ->
+                val ok = r.startsWith("\u2611")
+                Row(Modifier.padding(top = 6.dp)) {
+                    Text(r.take(1), color = if (ok) Color(0xFF3F9B6A) else Muted, modifier = Modifier.width(24.dp))
+                    Text(
+                        r.drop(2), fontSize = 14.sp, color = if (ok) Muted else MaterialTheme.colorScheme.onSurface,
+                        textDecoration = if (ok) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DiffCard(text: String, undone: List<String>, onUndo: (String) -> Unit) {
+    val lines = text.lines()
+    val head = lines.firstOrNull().orEmpty()
+    val id = Regex("#(\\d+)$").find(head)?.groupValues?.get(1)
+    val title = head.replace(Regex(" #\\d+$"), "")
+    val body = lines.drop(1)
+    var open by remember(text) { mutableStateOf(false) }
+    val long = body.size > 12
+    val shown = if (open || !long) body else body.take(12)
+    val green = Color(0xFF3F9B6A)
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("\u0394 $title", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                if (id != null) {
+                    if (id in undone) Text("Undone \u2713", color = Muted, fontSize = 13.sp)
+                    else TextButton(onClick = { onUndo(id) }) { Text("Undo", color = Accents.color) }
+                }
+            }
+            shown.forEach { l ->
+                Text(
+                    l.ifEmpty { " " }, fontFamily = MonoFont, fontSize = 12.sp, maxLines = 3,
+                    color = when {
+                        l.startsWith("+") -> green
+                        l.startsWith("-") -> Bad2
+                        l.startsWith("@@") -> Accents.color
+                        else -> Muted
+                    },
+                )
+            }
+            if (long) Text(if (open) "Show less \u25B4" else "Show ${body.size - 12} more lines \u25BE", color = Accents.color, fontSize = 12.sp, modifier = Modifier.clickable { open = !open }.padding(top = 6.dp))
+        }
+    }
+}

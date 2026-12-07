@@ -52,6 +52,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var editTarget by mutableStateOf<File?>(null)
 
     var wantFiles by mutableStateOf(false)
+    /** Set by the widget, the quick tile or a shortcut intent. */
+    var shortcut by mutableStateOf<String?>(null)
+
+    /** Ids of file edits that were undone. */
+    val undone = mutableStateListOf<String>()
+
+    /** Puts a file back the way it was before the agent wrote it. */
+    fun undo(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = try {
+                val o = org.json.JSONObject(File(engine.runDir, "undo/$id.json").readText())
+                val f = File(o.getString("path"))
+                if (o.getBoolean("existed")) f.writeText(File(engine.runDir, "undo/$id.bak").readText()) else f.delete()
+                "Restored ${f.name}"
+            } catch (e: Exception) {
+                "Could not undo: ${e.message}"
+            }
+            main.post {
+                if (!msg.startsWith("Could")) undone.add(id)
+                notice = msg
+            }
+        }
+    }
 
     /** Bumped when chats or projects change, so lists redraw. */
     var version by mutableStateOf(0)

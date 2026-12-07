@@ -442,6 +442,7 @@ You help with any programming language: write, read, run, build, test and fix co
 Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"list_files"}  {"action":"read_file","name":"x"}  {"action":"write_file","name":"x.py","content":"..."}
 {"action":"grep","name":"x.py","pattern":"TODO|fixme"}
+{"action":"plan","steps":["read the code","fix the bug","run the tests"],"done":[1]}   for any task with 3 or more steps, send a plan FIRST (max 8 short steps); send it again with "done" step numbers as you finish steps
 {"action":"run_python","name":"x.py"}                    run a Python script you wrote (inside the sandbox)
 {"action":"sh","cmd":"cargo test; ls -la","secs":60}   run a shell command inside the project folder (build, test, git, compilers). Tools you download into bin/ are on PATH
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL
@@ -664,12 +665,69 @@ class Sandbox:
                 sys.path.insert(0, pk)
             return "[workspace denied (%s); switched to %s]\n" % (e.strerror or e, self.root) + self._act(a)
 
+    undo_dir = ""
+    last_diff = None
+    _undo_id = ""
+
+    def _backup(self, name, target, old):
+        """Keep the previous version so the app can offer Undo."""
+        self._undo_id = ""
+        if not self.undo_dir:
+            return
+        try:
+            os.makedirs(self.undo_dir, exist_ok=True)
+            uid = str(int(time.time() * 10))
+            while os.path.exists(os.path.join(self.undo_dir, uid + ".json")):
+                uid = str(int(uid) + 1)
+            with open(os.path.join(self.undo_dir, uid + ".json"), "w", encoding="utf-8") as m:
+                json.dump({"path": target, "existed": old is not None}, m)
+            if old is not None:
+                with open(os.path.join(self.undo_dir, uid + ".bak"), "w", encoding="utf-8") as b:
+                    b.write(old)
+            self._undo_id = uid
+            files = sorted(f for f in os.listdir(self.undo_dir) if f.endswith(".json"))
+            for f in files[:-60]:
+                for ext_ in (".json", ".bak"):
+                    try:
+                        os.remove(os.path.join(self.undo_dir, f[:-5] + ext_))
+                    except OSError:
+                        pass
+        except OSError:
+            self._undo_id = ""
+
+    def _diff(self, name, old, new):
+        import difflib
+        if old is None:
+            lines = ["+" + ln for ln in new.splitlines()[:40]]
+            adds, dels = len(new.splitlines()), 0
+        else:
+            if old == new:
+                self.last_diff = None
+                return
+            d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+            adds = sum(1 for x in d if x.startswith("+"))
+            dels = sum(1 for x in d if x.startswith("-"))
+            lines = d[:80]
+        head = "\u0394 %s (+%d -%d)%s%s" % (name, adds, dels, " new" if old is None else "", (" #" + self._undo_id) if self._undo_id else "")
+        self.last_diff = [head] + ["\u2502" + ln for ln in lines]
+
     def _act(self, a):
         k = a.get("action")
         if k == "write_file":
-            with open(self.path(a["name"]), "w", encoding="utf-8") as f:
-                f.write(a.get("content", ""))
-            return "wrote %s (%d chars)" % (a["name"], len(a.get("content", "")))
+            target = self.path(a["name"])
+            new = a.get("content", "")
+            old = None
+            if os.path.isfile(target):
+                try:
+                    with open(target, "r", encoding="utf-8") as f0:
+                        old = f0.read(400000)
+                except (OSError, UnicodeDecodeError):
+                    old = None
+            self._backup(a["name"], target, old)
+            with open(target, "w", encoding="utf-8") as f:
+                f.write(new)
+            self._diff(a["name"], old, new)
+            return "wrote %s (%d chars)" % (a["name"], len(new))
         if k == "read_file":
             with open(self.path(a["name"]), "rb") as f:
                 return f.read(6000).decode("utf-8", "replace")
@@ -1153,6 +1211,8 @@ class Ext:
 
 def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, ext=None, ask_dir=None):
     log = log or sys.stdout
+    if ask_dir and ROLE[0]:
+        sandbox.undo_dir = os.path.join(os.path.dirname(os.path.abspath(ask_dir)), "undo")
     names = []
     images = []
     for f in files:
@@ -1160,8 +1220,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             try:
                 if os.path.getsize(f) <= MAX_IMAGE:
                     import base64
-                    ext = f.lower().rsplit(".", 1)[1]
-                    mime = "image/jpeg" if ext in ("jpg", "jpeg") else "image/" + ext
+                    suffix = f.lower().rsplit(".", 1)[1]
+                    mime = "image/jpeg" if suffix in ("jpg", "jpeg") else "image/" + suffix
                     with open(f, "rb") as im:
                         images.append("data:%s;base64,%s" % (mime, base64.b64encode(im.read()).decode()))
                     names.append("%s (image attached)" % os.path.basename(f))
@@ -1274,6 +1334,13 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         if act.get("action") == "final":
             answer = act.get("answer", "")
             break
+        if act.get("action") == "plan":
+            steps = [str(x).replace("\n", " ")[:120] for x in (act.get("steps") or [])][:10]
+            done = set(int(x) for x in (act.get("done") or []) if str(x).isdigit())
+            for i, t in enumerate(steps, 1):
+                log.write("%s %d. %s\n" % ("\u2611" if i in done else "\u2610", i, t))
+            msgs.append({"role": "user", "content": "Result:\nplan shown to the user. Carry on with the first step that is not done."})
+            continue
         log.write("● %s(%s)\n" % (act.get("action"), _brief(act)))
         key = json.dumps(act, sort_keys=True)[:400]
         seen[key] = seen.get(key, 0) + 1
@@ -1317,6 +1384,10 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         except Exception as e:  # report to the model so it can self-correct
             result = "error: %s. Fix the cause (path, argument, missing tool) and try a different approach." % e
         _audit(audit, act, result)
+        if getattr(sandbox, "last_diff", None):
+            for dl in sandbox.last_diff:
+                log.write(dl + "\n")
+            sandbox.last_diff = None
         _print_result(log, result)
         msgs.append({"role": "user", "content": "Result:\n" + result})
     else:

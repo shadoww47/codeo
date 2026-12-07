@@ -143,6 +143,7 @@ class Engine(private val ctx: Context) {
         try {
             (runDir.listFiles() ?: emptyArray()).filter { it.name.startsWith("session_") || it.name.startsWith("talk_") || it.name in setOf("log", "log.err", "cmd.sh", "cwd", "done") }.forEach { it.delete() }
             File(runDir, "in").deleteRecursively()
+            File(runDir, "undo").deleteRecursively()
         } catch (e: Exception) {
         }
     }

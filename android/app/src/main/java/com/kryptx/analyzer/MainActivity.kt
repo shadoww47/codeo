@@ -132,6 +132,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handleShare(intent)
+        vm.shortcut = intent?.action?.takeIf { a -> a.startsWith("com.kryptx.analyzer.") }
         Accents.set(vm.settings.accent)
         Feel.on = vm.settings.haptics
         Look.style = vm.settings.fontStyle
@@ -169,6 +170,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleShare(intent)
+        vm.shortcut = intent.action?.takeIf { a -> a.startsWith("com.kryptx.analyzer.") }
     }
 
     /** "Share to Codeo" / "Open with Codeo": the file goes with the next message. */
@@ -261,6 +263,13 @@ fun CodeoApp(vm: MainViewModel) {
             else -> {}
         }
         scope.launch { drawer.close() }
+    }
+    LaunchedEffect(vm.shortcut) {
+        when (vm.shortcut) {
+            "com.kryptx.analyzer.NEW_CHAT" -> { vm.newChat(); go(Screen.CHAT) }
+            "com.kryptx.analyzer.OPEN_CODE" -> go(Screen.CODE)
+        }
+        vm.shortcut = null
     }
     val isMode = screen in listOf(Screen.CHAT, Screen.CODE, Screen.TERMINAL, Screen.BUILD)
     val workspace = screen in listOf(Screen.CODE, Screen.FILES, Screen.TERMINAL, Screen.BUILD, Screen.SITE)
@@ -510,7 +519,7 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                     }
                 }
             }
-            itemsIndexed(vm.items, key = { _, it -> it.id }) { idx, it -> FadeIn(animate = idx >= vm.items.size - 2 && vm.running) { ItemView(it, dim) } }
+            itemsIndexed(vm.items, key = { _, it -> it.id }) { idx, it -> FadeIn(animate = idx >= vm.items.size - 2 && vm.running) { ItemView(it, dim, vm.undone) { id -> vm.undo(id) } } }
             if (!vm.running && vm.items.lastOrNull()?.kind == Kind.TEXT) item { Row(Modifier.padding(top = 4.dp, bottom = 10.dp)) { Bloom(14.sp) } }
             if (vm.ask != null) item { AskCard(vm) }
             if (vm.running && vm.ask == null) item {
@@ -602,7 +611,7 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
 }
 
 @Composable
-fun ItemView(it: Item, dim: Color) {
+fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), onUndo: (String) -> Unit = {}) {
     val mono = MonoFont
     val surf = MaterialTheme.colorScheme.surfaceVariant
     SelectionContainer {
@@ -632,6 +641,8 @@ fun ItemView(it: Item, dim: Color) {
             Kind.ERROR -> Text("✗ ${it.text}", color = Red, modifier = Modifier.padding(vertical = 4.dp))
             Kind.OK -> Text("✔ ${it.text}", color = Green, modifier = Modifier.padding(vertical = 4.dp))
             Kind.CODE -> CodeBlock(it.text, it.lang)
+            Kind.PLAN -> PlanCard(it.text)
+            Kind.DIFF -> DiffCard(it.text, undone, onUndo)
             Kind.TEXT -> Text(markdownLite(it.text, Orange), fontFamily = SerifFont, fontSize = 16.sp, lineHeight = 25.sp, modifier = Modifier.padding(vertical = 3.dp))
         }
     }
