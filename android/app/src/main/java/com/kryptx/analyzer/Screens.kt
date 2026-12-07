@@ -572,7 +572,7 @@ fun SkillsSection(ctx: Context) {
             Switch(checked = store.enabled(sk.name), onCheckedChange = { store.setEnabled(sk.name, it); tick++ })
         }
     }
-    OutlinedButton(onClick = { adding = true }, modifier = Modifier.padding(top = 6.dp)) { Text("+ New skill") }
+    OutlinedButton(onClick = { adding = true }, modifier = Modifier.padding(top = 6.dp)) { Icon(Ic.PLUS, Accents.color, 16.dp); Spacer(Modifier.width(6.dp)); Text("New skill") }
     if (adding) {
         var n by remember { mutableStateOf("") }
         var d by remember { mutableStateOf("") }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -65,6 +69,15 @@ object Feel {
     fun tap(v: View) {
         if (on) try { v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } catch (e: Exception) { }
     }
+}
+
+/** Which Settings page is open (lets the top bar show a back arrow). */
+object SettingsNav {
+    var page by mutableStateOf("")
+}
+
+fun Modifier.dashedBorder(color: Color, radiusDp: Float = 14f): Modifier = this.drawBehind {
+    drawRoundRect(color, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radiusDp.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(18f, 12f))))
 }
 
 object Look {
@@ -111,10 +124,10 @@ private fun LongRow(icon: Ic, label: String, selected: Boolean, onClick: () -> U
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(9.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
             .combinedClickable(onClick = { Feel.tap(view); onClick() }, onLongClick = { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); onLong() })
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(34.dp)) { Icon(icon, Muted, if (icon == Ic.DOT) 12.dp else 20.dp) }
+        Box(Modifier.width(34.dp)) { Icon(icon, Muted, if (icon == Ic.DOT) 12.dp else 18.dp) }
         Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
     }
 }
@@ -160,8 +173,6 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp)) {
             Row(Modifier.padding(start = 26.dp, top = 24.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Codeo", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 30.sp)
-                Spacer(Modifier.width(8.dp))
-                Starburst(22.sp)
             }
             NavRow(Ic.CHAT, "Chats", screen == Screen.CHAT) { go(Screen.CHAT) }
             NavRow(Ic.FOLDER, "Projects", screen == Screen.PROJECTS) { go(Screen.PROJECTS) }
@@ -179,20 +190,26 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             val pinned = recents.filter { it.id in pins }
             if (pinned.isNotEmpty()) {
                 MenuHeader("Pinned")
-                pinned.forEach { c -> LongRow(Ic.STAR, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+                pinned.forEach { c -> LongRow(Ic.PIN, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             }
-            MenuHeader(if (vm.incognito) "Recents (this chat is incognito)" else "Recents")
+            MenuHeader("Recents")
             val others = recents.filter { it.id !in pins }
             if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
-            others.take(30).forEach { c -> LongRow(Ic.DOT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+            others.take(30).forEach { c -> LongRow(Ic.CHAT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
             NavRow(if (more) Ic.CHEV_DOWN else Ic.CHEV_RIGHT, "More", false) { more = !more }
             if (more) {
                 listOf(
                     Screen.PREVIEW to "Preview of code in chat",
-                    Screen.PROMPTS to "Prompt library", Screen.COMPARE to "Compare models", Screen.LOCAL to "Local model (Ollama)", Screen.SEARCH to "Search chats",
+                    Screen.PROMPTS to "Prompt library", Screen.EXPORT to "Zip and export", Screen.COMPARE to "Compare models", Screen.LOCAL to "Local model (Ollama)", Screen.SEARCH to "Search chats",
                     Screen.PRIVACY to "Privacy and security", Screen.USAGE to "Usage and context", Screen.ENGINE to "Engine status", Screen.TIPS to "Tips and shortcuts", Screen.ABOUT to "About",
-                ).forEach { (sc, l) -> LongRow(Ic.DOT, l, screen == sc, { go(sc) }, {}) }
+                ).forEach { (sc, l) ->
+                    val ic = when (sc) {
+                        Screen.PREVIEW -> Ic.GLOBE; Screen.PROMPTS -> Ic.SPARK; Screen.EXPORT -> Ic.ARCHIVE; Screen.COMPARE -> Ic.CUBES; Screen.LOCAL -> Ic.PHONE; Screen.SEARCH -> Ic.SEARCH
+                        Screen.PRIVACY -> Ic.SHIELD; Screen.USAGE -> Ic.FILTER; Screen.ENGINE -> Ic.TERMINAL; Screen.TIPS -> Ic.STAR_OUTLINE; else -> Ic.INFO
+                    }
+                    LongRow(ic, l, screen == sc, { go(sc) }, {})
+                }
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -208,7 +225,7 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             Row(
                 Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground).clickable { Feel.tap(view); newChat() }.padding(horizontal = 26.dp, vertical = 17.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) { Text("+  New chat", color = MaterialTheme.colorScheme.background, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+            ) { Icon(Ic.PLUS, MaterialTheme.colorScheme.background, 22.dp); Spacer(Modifier.width(10.dp)); Text("New chat", color = MaterialTheme.colorScheme.background, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
         }
     }
 }
@@ -221,29 +238,37 @@ fun NewProjectSheet(vm: MainViewModel, dismiss: () -> Unit, created: () -> Unit)
     var goal by remember { mutableStateOf("") }
     var tpl by remember { mutableStateOf<Template?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    SheetDialog(onDismiss = dismiss) {
-        Text("Create a project", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-            Text("What are you working on?", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-            OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("Name your project") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
-            Text("What are you trying to achieve?", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-            OutlinedTextField(value = goal, onValueChange = { goal = it }, minLines = 3, maxLines = 6, placeholder = { Text("Describe your project, goals, or subject") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
-            Text("Start from a template (optional)", fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Templates.all.forEach { t -> Pill(t.label, on = tpl?.id == t.id) { tpl = if (tpl?.id == t.id) null else t } }
+    androidx.compose.ui.window.Dialog(onDismissRequest = dismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.CLOSE) { dismiss() }
+                    Text("Create a project", fontWeight = FontWeight.Medium, fontSize = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(44.dp))
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    Text("What are you working on?", fontWeight = FontWeight.Medium, fontSize = 17.sp, color = Muted, modifier = Modifier.padding(top = 14.dp, bottom = 8.dp))
+                    OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("Name your project") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                    Text("What are you trying to achieve?", fontWeight = FontWeight.Medium, fontSize = 17.sp, color = Muted, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+                    OutlinedTextField(value = goal, onValueChange = { goal = it }, minLines = 4, maxLines = 8, placeholder = { Text("Describe your project, goals, or subject") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                    Text("Start from a template (optional)", fontWeight = FontWeight.Medium, fontSize = 17.sp, color = Muted, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Templates.all.forEach { t -> Pill(t.label, on = tpl?.id == t.id) { tpl = if (tpl?.id == t.id) null else t } }
+                    }
+                    tpl?.let { Text(it.about, fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 6.dp)) }
+                    Text("The goal is saved as CODEO.md in the project, and the agent reads it every time.", fontSize = 13.sp, color = Muted, modifier = Modifier.padding(top = 12.dp))
+                    error?.let { Text(it, color = Bad2, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                }
+                Button(
+                    enabled = name.isNotBlank(), shape = RoundedCornerShape(50),
+                    onClick = {
+                        error = vm.createProject(name, goal, tpl)
+                        if (error == null) created()
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 22.dp).height(56.dp),
+                ) { Text("Create project", fontSize = 17.sp) }
             }
-            tpl?.let { Text(it.about, fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp)) }
-            Text("The goal is saved as CODEO.md in the project, and the agent reads it every time.", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 10.dp))
-            error?.let { Text(it, color = Bad2, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
         }
-        Button(
-            enabled = name.isNotBlank(), shape = RoundedCornerShape(50),
-            onClick = {
-                error = vm.createProject(name, goal, tpl)
-                if (error == null) created()
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp),
-        ) { Text("Create project", fontSize = 16.sp) }
     }
 }
 
@@ -334,13 +359,24 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search projects") },
+                    leadingIcon = { Icon(Ic.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, 20.dp) },
                     shape = RoundedCornerShape(50), modifier = Modifier.weight(1f),
                 )
                 Box {
-                    TextButton(onClick = { filter = true }) { Text(if (archived) "Archived" else "Yours"); Spacer(Modifier.width(4.dp)); Icon(Ic.CHEV_DOWN, Accents.color, 16.dp) }
+                    RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.FILTER) { filter = true }
                     DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
-                        DropdownMenuItem(text = { Text("Yours") }, onClick = { archived = false; filter = false })
-                        DropdownMenuItem(text = { Text("Archived") }, onClick = { archived = true; filter = false })
+                        DropdownMenuItem(
+                            text = { Text("Yours", color = if (!archived) Accents.color else MaterialTheme.colorScheme.onSurface) },
+                            leadingIcon = { Icon(Ic.PERSON, if (!archived) Accents.color else MaterialTheme.colorScheme.onSurface, 20.dp) },
+                            trailingIcon = { if (!archived) Icon(Ic.CHECK, Accents.color, 18.dp) },
+                            onClick = { archived = false; filter = false },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Archived", color = if (archived) Accents.color else MaterialTheme.colorScheme.onSurface) },
+                            leadingIcon = { Icon(Ic.ARCHIVE, if (archived) Accents.color else MaterialTheme.colorScheme.onSurface, 20.dp) },
+                            trailingIcon = { if (archived) Icon(Ic.CHECK, Accents.color, 18.dp) },
+                            onClick = { archived = true; filter = false },
+                        )
                     }
                 }
             }
@@ -360,7 +396,7 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(p.name, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            if (p.pinned) { Spacer(Modifier.width(8.dp)); Icon(Ic.STAR, Accents.color, 16.dp) }
+                            if (p.pinned) { Spacer(Modifier.width(8.dp)); Icon(Ic.PIN, MaterialTheme.colorScheme.onSurfaceVariant, 18.dp) }
                             if (p.path == vm.project) Text("  - selected", color = Muted, fontSize = 13.sp)
                         }
                         Text(dateText(p.modified), color = Muted, fontSize = 15.sp)
@@ -373,7 +409,8 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
         Row(
             Modifier.align(Alignment.BottomEnd).padding(18.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground)
                 .clickable { Feel.tap(view); sheet = true }.padding(horizontal = 24.dp, vertical = 16.dp),
-        ) { Text("+  New project", color = MaterialTheme.colorScheme.background, fontSize = 17.sp, fontWeight = FontWeight.Medium) }
+            verticalAlignment = Alignment.CenterVertically,
+        ) { Icon(Ic.PLUS, MaterialTheme.colorScheme.background, 20.dp); Spacer(Modifier.width(10.dp)); Text("New project", color = MaterialTheme.colorScheme.background, fontSize = 17.sp, fontWeight = FontWeight.Medium) }
     }
 }
 
@@ -396,35 +433,63 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
         val e = it.extension.lowercase()
         (filter == "all" || (filter == "web" && e in webExt) || (filter == "code" && e in codeExt) || (filter == "docs" && e in docExt)) && it.name.contains(query, true)
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search files") }, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth())
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("all" to "All", "web" to "Web", "code" to "Code", "docs" to "Docs").forEach { (id, l) -> Pill(l, on = filter == id) { filter = id } }
-        }
-        if (shown.isEmpty()) Text("Files Codeo and you create in your projects show up here, newest first.", color = Muted, modifier = Modifier.padding(top = 16.dp))
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(shown, key = { it.path }) { f ->
-                val e = f.extension.lowercase()
-                val view = LocalView.current
-                Surface(
-                    shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(10.dp)).clickable {
-                        Feel.tap(view)
-                        if (e == "html" || e == "htm") { vm.openSite("file://${f.path}"); openSite() } else { vm.editTarget = f; openEditor() }
-                    },
-                ) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                            Icon(if (e in webExt) Ic.GLOBE else if (e in docExt) Ic.FILE else Ic.CODE, Accents.color, 22.dp)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(f.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text((f.parentFile?.name ?: "") + " - Edited " + dateText(f.lastModified()), fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var searching by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val labels = listOf("all" to "All", "web" to "Web", "code" to "Code", "docs" to "Docs")
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(labels.first { it.first == filter }.second, color = Muted, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                Box {
+                    RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.FILTER) { menu = true }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        labels.forEach { (id, l) ->
+                            val on = filter == id
+                            DropdownMenuItem(
+                                text = { Text(l, color = if (on) Accents.color else MaterialTheme.colorScheme.onSurface) },
+                                leadingIcon = { Icon(when (id) { "web" -> Ic.GLOBE; "code" -> Ic.CODE; "docs" -> Ic.FILE; else -> Ic.CUBES }, if (on) Accents.color else MaterialTheme.colorScheme.onSurface, 20.dp) },
+                                trailingIcon = { if (on) Icon(Ic.CHECK, Accents.color, 18.dp) },
+                                onClick = { filter = id; menu = false },
+                            )
                         }
                     }
                 }
             }
+            if (searching) OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search files") }, leadingIcon = { Icon(Ic.SEARCH, Muted, 20.dp) }, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
+            if (shown.isEmpty()) Text("Files Codeo and you create in your projects show up here, newest first.", color = Muted, modifier = Modifier.padding(top = 16.dp))
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(shown, key = { it.path }) { f ->
+                    val e = f.extension.lowercase()
+                    val view = LocalView.current
+                    val snippet = remember(f.path) { runCatching { if (f.length() < 200_000) f.readText().take(220) else "" }.getOrDefault("") }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).clickable {
+                            Feel.tap(view)
+                            if (e == "html" || e == "htm") { vm.openSite("file://${f.path}"); openSite() } else { vm.editTarget = f; openEditor() }
+                        },
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(128.dp).height(92.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
+                                if (snippet.isBlank()) Icon(if (e in webExt) Ic.GLOBE else if (e in docExt) Ic.FILE else Ic.CODE, Muted, 30.dp)
+                                else Text(snippet, fontSize = 6.sp, lineHeight = 8.sp, fontFamily = MonoFont, color = Muted, overflow = TextOverflow.Clip, modifier = Modifier.padding(8.dp))
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                                    Icon(Ic.LOCK, Muted, 16.dp); Spacer(Modifier.width(6.dp)); Text("Only you", color = Muted, fontSize = 15.sp)
+                                }
+                                Text("Edited " + dateText(f.lastModified()), color = Muted, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
+                            }
+                        }
+                    }
+                }
+                item { Spacer(Modifier.height(90.dp)) }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+            RoundBtn("", MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface, size = 56, bordered = true, icon = Ic.SEARCH) { searching = !searching; if (!searching) query = "" }
         }
     }
 }
@@ -639,5 +704,57 @@ fun BackBtn(label: String, onClick: () -> Unit) {
         Icon(Ic.BACK, Accents.color, 20.dp)
         Spacer(Modifier.width(8.dp))
         Text(label, color = Accents.color, fontSize = 15.sp)
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------------- add to chat sheet
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddSheet(vm: MainViewModel, dismiss: () -> Unit, pickFile: () -> Unit, pickImage: () -> Unit, takePhoto: () -> Unit, openScreen: (Screen) -> Unit) {
+    val view = LocalView.current
+    val tile = MaterialTheme.colorScheme.surface
+    val circle = MaterialTheme.colorScheme.surfaceVariant
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.CLOSE) { dismiss() }
+                Text("Add to chat", fontWeight = FontWeight.Medium, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(44.dp))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(Triple(Ic.CAMERA, "Camera", takePhoto), Triple(Ic.IMAGE, "Photos", pickImage), Triple(Ic.FILE, "Files", pickFile)).forEach { (ic, l, act) ->
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(tile).clickable { Feel.tap(view); dismiss(); act() }.padding(vertical = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(Modifier.size(66.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) { Icon(ic, MaterialTheme.colorScheme.onBackground, 30.dp) }
+                        Text(l, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp))
+                    }
+                }
+            }
+            @Composable
+            fun AddRow(ic: Ic, title: String, value: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(22.dp)).background(tile)
+                        .clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(56.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) { Icon(ic, MaterialTheme.colorScheme.onBackground, 26.dp) }
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(title, fontSize = 19.sp)
+                        if (value != null) Text(value, color = Muted, fontSize = 17.sp)
+                    }
+                    if (trailing != null) trailing() else Icon(Ic.CHEV_RIGHT, Muted, 22.dp)
+                }
+            }
+            AddRow(Ic.FOLDER, "Add to project", vm.project.substringAfterLast('/').ifEmpty { "None" }) { dismiss(); vm.showProjects = true }
+            AddRow(Ic.GLOBE, "Web search", trailing = { Switch(checked = vm.webSearch, onCheckedChange = { vm.toggleWebSearch() }) }) { vm.toggleWebSearch() }
+            AddRow(Ic.PUZZLE, "Skills", "Playbooks Codeo can use") { dismiss(); SettingsNav.page = "skills"; openScreen(Screen.SETTINGS) }
+            AddRow(Ic.SPARK, "Prompt library", "Ready-made prompts") { dismiss(); openScreen(Screen.PROMPTS) }
+            AddRow(Ic.ARCHIVE, "Zip and export", "Zip a project or save this chat") { dismiss(); openScreen(Screen.EXPORT) }
+            AddRow(Ic.CUBES, "Model", vm.ui.model.substringAfterLast('/')) { dismiss(); vm.showModels = true }
+        }
     }
 }

@@ -135,6 +135,10 @@ class Settings(context: Context) {
     var fontStyle: String
         get() = p.getString("fontStyle", "default") ?: "default"
         set(v) = p.edit().putString("fontStyle", v).apply()
+    var webSearch: Boolean
+        get() = p.getBoolean("webSearch", false)
+        set(v) = p.edit().putBoolean("webSearch", v).apply()
+
     var haptics: Boolean
         get() = p.getBoolean("haptics", true)
         set(v) = p.edit().putBoolean("haptics", v).apply()

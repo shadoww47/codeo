@@ -453,9 +453,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val id = chatId
         val m = mode
         val proj = project
+        val hist = lines.filter { it.k == 0 || it.k == 1 }.map { (if (it.k == 0) "user" else "assistant") to it.t }
+        val sys0 = preamble("")
+        val web = webSearch && m == Mode.CHAT
+        val showThink = settings.thinking
         viewModelScope.launch(Dispatchers.IO) {
             val err = try {
-                ensureReady() ?: engine.run(settings, if (m == Mode.TERMINAL || m == Mode.BUILD) t else preamble(proj) + t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } }, m, proj)
+                if (m == Mode.CHAT) {
+                    var sys = sys0
+                    var hits = emptyList<WebSearch.Hit>()
+                    if (web) {
+                        onChunk("\u25CF Searching the web\n")
+                        hits = WebSearch.run(t)
+                        if (hits.isNotEmpty()) sys += "\n\nWeb search results. Use them when they help and cite them as [1], [2]:\n" + WebSearch.context(hits)
+                    }
+                    val th = StringBuilder()
+                    fun flush() {
+                        if (th.isNotBlank() && showThink) onChunk("~ " + th.toString().replace(Regex("\\s+"), " ").trim() + "\n")
+                        th.setLength(0)
+                    }
+                    val e = DirectChat.stream(settings.endpoint, settings.apiKey, settings.model, sys, hist, attached, { p -> th.append(p) }, { d -> flush(); onChunk(d) })
+                    flush()
+                    if (e == null && hits.isNotEmpty()) onChunk("\n\n**Sources**\n" + hits.mapIndexed { i, h -> "${i + 1}. [${h.title.take(70)}](${h.url})" }.joinToString("\n") + "\n")
+                    e
+                }
+                else ensureReady() ?: engine.run(settings, if (m == Mode.TERMINAL || m == Mode.BUILD) t else preamble(proj) + t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } }, m, proj)
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
@@ -494,18 +516,65 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancel() {
         speaker.stop()
+        DirectChat.cancelled = true
         viewModelScope.launch(Dispatchers.IO) { engine.cancel() }
         // a pending question counts as "no"
         if (ask != null) answer("n")
     }
 
+    val hasChat: Boolean get() = lines.isNotEmpty()
+    val chatTitle: String get() = title
+
+    var webSearch by mutableStateOf(settings.webSearch)
+        private set
+
+    fun toggleWebSearch() {
+        webSearch = !webSearch
+        settings.webSearch = webSearch
+    }
+
+    /** Drops the last answer and asks again. */
+    fun retry() {
+        if (running) return
+        val i = lines.indexOfLast { it.k == 0 }
+        if (i < 0) return
+        val q = lines[i].t
+        while (lines.size > i) lines.removeAt(lines.size - 1)
+        folder.restore(lines)
+        show()
+        send(q)
+    }
+
+    /** Takes the last message back into the message box so you can change it. */
+    fun editLast() {
+        if (running) return
+        val i = lines.indexOfLast { it.k == 0 }
+        if (i < 0) return
+        val q = lines[i].t
+        while (lines.size > i) lines.removeAt(lines.size - 1)
+        folder.restore(lines)
+        show()
+        draft = q
+    }
+
+    /** The whole chat as Markdown. */
+    fun chatMarkdown(): String = buildString {
+        appendLine("# ${title.ifEmpty { "Codeo chat" }}")
+        appendLine()
+        for (l in lines) when (l.k) {
+            0 -> appendLine("**You:** ${l.t}\n")
+            1 -> appendLine(l.t)
+            else -> appendLine("> ${l.t}")
+        }
+    }
+
     fun addFile(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val f = FileShare.copyToDir(getApplication(), uri, File(engine.runDir, "in"))
+                val f = FileShare.copyToDir(getApplication(), uri, if (mode == Mode.CHAT) File(getApplication<Application>().cacheDir, "in") else File(engine.runDir, "in"))
                 main.post { files.add(f) }
             } catch (e: Exception) {
-                main.post { notice = "Could not attach the file: ${e.message}. Codeo needs All files access." }
+                main.post { notice = "Could not attach the file: ${e.message}." }
             }
         }
     }

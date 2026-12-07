@@ -125,8 +125,8 @@ fun FilesScreen(vm: MainViewModel) {
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (dir != root) Pill("Up", icon = Ic.UP) { dir = dir.parentFile ?: root }
-            Pill("+ File") { creating = "file" }
-            Pill("+ Folder") { creating = "dir" }
+            Pill("File", icon = Ic.PLUS) { creating = "file" }
+            Pill("Folder", icon = Ic.PLUS) { creating = "dir" }
             Pill("Project") { vm.showProjects = true }
             Pill("CODEO.md") { vm.openNotes() }
         }
@@ -314,7 +314,7 @@ fun PromptsScreen(vm: MainViewModel, use: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 6.dp)) {
             Text("Tap a prompt, fill in the {fields}, and it goes to the message box.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { adding = true }) { Text("+ New") }
+            OutlinedButton(onClick = { adding = true }) { Icon(Ic.PLUS, Accents.color, 16.dp); Spacer(Modifier.width(6.dp)); Text("New") }
         }
         LazyColumn(Modifier.fillMaxSize()) {
             items(list, key = { (if (it.builtIn) "b:" else "c:") + it.title }) { sp ->

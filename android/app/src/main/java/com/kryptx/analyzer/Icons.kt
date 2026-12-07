@@ -24,7 +24,7 @@ import kotlin.math.sin
 /** Line icons drawn in code (no emoji, no font symbols), on a 24 x 24 grid. */
 enum class Ic {
     MENU, CLOSE, PLUS, SEND, STOP, MIC, VOICE, GHOST, CHAT, FOLDER, CODE, FILE, CUBES, STAR, STAR_OUTLINE, SEARCH,
-    CHEV_DOWN, CHEV_UP, CHEV_RIGHT, BACK, UP, CHECK, WARN, SHIELD, CONTRAST, PERSON, PHONE, TERMINAL, INFO, SPARK, GLOBE, DOT, CIRCLE, FONT, VIBRATE, NONE,
+    CHEV_DOWN, CHEV_UP, CHEV_RIGHT, BACK, UP, CHECK, WARN, SHIELD, CONTRAST, PERSON, PHONE, TERMINAL, INFO, SPARK, GLOBE, DOT, CIRCLE, FONT, VIBRATE, FILTER, CAMERA, IMAGE, LOCK, ARCHIVE, PIN, COPY, REFRESH, SHARE, EDIT, PUZZLE, NONE,
 }
 
 @Composable
@@ -122,6 +122,17 @@ private fun DrawScope.draw(ic: Ic, s: Float, c: Color) {
         Ic.DOT -> dot(12f, 12f, 3f)
         Ic.CIRCLE -> drawCircle(c, 7f * s, p(12f, 12f), style = st)
         Ic.FONT -> { line(5f, 6f, 19f, 6f); line(12f, 6f, 12f, 19f); line(9f, 19f, 15f, 19f) }
+        Ic.FILTER -> { line(4f, 7f, 20f, 7f); line(7f, 12f, 17f, 12f); line(10f, 17f, 14f, 17f) }
+        Ic.CAMERA -> { rr(3f, 7f, 21f, 19f, 3f); drawCircle(c, 3.5f * s, p(12f, 13f), style = st); line(8f, 7f, 9.5f, 4.5f); line(9.5f, 4.5f, 14.5f, 4.5f); line(14.5f, 4.5f, 16f, 7f) }
+        Ic.IMAGE -> { rr(4f, 4f, 20f, 20f, 3f); dot(9f, 9f, 1.4f); poly(5f, 18f, 10f, 13f, 14f, 17f, 16f, 15f, 19.5f, 18.5f) }
+        Ic.LOCK -> { rr(5f, 10f, 19f, 20f, 3f); val a = Path().apply { arcTo(Rect(p(8f, 4f), p(16f, 14f)), 180f, 180f, true) }; drawPath(a, c, style = st) }
+        Ic.ARCHIVE -> { rr(4f, 4f, 20f, 9f, 2f); poly(5f, 9f, 5f, 19f, 19f, 19f, 19f, 9f); line(10f, 13f, 14f, 13f) }
+        Ic.PIN -> { poly(9f, 4f, 15f, 4f, 14f, 11f, 17f, 14f, 7f, 14f, 10f, 11f, close = true); line(12f, 14f, 12f, 21f) }
+        Ic.COPY -> { rr(9f, 9f, 20f, 20f, 3f); poly(5f, 15f, 5f, 5f, 15f, 5f) }
+        Ic.REFRESH -> { drawArc(c, 30f, 280f, false, p(5f, 5f), Size(14f * s, 14f * s), style = st); poly(12.5f, 4.5f, 16.5f, 6.5f, 17.8f, 10.5f) }
+        Ic.SHARE -> { dot(18f, 5.5f, 2.4f); dot(6f, 12f, 2.4f); dot(18f, 18.5f, 2.4f); line(8f, 11f, 16f, 6.7f); line(8f, 13f, 16f, 17.3f) }
+        Ic.EDIT -> { poly(5f, 19f, 6f, 14.5f, 15.5f, 5f, 19f, 8.5f, 9.5f, 18f, close = true); line(13.5f, 7f, 17f, 10.5f) }
+        Ic.PUZZLE -> { rr(4f, 4f, 11f, 11f, 2f); rr(13f, 4f, 20f, 11f, 2f); rr(4f, 13f, 11f, 20f, 2f); rr(13f, 13f, 20f, 20f, 2f) }
         Ic.NONE -> {}
     }
 }

@@ -1,0 +1,129 @@
+package com.kryptx.analyzer
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+object Exporter {
+    private val skip = setOf(".git", "node_modules", "build", "target", ".gradle", "__pycache__", ".idea")
+
+    fun dir(ctx: Context) = File(ctx.cacheDir, "exports").apply { mkdirs() }
+
+    fun safe(s: String) = s.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_').ifEmpty { "codeo" }.take(60)
+
+    /** Zips a folder (without .git, node_modules and build output). Returns the zip and the number of files. */
+    fun zipFolder(ctx: Context, folder: File): Pair<File, Int> {
+        val out = File(dir(ctx), safe(folder.name) + ".zip")
+        var n = 0
+        ZipOutputStream(out.outputStream().buffered()).use { z ->
+            folder.walkTopDown().onEnter { it.name !in skip }.filter { it.isFile && it.length() < 50_000_000 }.forEach { f ->
+                z.putNextEntry(ZipEntry(f.relativeTo(folder).path.replace('\\', '/')))
+                f.inputStream().use { it.copyTo(z) }
+                z.closeEntry()
+                n++
+            }
+        }
+        // a copy the Files app can see
+        runCatching {
+            val pub = File(android.os.Environment.getExternalStorageDirectory(), "Download/Codeo").apply { mkdirs() }
+            out.copyTo(File(pub, out.name), overwrite = true)
+        }
+        return out to n
+    }
+
+    fun share(ctx: Context, f: File, mime: String) {
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        val i = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun shareText(ctx: Context, text: String) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        ctx.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+@Composable
+fun ExportScreen(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val projects = remember(vm.version) { vm.projects(false) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Zip and export", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+        Text("Pack a project into a zip, or save this chat as a file. Zip files you attach to a chat are read too: Codeo lists what is inside and reads the text files.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp))
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("This chat", fontWeight = FontWeight.Medium, fontSize = 17.sp)
+                Text(if (!vm.hasChat) "Nothing to export yet." else vm.chatTitle.ifEmpty { "Untitled chat" }, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = vm.hasChat && !busy, onClick = {
+                        val f = File(Exporter.dir(ctx), Exporter.safe(vm.chatTitle.ifEmpty { "chat" }) + ".md")
+                        f.writeText(vm.chatMarkdown())
+                        Exporter.share(ctx, f, "text/markdown")
+                        status = "Saved ${f.name}"
+                    }) { Icon(Ic.SHARE, MaterialTheme.colorScheme.onPrimary, 18.dp); Spacer(Modifier.width(8.dp)); Text("Share file") }
+                    OutlinedButton(enabled = vm.hasChat, onClick = { Exporter.shareText(ctx, vm.chatMarkdown()) }) { Icon(Ic.COPY, MaterialTheme.colorScheme.onSurface, 18.dp); Spacer(Modifier.width(8.dp)); Text("Share text") }
+                }
+            }
+        }
+        Text("Zip a project", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
+        if (projects.isEmpty()) Text("No projects yet. Make one in Projects.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        projects.forEach { p ->
+            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Ic.FOLDER, MaterialTheme.colorScheme.onSurfaceVariant, 22.dp)
+                    Text(p.name, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                    OutlinedButton(enabled = !busy, onClick = {
+                        busy = true
+                        status = "Zipping ${p.name}..."
+                        scope.launch {
+                            val r = withContext(Dispatchers.IO) { runCatching { Exporter.zipFolder(ctx, File(p.path)) } }
+                            busy = false
+                            r.onSuccess { (f, n) -> status = "Zipped $n files into ${f.name} (also saved in Download/Codeo)"; Exporter.share(ctx, f, "application/zip") }
+                            r.onFailure { status = "Could not zip: ${it.message}" }
+                        }
+                    }) { Icon(Ic.ARCHIVE, MaterialTheme.colorScheme.onSurface, 18.dp); Spacer(Modifier.width(8.dp)); Text("Zip") }
+                }
+            }
+        }
+        if (status.isNotEmpty()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
+    }
+}

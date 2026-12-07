@@ -55,7 +55,11 @@ class Engine(private val ctx: Context) {
         }
         lastError = ""
         return try {
-            val ok = ctx.startService(i) != null
+            val ok = try {
+                androidx.core.content.ContextCompat.startForegroundService(ctx, i) != null
+            } catch (e: Exception) {
+                ctx.startService(i) != null
+            }
             if (!ok) lastError = "Termux did not accept the request. Open Termux and make sure ~/.termux/termux.properties has allow-external-apps=true, then close and reopen Termux."
             ok
         } catch (e: Exception) {
