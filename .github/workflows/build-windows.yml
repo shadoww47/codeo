@@ -16,7 +16,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build kryptx (terminal chat + tools; embedded Python, Lua 5.4 runner)
-        run: cargo build --release --features embedded-python,lua-runner --bin kryptx
+        run: cargo build --release --features embedded-python --bin kryptx
 
       - name: Version
         id: v

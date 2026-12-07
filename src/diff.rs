@@ -1,4 +1,4 @@
-//! Line diff (std only): used by the Compare page to show original vs deobfuscated output.
+//! Line diff (std only): used by the Compare page to show original vs changed output.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Op {

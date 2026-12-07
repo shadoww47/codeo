@@ -86,7 +86,7 @@ pub fn run(include_sandbox: bool, copy_only: bool) -> Result<String, String> {
         }
     }
     if files.is_empty() {
-        return Err("no output files yet - run /deobf, /run or ask the AI first".into());
+        return Err("no output files yet - ask the AI first".into());
     }
     if copy_only {
         let (n, dest) = copy_to_download(&files, &base)?;

@@ -494,6 +494,10 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
             },
         )
     }
+    val termuxPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (vm.engine.termuxInstalled() && !vm.engine.hasRunPermission()) termuxPerm.launch("com.termux.permission.RUN_COMMAND")
+    }
     val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startDictation() else vm.notice = "Allow the microphone to dictate."
     }

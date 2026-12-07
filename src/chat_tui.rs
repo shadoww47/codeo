@@ -872,15 +872,12 @@ fn settings_tools(app: &mut App) {
         show_text("File tools", &format!("\x1b[31m✗ not a file: {}{RST}", path.display()));
         return;
     }
-    let names = ["inspect", "deobf", "strings", "apk", "elf", "secrets", "full"];
+    let names = ["inspect", "strings", "elf", "secrets"];
     let labels: Vec<String> = [
         "Inspect: type, hashes, structure",
-        "Deobfuscate a Lua file",
         "Printable strings",
-        "APK report: manifest, permissions, DEX, native libs",
         "Native .so report",
         "URLs, keys and tokens",
-        "Full pipeline report",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -909,7 +906,7 @@ fn settings(app: &mut App) -> Option<String> {
             format!("Plugins               {}", ext::list_plugins(&home).len()),
             format!("MCP servers           {}", mcp::load_servers(&home, Some(&app.dir)).len()),
             "Hooks & memory        hooks, KRYPTX.md, trust".to_string(),
-            "File tools            inspect, deobfuscate, APK, strings…".to_string(),
+            "File tools            inspect, strings, ELF, secrets".to_string(),
             "Status                version, runtime, folders".to_string(),
             "Welcome screen        connect a provider again".to_string(),
             "Back to chat".to_string(),

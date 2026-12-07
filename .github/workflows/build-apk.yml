@@ -105,7 +105,7 @@ jobs:
           export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$TC/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
-          cargo build --release --bin kryptx --target aarch64-linux-android --features lua-runner
+          cargo build --release --bin kryptx --target aarch64-linux-android
           cp target/aarch64-linux-android/release/kryptx kryptx-termux-aarch64
       - uses: actions/upload-artifact@v4
         with:

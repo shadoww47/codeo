@@ -11,21 +11,21 @@ AI agent, which reads, writes and runs commands **inside the project folder** wi
 outside it are refused; `/yolo` lifts that). Type `/` for the command menu (arrows + Enter/Tab).
 
     /help /model /models /provider /key /dir /files /open /new /resume /clear /yolo /thinking /status
-    /inspect /deobf /strings /apk /elf /secrets /full /export /exit
+    /inspect /strings /elf /secrets /export /exit
 
 Esc stops the agent, Up/Down is history, a trailing `\` + Enter (or Alt+Enter) adds a new line, Ctrl+C twice quits.
 Chats are saved and continue with `/resume` (or `kryptx chat --resume`). Settings and chats live in `~/.kryptx`
 (Windows: `%APPDATA%\Kryptx`). Model and key profiles: `/models example` writes a template JSON, `/models import <file>` loads it.
-`kryptx ai "question"` asks once without the interactive screen; the other subcommands (`inspect`, `deobf`, ...) still work.
+`kryptx ai "question"` asks once without the interactive screen; the other subcommands (`inspect`, `strings`, `search`, ...) still work.
 
 ## Android: Termux
 The app runs the AI engine, the scripts it writes and its shell commands in Termux (real python3 and a real shell).
 Settings > Termux has the 3 one-time steps: install Termux, paste one setup command, allow "Run commands in Termux environment", then Test.
-The Rust analysis tools in the app (inspect, deobf, strings, APK, ELF) work without Termux.
+The Rust analysis tools in the app (inspect, strings, ELF, secrets) work without Termux.
 
 ## Build
     cargo test --lib
-    cargo build --release --features embedded-python,lua-runner --bin kryptx   # PC chat (CI does this per OS)
+    cargo build --release --features embedded-python --bin kryptx   # PC chat (CI does this per OS)
     gradle -p android assembleRelease                                          # Android app (CI does this)
 
 ## Git
@@ -54,8 +54,8 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 
 
 ## v1.3 highlights
-- **Hooked Lua runner** (`/run`, CLI `kryptx run file.lua`): real Lua 5.4 (vendored C source, cargo feature `lua-runner`), sandboxed, time + memory limits, captures every `loadstring` layer and traces URL / API calls - built for MoonSec, IronBrew, Prometheus, Luraph loaders. The AI's `lua_hook` action uses it automatically.
-- **Compare page** (`/diff`): line diff of original vs deobfuscated output.
+- **Lua and APK reverse-engineering tools were removed** (deobfuscator, hooked Lua runner, APK/DEX/manifest reports). The crate keeps inspect, strings, hex, search, secrets, ELF, bundle, chat, MCP and the AI agent.
+- **Compare page** (`/diff`): line diff of two outputs.
 
 
 ## v1.4 highlights
@@ -191,7 +191,7 @@ The workflow builds the APK and attaches it to a GitHub Release; installed apps 
 ## v1.9.8 - Windows desktop app
 - `kryptx-gui.exe`: the same UI as the Android app (chat, files, projects, skills, tools, settings) in a native window. Data lives in `%APPDATA%\Kryptx`.
 - Release assets: `Kryptx-vX-windows-setup.exe` (installer, optional PATH entry for the `kryptx` CLI), `Kryptx-vX-windows-portable.zip`, `SHA256SUMS-windows.txt`.
-- Build locally: `cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx`.
+- Build locally: `cargo build --release --features desktop,embedded-python --bin kryptx-gui --bin kryptx`.
 - Not on desktop: APK signature checks, in-app APK install, Termux integration, notifications, status-bar insets. The installer is unsigned, so Windows SmartScreen may warn ("More info" > "Run anyway").
 
 ## v1.9.9
@@ -250,7 +250,7 @@ Two likely causes, both now handled:
 The app also now reads the version out of the downloaded APK (refuses it if not newer) and, on next start, says plainly whether the update really installed or why not.
 
 ## v1.9.20 - Linux and macOS desktop builds
-Same app as Android and Windows. Tag a release and CI attaches `Kryptx-vX-linux-x86_64.tar.gz` (run `./install.sh` inside: installs to ~/.local/bin and adds an app-menu entry) and `Kryptx-vX-macos-arm64.tar.gz`. Build locally on any OS: `cargo build --release --features desktop,embedded-python,lua-runner --bin kryptx-gui --bin kryptx` (Linux needs libxkbcommon, wayland, X11 and GL dev packages). Not code-signed: macOS needs right-click > Open the first time.
+Same app as Android and Windows. Tag a release and CI attaches `Kryptx-vX-linux-x86_64.tar.gz` (run `./install.sh` inside: installs to ~/.local/bin and adds an app-menu entry) and `Kryptx-vX-macos-arm64.tar.gz`. Build locally on any OS: `cargo build --release --features desktop,embedded-python --bin kryptx-gui --bin kryptx` (Linux needs libxkbcommon, wayland, X11 and GL dev packages). Not code-signed: macOS needs right-click > Open the first time.
 
 ## v1.9.21
 CI fixes: removed the versionName/versionCode step (cargo-apk rejects it: "version_name should not be set in TOML"); Windows checksum step no longer writes into the folder it is reading.

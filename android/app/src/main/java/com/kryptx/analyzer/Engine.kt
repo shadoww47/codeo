@@ -53,12 +53,25 @@ class Engine(private val ctx: Context) {
             putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", cmd))
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
         }
+        lastError = ""
         return try {
-            ctx.startService(i) != null
+            val ok = ctx.startService(i) != null
+            if (!ok) lastError = "Termux did not accept the request. Open Termux and make sure ~/.termux/termux.properties has allow-external-apps=true, then close and reopen Termux."
+            ok
         } catch (e: Exception) {
+            lastError = "${e.javaClass.simpleName}: ${e.message}"
             false
         }
     }
+
+    /** Why the last hand-off to Termux failed (shown with the permission hint). */
+    var lastError: String = ""
+        private set
+
+    fun notAllowed(): String = if (lastError.isEmpty()) NOT_ALLOWED else "$NOT_ALLOWED\nAndroid said: $lastError"
+
+    fun hasRunPermission(): Boolean =
+        androidx.core.content.ContextCompat.checkSelfPermission(ctx, "com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED
 
     /** Settings > Termux > Test. */
     fun ping(): Result<String> {
@@ -66,7 +79,7 @@ class Engine(private val ctx: Context) {
         runDir.mkdirs()
         val out = File(runDir, "ping").also { it.delete() }
         val cmd = "{ echo kryptx-ok; python3 --version; ls -l \"\$HOME/.kryptx/kryptx\"; } > ${q(out.path)} 2>&1"
-        if (!termuxRun(cmd)) return Result.failure(IllegalStateException(NOT_ALLOWED))
+        if (!termuxRun(cmd)) return Result.failure(IllegalStateException(notAllowed()))
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < 20_000) {
             val t = out.takeIf { it.isFile }?.readText().orEmpty()
@@ -76,7 +89,7 @@ class Engine(private val ctx: Context) {
             }
             Thread.sleep(250)
         }
-        return Result.failure(IllegalStateException("No answer from Termux after 20 seconds. $NOT_ALLOWED"))
+        return Result.failure(IllegalStateException("No answer from Termux after 20 seconds. ${notAllowed()}"))
     }
 
     private fun skillsJson(): String = SkillStore(ctx).json()
@@ -162,7 +175,7 @@ class Engine(private val ctx: Context) {
         if (termuxReady()) return null
         runDir.mkdirs()
         val log = File(runDir, "setup.log").also { it.delete() }
-        if (!termuxRun("($SETUP_COMMAND) > ${q(log.path)} 2>&1")) return NOT_ALLOWED
+        if (!termuxRun("($SETUP_COMMAND) > ${q(log.path)} 2>&1")) return notAllowed()
         val t0 = System.currentTimeMillis()
         var shown = ""
         while (System.currentTimeMillis() - t0 < 20 * 60_000) {
@@ -172,7 +185,7 @@ class Engine(private val ctx: Context) {
                 shown = last
                 onStatus(last)
             }
-            if (System.currentTimeMillis() - t0 > 45_000 && !log.isFile) return NOT_ALLOWED
+            if (System.currentTimeMillis() - t0 > 45_000 && !log.isFile) return notAllowed()
             Thread.sleep(1500)
         }
         return "Setting up took longer than 20 minutes. Open Info > Engine status for details."
@@ -235,7 +248,7 @@ class Engine(private val ctx: Context) {
         }
         if (!termuxRun("bash ${q(sh.path)}")) {
             sh.delete()
-            return NOT_ALLOWED
+            return notAllowed()
         }
 
         val log = File(runDir, "log")
@@ -285,7 +298,7 @@ class Engine(private val ctx: Context) {
             }
             if (!log.exists() && System.currentTimeMillis() - t0 > 30_000) {
                 sh.delete()
-                return "Termux did not start the engine within 30 seconds. $NOT_ALLOWED"
+                return "Termux did not start the engine within 30 seconds. ${notAllowed()}"
             }
             if (cancelAt != 0L && System.currentTimeMillis() - cancelAt > 20_000) {
                 onChunk("! stopped\n")

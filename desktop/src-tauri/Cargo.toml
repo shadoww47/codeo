@@ -12,7 +12,7 @@ license = "MIT"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-kryptx = { path = "../..", features = ["embedded-python", "lua-runner"] }
+kryptx = { path = "../..", features = ["embedded-python"] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

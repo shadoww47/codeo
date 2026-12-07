@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -135,7 +136,7 @@ fun Pill(label: String, modifier: Modifier = Modifier, on: Boolean = false, icon
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != Ic.NONE) { Icon(icon, fg, 15.dp); Spacer(Modifier.width(6.dp)) }
-        Text(label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg, modifier = Modifier.weight(1f, fill = false))
+        Text(label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg, modifier = Modifier.widthIn(max = 220.dp))
     }
 }
 
@@ -443,6 +444,7 @@ fun EngineScreen(vm: MainViewModel) {
     val files = remember(tick) { vm.engine.hasAllFiles() }
     val runPerm = remember(tick) { ContextCompat.checkSelfPermission(ctx, "com.termux.permission.RUN_COMMAND") == PackageManager.PERMISSION_GRANTED }
     val ready = remember(tick) { vm.engine.termuxReady() }
+    val grant = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { tick++ }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
         Text("Engine status", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 26.sp)
         Text("Codeo runs the AI agent and your shell inside Termux. It sets itself up the first time you use Code, Terminal or Build; this page shows what is missing if that fails.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
@@ -454,6 +456,7 @@ fun EngineScreen(vm: MainViewModel) {
         }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { ctx.packageManager.getLaunchIntentForPackage(Engine.TERMUX)?.let { ctx.startActivity(it) } }) { Text("Open Termux") }
+            OutlinedButton(enabled = !runPerm, onClick = { grant.launch("com.termux.permission.RUN_COMMAND") }) { Text("Allow Termux commands") }
             OutlinedButton(onClick = {
                 val i = if (Build.VERSION.SDK_INT >= 30) Intent(AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
                 else Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))

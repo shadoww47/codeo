@@ -17,8 +17,6 @@ path = "src/main.rs"
 default = []
 # Embeds the RustPython interpreter (PC builds; the Android app uses Termux instead).
 embedded-python = ["dep:rustpython-vm", "dep:rustpython-stdlib", "dep:rustpython-pylib"]
-# Real Lua 5.4 (vendored C source built by the NDK/cc) for the hooked Lua runner.
-lua-runner = ["dep:mlua"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
@@ -32,7 +30,6 @@ md-5 = "0.10"
 hex = "0.4"
 
 # RustPython: pure-Rust Python interpreter (no C toolchain, no system python)
-mlua = { version = "0.10", optional = true, features = ["lua54", "vendored"] }
 rustpython-vm = { version = "0.4", optional = true, default-features = false, features = ["compiler", "freeze-stdlib"] }
 rustpython-pylib = { version = "0.4", optional = true, default-features = false, features = ["freeze-stdlib"] }
 rustpython-stdlib = { version = "0.4", optional = true, default-features = false }

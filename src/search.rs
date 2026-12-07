@@ -42,7 +42,7 @@ pub fn search_bytes(label: &str, data: &[u8], query: &str, hex: bool, max: usize
         return;
     }
     let needle: Vec<u8> = if hex {
-        match crate::lua_crypto::unhex(query) {
+        match unhex(query) {
             Some(n) if !n.is_empty() => n,
             _ => return,
         }
@@ -197,4 +197,10 @@ mod t {
         search_bytes("f", t.as_bytes(), "a", false, 5, &mut o);
         assert_eq!(o.len(), 5);
     }
+}
+
+/// Decode a hex string (spaces, commas and 0x prefixes allowed); None if invalid.
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let clean: String = s.replace("0x", "").chars().filter(|c| !c.is_whitespace() && *c != ',').collect();
+    hex::decode(clean).ok()
 }
