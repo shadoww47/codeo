@@ -124,9 +124,9 @@ object Pin {
 /** Looks for keys and passwords in text that is about to leave the phone. Reports kinds only, never the secret itself. */
 object Secrets {
     private val rules = listOf(
-        "an OpenAI/Anthropic-style key (sk-…)" to Regex("""\bsk-[A-Za-z0-9_-]{20,}"""),
-        "an NVIDIA key (nvapi-…)" to Regex("""\bnvapi-[A-Za-z0-9_-]{20,}"""),
-        "a Groq key (gsk_…)" to Regex("""\bgsk_[A-Za-z0-9]{20,}"""),
+        "an OpenAI/Anthropic-style key (sk-...)" to Regex("""\bsk-[A-Za-z0-9_-]{20,}"""),
+        "an NVIDIA key (nvapi-...)" to Regex("""\bnvapi-[A-Za-z0-9_-]{20,}"""),
+        "a Groq key (gsk_...)" to Regex("""\bgsk_[A-Za-z0-9]{20,}"""),
         "a Google API key" to Regex("""\bAIza[0-9A-Za-z_-]{35}"""),
         "a GitHub token" to Regex("""\bgh[pousr]_[A-Za-z0-9]{30,}"""),
         "an AWS access key" to Regex("""\bAKIA[0-9A-Z]{16}\b"""),

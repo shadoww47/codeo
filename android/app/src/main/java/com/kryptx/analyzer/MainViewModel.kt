@@ -404,7 +404,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return "Codeo needs \"All files access\" to share files with Termux. Allow it, come back and send again."
         }
         if (engine.termuxReady()) return null
-        main.post { preparing = "Setting up the engine (first time only, a few minutes)…" }
+        main.post { preparing = "Setting up the engine (first time only, a few minutes)..." }
         val err = engine.autoSetup { s -> main.post { preparing = "Setting up: $s" } }
         main.post { preparing = null }
         return err

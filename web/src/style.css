@@ -160,3 +160,11 @@ main { flex: 1; min-height: 0; position: relative; }
 :root[data-theme="dark"] .t-kw { color: #e0907a; } :root[data-theme="dark"] .t-str { color: #9ccb8b; } :root[data-theme="dark"] .t-num { color: #e6b867; } :root[data-theme="dark"] .t-fn { color: #8bb8e8; }
 .themes { display: flex; gap: 8px; }
 .themes button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.ico { display: block; }
+.bloom { color: var(--accent); display: inline-block; vertical-align: middle; }
+.bloom.spin { animation: bloomturn 8s linear infinite; }
+@keyframes bloomturn { to { transform: rotate(360deg); } }
+.it .dot, .it .x, .it .check { display: inline-flex; align-items: center; padding-top: 2px; }
+.rich .bdot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; margin: 0 6px 2px 0; opacity: .6; }
+.icon.menu, .round, .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

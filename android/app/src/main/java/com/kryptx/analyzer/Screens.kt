@@ -126,14 +126,17 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 }
 
 @Composable
-fun Pill(label: String, modifier: Modifier = Modifier, on: Boolean = false, onClick: () -> Unit) {
+fun Pill(label: String, modifier: Modifier = Modifier, on: Boolean = false, icon: Ic = Ic.NONE, onClick: () -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current
     val bg by androidx.compose.animation.animateColorAsState(if (on) Accent else MaterialTheme.colorScheme.surfaceVariant, androidx.compose.animation.core.tween(200), label = "pill")
-    Text(
-        label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.clip(RoundedCornerShape(50)).background(bg).clickable { Feel.tap(view); onClick() }.padding(horizontal = 13.dp, vertical = 8.dp),
-    )
+    val fg = if (on) Color.White else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(bg).clickable { Feel.tap(view); onClick() }.padding(horizontal = 13.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != Ic.NONE) { Icon(icon, fg, 15.dp); Spacer(Modifier.width(6.dp)) }
+        Text(label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg, modifier = Modifier.weight(1f, fill = false))
+    }
 }
 
 fun treeToPath(uri: Uri): String? = try {
@@ -167,12 +170,12 @@ fun ModelDialog(vm: MainViewModel) {
     val list = (fetched ?: Models.builtIn(provider)).distinct().let { l -> (favs.filter { it in l }.sorted() + l.filter { it !in favs }) }
     SheetDialog(onDismiss = { vm.showModels = false }) {
         Text("Switch model", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
-        Text("Now: ${vm.ui.provider} · ${vm.ui.model}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("Now: ${vm.ui.provider} - ${vm.ui.model}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Providers.names.forEach { n -> Pill(n, on = n == provider) { provider = n } }
         }
         Text(
-            if (loading) "Loading the provider's model list…" else if (fetched != null) "${list.size} models from ${provider}" else "Built-in list (could not reach ${provider}, or no key yet)",
+            if (loading) "Loading the provider's model list..." else if (fetched != null) "${list.size} models from ${provider}" else "Built-in list (could not reach ${provider}, or no key yet)",
             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         LazyColumn(Modifier.weight(1f, fill = false).padding(top = 6.dp)) {
@@ -186,13 +189,12 @@ fun ModelDialog(vm: MainViewModel) {
                             vm.showModels = false
                         }.padding(horizontal = 12.dp, vertical = 11.dp),
                     )
-                    Text(
-                        if (m in favs) "★" else "☆", color = Accent, fontSize = 20.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(50)).clickable {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50)).clickable {
                             favs = if (m in favs) favs - m else favs + m
                             s.favModels = favs
-                        }.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
+                        }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) { Icon(if (m in favs) Ic.STAR else Ic.STAR_OUTLINE, Accent, 20.dp) }
                 }
             }
         }
@@ -232,7 +234,7 @@ fun ProjectDialog(vm: MainViewModel) {
         Text(if (vm.project.isEmpty()) "None selected" else vm.project, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = MonoFont)
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { pick.launch(null) }) { Text("Open a folder…") }
+                Button(onClick = { pick.launch(null) }) { Text("Open a folder...") }
             }
             Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("New project name") }, modifier = Modifier.weight(1f))
@@ -282,7 +284,7 @@ fun TermLog(vm: MainViewModel, modifier: Modifier) {
                     else -> Text(l.text, fontFamily = MonoFont, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
             }
-            if (vm.termRunning) item { Text("running…", fontFamily = MonoFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (vm.termRunning) item { Text("running...", fontFamily = MonoFont, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }
@@ -339,14 +341,14 @@ fun TerminalScreen(vm: MainViewModel) {
                     modifier = Modifier.weight(1f),
                     decorationBox = { inner -> Box { if (cmd.isEmpty()) Text("type a command", color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = MonoFont, fontSize = 14.sp); inner() } },
                 )
-                RoundBtn("▲", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant) {
+                RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onSurfaceVariant, icon = Ic.UP) {
                     if (vm.history.isNotEmpty()) {
                         hist = if (hist < 0) vm.history.lastIndex else (hist - 1).coerceAtLeast(0)
                         cmd = vm.history[hist]
                     }
                 }
-                if (vm.termRunning) RoundBtn("■", MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.surface) { vm.stopShell() }
-                else RoundBtn("↑", if (cmd.isNotBlank()) Accent else MaterialTheme.colorScheme.surfaceVariant, if (cmd.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, enabled = cmd.isNotBlank()) { run(cmd) }
+                if (vm.termRunning) RoundBtn("", MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.surface, icon = Ic.STOP) { vm.stopShell() }
+                else RoundBtn("", if (cmd.isNotBlank()) Accent else MaterialTheme.colorScheme.surfaceVariant, if (cmd.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, enabled = cmd.isNotBlank(), icon = Ic.SEND) { run(cmd) }
             }
         }
         Text("Commands run one at a time (no keyboard input to running programs). Folder changes with cd are remembered.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
@@ -401,7 +403,7 @@ fun UsageScreen(vm: MainViewModel) {
     val window = 128_000
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
         Text("Usage and context", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 26.sp)
-        Text("${vm.ui.provider} · ${vm.ui.model}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        Text("${vm.ui.provider} - ${vm.ui.model}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
         Card(Modifier.padding(top = 12.dp)) {
             Text("This chat", fontWeight = FontWeight.SemiBold)
             Text("About $ctxTokens tokens of the context are used", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
@@ -422,7 +424,7 @@ fun UsageScreen(vm: MainViewModel) {
 @Composable
 private fun StatusRow(ok: Boolean, label: String, hint: String) {
     Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-        Text(if (ok) "✔" else "✗", color = if (ok) Good else Bad, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.dp))
+        Box(Modifier.width(30.dp).padding(top = 2.dp)) { Icon(if (ok) Ic.CHECK else Ic.WARN, if (ok) Good else Bad, 20.dp) }
         Column {
             Text(label, fontWeight = FontWeight.SemiBold)
             if (!ok) Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -461,7 +463,7 @@ fun EngineScreen(vm: MainViewModel) {
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled = !testing, onClick = {
                 testing = true
-                result = "Working…"
+                result = "Working..."
                 scope.launch {
                     val err = withContext(Dispatchers.IO) { vm.engine.autoSetup { s -> result = s } }
                     result = err ?: "Engine is ready."
@@ -471,10 +473,10 @@ fun EngineScreen(vm: MainViewModel) {
             }) { Text("Set up now") }
             OutlinedButton(enabled = !testing, onClick = {
                 testing = true
-                result = "Testing…"
+                result = "Testing..."
                 scope.launch {
                     val r = withContext(Dispatchers.IO) { vm.engine.ping() }
-                    result = r.fold({ it.trim() }, { "✗ ${it.message}" })
+                    result = r.fold({ it.trim() }, { "Failed: ${it.message}" })
                     testing = false
                     tick++
                 }
@@ -496,9 +498,9 @@ fun TipsScreen() {
         listOf(
             "Chat" to "Everyday assistant: questions, writing, learning, code snippets in any language. No tools, nothing runs on your phone. Code blocks have colours and a Copy button.",
             "Code" to "A coding agent for any language. Pick a project folder (the chip above the message box), then say what you want. It reads files, writes code, runs, builds and tests, and installs compilers with pkg. It asks before each action unless you change the permission chip.",
-            "Terminal" to "A real shell on the phone, inside Termux. Type commands, tap the quick chips, use ▲ for history. cd is remembered. Risky commands (like rm -rf /) ask first.",
+            "Terminal" to "A real shell on the phone, inside Termux. Type commands, tap the quick chips, use the up arrow for history. cd is remembered. Risky commands (like rm -rf /) ask first.",
             "Build" to "One-tap Install, Build, Test and Run for the selected folder. It detects Rust, Node, Gradle, Maven, Go, CMake/Make, Python, Lua, C, C++, Java and plain web folders.",
-            "Models" to "Tap the model name above the message box to switch provider or model. ★ marks favourites. You can type any model name.",
+            "Models" to "Tap the model chip in the message box to switch provider or model. A filled star marks favourites. You can type any model name.",
             "Skills" to "Settings > Skills: switch playbooks on or off, or write your own. The agent loads a skill when it matches your task.",
             "Search and export" to "Side menu > Search chats finds any past message. Share this chat or Save chat as Markdown (saved in Download/Codeo/exports).",
             "Look and sound" to "Settings: accent colour, text size, read answers aloud, and a notification when a task finishes while Codeo is in the background.",
@@ -509,13 +511,13 @@ fun TipsScreen() {
             "Prompt library" to "Ready-made prompts for learning, debugging and building, with {fields} to fill in. Save your own.",
             "Compare models" to "Ask two models the same question and read both answers.",
             "Local model" to "Side menu > Local model: install Ollama in Termux, download a small model and chat with it offline.",
-            "Side menu" to "Tap ☰. Long-press a chat to rename, pin or delete it. Projects shows your project folders; long-press one to rename, duplicate, pin, archive or delete. Artifacts lists files made in your projects.",
+            "Side menu" to "Tap the menu button at the top left. Long-press a chat to rename, pin or delete it. Projects shows your project folders; long-press one to rename, duplicate, pin, archive or delete. Artifacts lists files made in your projects.",
             "Incognito" to "Tap the ghost at the top right of an empty chat. Nothing is saved or searchable.",
-            "Voice mode" to "Tap the ≋ button when the message box is empty, speak, and the answer is read aloud.",
+            "Voice mode" to "Tap the sound-bars button when the message box is empty, speak, and the answer is read aloud.",
             "Memory" to "Settings > Memory: facts Codeo always knows about you. Stored encrypted.",
             "Files" to "Tap + to attach files, or share a file to Codeo from another app.",
-            "Permissions" to "Tap the » chip in the message box (Code mode): Ask before every action, Auto-run inside the folder, or YOLO (no questions).",
-            "Stop" to "The ■ button stops the agent or the running command.",
+            "Permissions" to "Tap the shield chip above the message box (Code mode): Ask before every action, Auto-run inside the folder, or YOLO (no questions).",
+            "Stop" to "The square button stops the agent or the running command.",
         ).forEach { (t, d) ->
             Card {
                 Text(t, fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
@@ -528,7 +530,7 @@ fun TipsScreen() {
 @Composable
 fun AboutScreen(ctx: Context) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp)) {
-        Text("✻", color = Accent, fontSize = 44.sp)
+        Bloom(44.sp)
         Text("Codeo", fontFamily = SerifFont, fontWeight = FontWeight.Medium, fontSize = 32.sp)
         Text("Version ${BuildConfigVersion.name(ctx)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("An AI coding assistant for your phone: chat, a coding agent, a terminal and build tools. You bring your own model and API key.", modifier = Modifier.padding(vertical = 10.dp))
@@ -601,15 +603,15 @@ fun PrivacyScreen(vm: MainViewModel) {
         Text("What Codeo keeps, what leaves your phone, and how it is protected. Controls are in Settings > Security and privacy.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
         if (warns.isNotEmpty()) Card {
             Text("Warnings", fontWeight = FontWeight.SemiBold, color = Bad)
-            warns.forEach { Text("• $it", fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
+            warns.forEach { Text("- $it", fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp)) }
         }
         Card {
             Text("Stored on this phone", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text("• Your API key and saved chats are encrypted with a key kept in the Android Keystore.\n• The app lock PIN is stored only as a salted hash.\n• Settings, skills and recent project paths are in the app's private storage, which other apps cannot read (unless the phone is rooted).\n• Chats are not stored when Privacy mode is on.", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("- Your API key and saved chats are encrypted with a key kept in the Android Keystore.\n- The app lock PIN is stored only as a salted hash.\n- Settings, skills and recent project paths are in the app's private storage, which other apps cannot read (unless the phone is rooted).\n- Chats are not stored when Privacy mode is on.", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
         }
         Card {
             Text("Sent to your model provider (${vm.ui.provider})", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text("• Your messages and the conversation so far.\n• Files you attach, and in Code mode the project files and command output the agent reads.\n• Your API key, as the login for the request.\nCodeo has no server of its own: there is no account, analytics or ads. Your provider's own privacy policy applies to what it receives. A model running on this phone sends nothing out.", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("- Your messages and the conversation so far.\n- Files you attach, and in Code mode the project files and command output the agent reads.\n- Your API key, as the login for the request.\nCodeo has no server of its own: there is no account, analytics or ads. Your provider's own privacy policy applies to what it receives. A model running on this phone sends nothing out.", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
         }
         Card {
             Text("Shared with Termux", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
@@ -617,7 +619,7 @@ fun PrivacyScreen(vm: MainViewModel) {
         }
         Card {
             Text("The app itself", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text("• Release builds are shrunk and renamed (R8), which makes the code harder to read or copy. This slows people down; it cannot make an APK uncopyable.\n• Only HTTPS is allowed, except a model server on this phone.\n• Backups are off.", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("- Release builds are shrunk and renamed (R8), which makes the code harder to read or copy. This slows people down; it cannot make an APK uncopyable.\n- Only HTTPS is allowed, except a model server on this phone.\n- Backups are off.", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
             Text("Installed by: $installer", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             Text("Signing certificate (SHA-256):", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             Text(fp.ifEmpty { "not available" }, fontFamily = MonoFont, fontSize = 11.sp)
@@ -625,7 +627,7 @@ fun PrivacyScreen(vm: MainViewModel) {
         }
         Card {
             Text("Permissions", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-            Text("• Internet: talk to your model provider.\n• All files access: share files with Termux and your projects.\n• Run commands in Termux: start the engine and your shell.\n• Microphone: voice dictation, only while you hold it on.\n• Notifications: tell you when a task finishes (optional).", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("- Internet: talk to your model provider.\n- All files access: share files with Termux and your projects.\n- Run commands in Termux: start the engine and your shell.\n- Microphone: voice dictation, only while you hold it on.\n- Notifications: tell you when a task finishes (optional).", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }

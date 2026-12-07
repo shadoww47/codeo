@@ -1,3 +1,4 @@
+import { Bloom, Icon } from "./Icon";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Bridge, KxEvent, SavedLine, State } from "./types";
 import { Folder, item, takeLines, type Item } from "./parse";
@@ -112,16 +113,16 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
       <div className="scroll">
         {items.length === 0 && (
           <div className="empty">
-            <div className="mark">C</div>
+            <div className="mark"><Bloom size={54} /></div>
             <h1>How can I help you today?</h1>
             <p className="dim">Working in <code>{state.dir}</code>. I ask before I run a command, write a file or install something.</p>
           </div>
         )}
         {items.map((it) => (
           <div key={it.id} className={`it ${it.kind}`}>
-            {it.kind === "step" && <span className="dot">●</span>}
-            {it.kind === "error" && <span className="x">✗</span>}
-            {it.kind === "ok" && <span className="check">✔</span>}
+            {it.kind === "step" && <span className="dot"><Icon name="dot" size={14} /></span>}
+            {it.kind === "error" && <span className="x"><Icon name="warn" size={16} /></span>}
+            {it.kind === "ok" && <span className="check"><Icon name="check" size={16} /></span>}
             {it.kind === "result" ? <pre>{it.text}</pre> : it.kind === "code" ? <CodeBlock code={it.text} lang={it.lang ?? ""} /> : it.kind === "text" ? <Rich text={it.text} /> : <span className="body">{it.text}</span>}
           </div>
         ))}
@@ -136,14 +137,14 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
             </div>
           </div>
         )}
-        {running && !ask && <div className="working">C Working… <span className="dim">Esc to stop</span></div>}
+        {running && !ask && <div className="working"><Bloom size={18} spin /> Working <span className="dim">Esc to stop</span></div>}
         <div ref={bottom} />
       </div>
       {files.length > 0 && (
         <div className="files">
           {files.map((f, i) => (
             <span key={i} className="chip" onClick={() => setFiles(files.filter((_, j) => j !== i))} title="remove">
-              {f.split(/[\\/]/).pop()} ✕
+              {f.split(/[\\/]/).pop()} <Icon name="close" size={12} />
             </span>
           ))}
         </div>
@@ -164,13 +165,13 @@ export function Chat({ bridge, state, onState, openSettings, initial }: { bridge
           />
           <div className="card-row">
             <button className="round ghost" onClick={() => void attach()} title="Attach files" aria-label="Attach files">+</button>
-            <button className="pill" onClick={() => void cyclePerm()} title="Click to change">» {PERM_LABEL[state.perm]}</button>
+            <button className="pill" onClick={() => void cyclePerm()} title="Click to change"><Icon name="shield" size={14} /> {PERM_LABEL[state.perm]}</button>
             <span className="spacer" />
             <button className="pill" onClick={openSettings}>{state.model}</button>
             {running ? (
-              <button className="round dark" onClick={() => void bridge.cancel()} title="Stop (Esc)" aria-label="Stop">■</button>
+              <button className="round dark" onClick={() => void bridge.cancel()} title="Stop (Esc)" aria-label="Stop"><Icon name="stop" /></button>
             ) : (
-              <button className="round send" disabled={!text.trim()} onClick={() => void send()} aria-label="Send">↑</button>
+              <button className="round send" disabled={!text.trim()} onClick={() => void send()} aria-label="Send"><Icon name="send" /></button>
             )}
           </div>
         </div>

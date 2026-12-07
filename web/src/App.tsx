@@ -5,6 +5,7 @@ import { Chat } from "./Chat";
 import { Preview } from "./Preview";
 import { Settings } from "./Settings";
 import { Welcome } from "./Welcome";
+import { Bloom, Icon } from "./Icon";
 
 type Tab = "chat" | "preview" | "settings";
 
@@ -32,7 +33,7 @@ export function App() {
     if (bridge) void bridge.chats().then(setRecents);
   }, [bridge, chatKey, tab]);
 
-  if (!bridge || !state) return <div className="boot">Starting Codeo…</div>;
+  if (!bridge || !state) return <div className="boot">Starting Codeo...</div>;
   if (bare) return <Preview bridge={bridge} bare />;
   if (welcomeOpen) return <Welcome bridge={bridge} state={state} onState={setState} onDone={() => setWelcomeOpen(false)} />;
 
@@ -54,7 +55,7 @@ export function App() {
     <div className={sideOpen ? "app side-open" : "app"}>
       <aside className="side">
         <div className="brand">
-          <span className="mark">C</span>
+          <span className="mark"><Bloom size={26} /></span>
           <span className="name">Codeo</span>
         </div>
         <button className="nav new" onClick={() => void newChat()}>
@@ -85,7 +86,7 @@ export function App() {
       <div className="scrim" onClick={() => setSideOpen(false)} />
       <div className="content">
         <header>
-          <button className="icon menu" onClick={() => setSideOpen(true)} aria-label="Menu">☰</button>
+          <button className="icon menu" onClick={() => setSideOpen(true)} aria-label="Menu"><Icon name="menu" /></button>
           <strong className="title">{tab === "chat" ? "Codeo" : tab[0].toUpperCase() + tab.slice(1)}</strong>
           <button className="icon" onClick={() => void newChat()} aria-label="New chat">+</button>
         </header>

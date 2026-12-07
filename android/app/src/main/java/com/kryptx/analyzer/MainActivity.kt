@@ -191,7 +191,7 @@ enum class Screen(val label: String) {
 
 /** Round icon-style button drawn from a glyph, so no icon library is needed. */
 @Composable
-fun RoundBtn(label: String, bg: Color, fg: Color, bordered: Boolean = false, enabled: Boolean = true, size: Int = 36, onClick: () -> Unit) {
+fun RoundBtn(label: String, bg: Color, fg: Color, bordered: Boolean = false, enabled: Boolean = true, size: Int = 36, icon: Ic = Ic.NONE, onClick: () -> Unit) {
     val view = androidx.compose.ui.platform.LocalView.current
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
@@ -202,7 +202,9 @@ fun RoundBtn(label: String, bg: Color, fg: Color, bordered: Boolean = false, ena
             .then(if (bordered) Modifier.border(1.dp, MaterialTheme.colorScheme.outline, CircleShape) else Modifier)
             .clickable(interactionSource = src, indication = null, enabled = enabled) { Feel.tap(view); onClick() },
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+    ) {
+        if (icon != Ic.NONE) Icon(icon, fg, (size * 0.56f).dp) else Text(label, color = fg, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -287,18 +289,18 @@ fun CodeoApp(vm: MainViewModel) {
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundBtn("☰", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) { scope.launch { drawer.open() } }
+                RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.MENU) { scope.launch { drawer.open() } }
                 Text(
                     if (vm.incognito) "Incognito chat" else if (isMode || workspace) "Codeo" else screen.label,
                     fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 19.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.weight(1f),
                 )
-                if (vm.incognito) RoundBtn("✕", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
+                if (vm.incognito) RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.CLOSE) {
                     vm.newChat()
                     go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
-                } else if (isMode && (screen == Screen.CHAT || screen == Screen.CODE) && vm.items.isEmpty()) RoundBtn("👻", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
+                } else if (isMode && (screen == Screen.CHAT || screen == Screen.CODE) && vm.items.isEmpty()) RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.GHOST) {
                     vm.startIncognito()
-                } else RoundBtn("+", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44) {
+                } else RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.PLUS) {
                     vm.newChat()
                     go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
                 }
@@ -308,7 +310,7 @@ fun CodeoApp(vm: MainViewModel) {
                     Pill("Chat", on = screen == Screen.CHAT) { go(Screen.CHAT) }
                     Pill("Code", on = workspace) { go(Screen.CODE) }
                     if (vm.project.isNotEmpty() && workspace) Text(
-                        "▣ " + vm.project.substringAfterLast('/'), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        vm.project.substringAfterLast('/'), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(start = 8.dp).clickable { vm.showProjects = true },
                     )
                 }
@@ -327,7 +329,7 @@ fun CodeoApp(vm: MainViewModel) {
             val warns = remember { Tamper.warnings(ctx, vm.settings) }
             var hideWarn by remember { mutableStateOf(false) }
             if (warns.isNotEmpty() && !hideWarn) {
-                Text("⚠ ${warns.first()}  (tap to hide)", color = Red, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { hideWarn = true }.padding(horizontal = 18.dp, vertical = 4.dp))
+                Text("${warns.first()}  (tap to hide)", color = Red, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().clickable { hideWarn = true }.padding(horizontal = 18.dp, vertical = 4.dp))
             }
             vm.preparing?.let {
                 Text(it, color = Orange, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp))
@@ -376,12 +378,12 @@ fun WelcomeScreen(vm: MainViewModel, done: () -> Unit) {
     var key by remember { mutableStateOf("") }
     val needsKey = provider != null && provider !in Providers.local
     val options = listOf(
-        "nvidia" to "NVIDIA NIM · API key, free tier available",
-        "groq" to "Groq · API key, very fast",
-        "openrouter" to "OpenRouter · API key, many models",
-        "openai" to "OpenAI · API key",
-        "ollama" to "Ollama · local model, no key",
-        "lmstudio" to "LM Studio · local model, no key",
+        "nvidia" to "NVIDIA NIM - API key, free tier available",
+        "groq" to "Groq - API key, very fast",
+        "openrouter" to "OpenRouter - API key, many models",
+        "openai" to "OpenAI - API key",
+        "ollama" to "Ollama - local model, no key",
+        "lmstudio" to "LM Studio - local model, no key",
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 28.dp)) {
         Starburst(44.sp, spinning = true, seconds = 14)
@@ -468,7 +470,7 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                     if (c.secrets.isNotEmpty()) Text("Found in your message or files: ${c.secrets.joinToString("; ")}. It would be sent to ${vm.ui.provider}.", color = Red)
                     if (c.files.isNotEmpty()) {
                         Text("These files will be read and sent to ${vm.ui.provider}:", modifier = Modifier.padding(top = 8.dp))
-                        c.files.take(8).forEach { f -> Text("• ${f.name} (${f.length() / 1024} KB)", fontSize = 13.sp) }
+                        c.files.take(8).forEach { f -> Text("${f.name} (${f.length() / 1024} KB)", fontSize = 13.sp) }
                     }
                 }
             },
@@ -538,14 +540,14 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
         }
         LimitCard(vm)
         if (vm.mode == Mode.CODE) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Pill("▣ ${if (vm.project.isEmpty()) "Choose project" else vm.project.substringAfterLast('/')}", modifier = Modifier.widthIn(max = 200.dp)) { vm.showProjects = true }
-            Pill("» ${vm.ui.perm.label}") { vm.setPerm(vm.ui.perm.next()) }
+            Pill(if (vm.project.isEmpty()) "Choose project" else vm.project.substringAfterLast('/'), modifier = Modifier.widthIn(max = 200.dp), icon = Ic.FOLDER) { vm.showProjects = true }
+            Pill(vm.ui.perm.label, icon = Ic.SHIELD) { vm.setPerm(vm.ui.perm.next()) }
         }
         if (vm.files.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).horizontalScroll(rememberScrollState())) {
                 vm.files.forEach { f ->
                     Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50)).clickable { vm.files.remove(f) }) {
-                        Text("${f.name}  ✕", fontSize = 13.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Text(f.name, fontSize = 13.sp); Spacer(Modifier.width(6.dp)); Icon(Ic.CLOSE, MaterialTheme.colorScheme.onSurfaceVariant, 14.dp) }
                     }
                 }
             }
@@ -568,9 +570,9 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RoundBtn("+", Color.Transparent, MaterialTheme.colorScheme.onSurface, bordered = true) { pick.launch(arrayOf("*/*")) }
                     Spacer(Modifier.width(8.dp))
-                    Pill("◆ ${vm.ui.model.substringAfterLast('/')}", modifier = Modifier.widthIn(max = 150.dp)) { vm.showModels = true }
+                    Pill(vm.ui.model.substringAfterLast('/'), modifier = Modifier.widthIn(max = 150.dp), icon = Ic.SPARK) { vm.showModels = true }
                     Spacer(Modifier.weight(1f, fill = true))
-                    RoundBtn(if (listening) "■" else "🎤", Color.Transparent, if (listening) Red else dim) {
+                    RoundBtn("", Color.Transparent, if (listening) Red else dim, icon = if (listening) Ic.STOP else Ic.MIC) {
                         if (listening) {
                             dictation.stop()
                             listening = false
@@ -580,9 +582,9 @@ fun ChatScreen(vm: MainViewModel, openSettings: () -> Unit) {
                     Spacer(Modifier.width(4.dp))
                     androidx.compose.animation.Crossfade(targetState = vm.running, label = "sendstop") { running ->
                         if (running) {
-                            RoundBtn("■", MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.surface) { vm.cancel() }
+                            RoundBtn("", MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.surface, icon = Ic.STOP) { vm.cancel() }
                         } else {
-                            RoundBtn(if (text.isNotBlank()) "↑" else "≋", if (text.isNotBlank()) Orange else MaterialTheme.colorScheme.onBackground, if (text.isNotBlank()) Color.White else MaterialTheme.colorScheme.background, enabled = true) {
+                            RoundBtn("", if (text.isNotBlank()) Orange else MaterialTheme.colorScheme.onBackground, if (text.isNotBlank()) Color.White else MaterialTheme.colorScheme.background, enabled = true, icon = if (text.isNotBlank()) Ic.SEND else Ic.VOICE) {
                                 if (text.isBlank()) {
                                     // voice mode: speak, it is sent when you stop talking, and the answer is read aloud
                                     if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { mic.launch(Manifest.permission.RECORD_AUDIO); return@RoundBtn }
@@ -622,7 +624,7 @@ fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), onUndo: (
                 }
             }
             Kind.STEP -> Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("●", color = Orange, fontSize = 10.sp)
+                Icon(Ic.DOT, Orange, 12.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(it.text, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             }
@@ -633,13 +635,13 @@ fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), onUndo: (
                 Surface(color = surf, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 4.dp).animateContentSize()) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                         Text(if (open || !long) it.text else all.take(6).joinToString("\n"), color = dim, fontFamily = mono, fontSize = 12.sp)
-                        if (long) Text(if (open) "Show less ▴" else "Show ${all.size - 6} more lines ▾", color = Orange, fontSize = 12.sp, modifier = Modifier.clickable { open = !open }.padding(top = 4.dp))
+                        if (long) Text(if (open) "Show less" else "Show ${all.size - 6} more lines", color = Orange, fontSize = 12.sp, modifier = Modifier.clickable { open = !open }.padding(top = 4.dp))
                     }
                 }
             }
             Kind.THOUGHT -> Text(it.text, color = dim, fontStyle = FontStyle.Italic, fontSize = 13.sp, modifier = Modifier.padding(start = 18.dp, top = 2.dp))
-            Kind.ERROR -> Text("✗ ${it.text}", color = Red, modifier = Modifier.padding(vertical = 4.dp))
-            Kind.OK -> Text("✔ ${it.text}", color = Green, modifier = Modifier.padding(vertical = 4.dp))
+            Kind.ERROR -> Row(Modifier.padding(vertical = 4.dp)) { Icon(Ic.WARN, Red, 18.dp, Modifier.padding(top = 2.dp)); Spacer(Modifier.width(8.dp)); Text(it.text, color = Red) }
+            Kind.OK -> Row(Modifier.padding(vertical = 4.dp)) { Icon(Ic.CHECK, Green, 18.dp, Modifier.padding(top = 2.dp)); Spacer(Modifier.width(8.dp)); Text(it.text, color = Green) }
             Kind.CODE -> CodeBlock(it.text, it.lang)
             Kind.PLAN -> PlanCard(it.text)
             Kind.DIFF -> DiffCard(it.text, undone, onUndo)
@@ -699,18 +701,18 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         if (page == "") {
             SettingGroup {
-                SettingRow("✻", "Model", ui.provider + " · " + ui.model.substringAfterLast('/')) { page = "model" }
-                SettingRow("◐", "Appearance and app", "Colour mode, accent, font, name") { page = "look" }
-                SettingRow("⛨", "Security and privacy", "Lock, privacy mode, wipe") { page = "sec" }
-                SettingRow("≋", "Voice and alerts", "Read aloud, notifications") { page = "voice" }
-                SettingRow("»", "Agent", "Steps, thinking lines") { page = "agent" }
-                SettingRow("★", "Skills", "Playbooks the agent can use") { page = "skills" }
-                SettingRow("☺", "Memory", "What Codeo should always know") { page = "memory" }
-                SettingRow("◌", "Saved chats", "${chats.size} saved") { page = "chats" }
-                SettingRow("ⓘ", "About", "Version ${BuildConfigVersion.name(ctx)}") { page = "about" }
+                SettingRow(Ic.SPARK, "Model", ui.provider + " - " + ui.model.substringAfterLast('/')) { page = "model" }
+                SettingRow(Ic.CONTRAST, "Appearance and app", "Colour mode, accent, font, name") { page = "look" }
+                SettingRow(Ic.SHIELD, "Security and privacy", "Lock, privacy mode, wipe") { page = "sec" }
+                SettingRow(Ic.VOICE, "Voice and alerts", "Read aloud, notifications") { page = "voice" }
+                SettingRow(Ic.TERMINAL, "Agent", "Steps, thinking lines") { page = "agent" }
+                SettingRow(Ic.STAR_OUTLINE, "Skills", "Playbooks the agent can use") { page = "skills" }
+                SettingRow(Ic.PERSON, "Memory", "What Codeo should always know") { page = "memory" }
+                SettingRow(Ic.CHAT, "Saved chats", "${chats.size} saved") { page = "chats" }
+                SettingRow(Ic.INFO, "About", "Version ${BuildConfigVersion.name(ctx)}") { page = "about" }
             }
         } else {
-            TextButton(onClick = { page = "" }) { Text("← Settings") }
+            BackBtn("Settings") { page = "" }
         }
         if (page == "model") {
         SectionTitle("Model")
@@ -733,7 +735,7 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
                 label = { Text(if (ui.apiKeySet) "API key (saved, hidden)" else "API key (not set)") },
                 visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
-            TextButton(onClick = { vm.showModels = true }) { Text("Browse and switch models…") }
+            TextButton(onClick = { vm.showModels = true }) { Text("Browse and switch models...") }
         }
 
         }
@@ -826,7 +828,7 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Switch(checked = ui.speak, onCheckedChange = { vm.setSpeak(it) })
                 Spacer(Modifier.width(10.dp))
-                Column { Text("Read answers aloud"); Text("Uses your phone's voice. Tap ■ to stop.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Column { Text("Read answers aloud"); Text("Uses your phone's voice. Tap the square button to stop.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
                 Switch(checked = ui.notify, onCheckedChange = { on ->
@@ -886,7 +888,7 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
         }
         if (page == "about") {
         SectionTitle("About")
-        Text("Codeo ${BuildConfigVersion.name(ctx)} · ${ui.provider}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Codeo ${BuildConfigVersion.name(ctx)} - ${ui.provider}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Engine status, usage, tips and licences are in the side menu under Info.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(40.dp))

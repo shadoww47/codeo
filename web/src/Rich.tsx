@@ -26,7 +26,7 @@ export function Rich({ text }: { text: string }) {
         const h = /^#{1,3} (.*)/.exec(l);
         if (h) return <h4 key={i}>{inline(h[1])}</h4>;
         const b = /^[-*] (.*)/.exec(l);
-        if (b) return <div key={i} className="bullet">• {inline(b[1])}</div>;
+        if (b) return <div key={i} className="bullet"><span className="bdot" /> {inline(b[1])}</div>;
         if (l.trim() === "") return <div key={i} className="gap" />;
         return <div key={i}>{inline(l)}</div>;
       })}

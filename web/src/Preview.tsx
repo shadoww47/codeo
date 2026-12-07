@@ -27,7 +27,7 @@ export function Preview({ bridge, bare }: { bridge: Bridge; bare?: boolean }) {
         <strong>Preview</strong>
         <span className="dim">latest page the agent made</span>
         <span className="spacer" />
-        <button onClick={() => void load()} disabled={busy}>{busy ? "…" : "Refresh"}</button>
+        <button onClick={() => void load()} disabled={busy}>{busy ? "..." : "Refresh"}</button>
       </div>
       {html.trim() ? <iframe title="preview" sandbox="allow-scripts" srcDoc={html} /> : <div className="empty"><p>No page yet.</p><p className="dim">Ask Codeo to build a web page or a small app; it appears here.</p></div>}
     </div>

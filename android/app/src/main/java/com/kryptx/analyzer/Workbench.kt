@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -123,7 +124,7 @@ fun FilesScreen(vm: MainViewModel) {
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 6.dp),
         )
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (dir != root) Pill("⬆ Up") { dir = dir.parentFile ?: root }
+            if (dir != root) Pill("Up", icon = Ic.UP) { dir = dir.parentFile ?: root }
             Pill("+ File") { creating = "file" }
             Pill("+ Folder") { creating = "dir" }
             Pill("Project") { vm.showProjects = true }
@@ -138,7 +139,7 @@ fun FilesScreen(vm: MainViewModel) {
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { if (f.isDirectory) dir = f else vm.editTarget = f }.padding(horizontal = 10.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(if (f.isDirectory) "▸" else "·", color = Acc, modifier = Modifier.width(22.dp))
+                    Box(Modifier.width(30.dp)) { Icon(if (f.isDirectory) Ic.FOLDER else Ic.FILE, Acc, 20.dp) }
                     Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), fontWeight = if (f.isDirectory) FontWeight.SemiBold else FontWeight.Normal)
                     if (f.isFile) Text("${(f.length() + 1023) / 1024} KB", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -187,8 +188,8 @@ private fun EditorView(file: File, close: () -> Unit) {
     )
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { if (dirty) confirmLeave = true else close() }) { Text("← Back") }
-            Text(file.name + if (dirty) " •" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            BackBtn("Back") { if (dirty) confirmLeave = true else close() }
+            Text(file.name + if (dirty) " (unsaved)" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             TextButton(onClick = { confirmDelete = true }) { Text("Delete", color = Err) }
             Button(enabled = dirty && problem == null, onClick = { save() }) { Text("Save") }
         }
@@ -359,11 +360,11 @@ fun CompareScreen(vm: MainViewModel) {
         Pick("Model A", ma) { ma = it }
         Pick("Model B", mb) { mb = it }
         OutlinedTextField(value = q, onValueChange = { q = it }, label = { Text("Your question") }, minLines = 3, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-        Button(enabled = q.isNotBlank() && ma.isNotBlank() && mb.isNotBlank() && !vm.cmpRunning, onClick = { vm.compare(q, ma, mb) }, modifier = Modifier.padding(top = 8.dp)) { Text(if (vm.cmpRunning) "Running…" else "Compare") }
+        Button(enabled = q.isNotBlank() && ma.isNotBlank() && mb.isNotBlank() && !vm.cmpRunning, onClick = { vm.compare(q, ma, mb) }, modifier = Modifier.padding(top = 8.dp)) { Text(if (vm.cmpRunning) "Running..." else "Compare") }
         listOf(ma to vm.cmpA, mb to vm.cmpB).forEach { (m, out) ->
             if (out.isNotEmpty() || vm.cmpRunning) Box2 {
                 Text(m, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                SelectionContainer { Text(out.ifEmpty { "…" }, fontFamily = SerifFont, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 6.dp)) }
+                SelectionContainer { Text(out.ifEmpty { "..." }, fontFamily = SerifFont, fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 6.dp)) }
             }
         }
         Spacer(Modifier.height(30.dp))
@@ -373,7 +374,7 @@ fun CompareScreen(vm: MainViewModel) {
 @Composable
 private fun Box2Menu(open: Boolean, setOpen: (Boolean) -> Unit, items: List<String>, pick: (String) -> Unit) {
     androidx.compose.foundation.layout.Box {
-        TextButton(onClick = { setOpen(true) }) { Text("▾") }
+        TextButton(onClick = { setOpen(true) }) { Icon(Ic.CHEV_DOWN, Acc, 20.dp) }
         DropdownMenu(expanded = open, onDismissRequest = { setOpen(false) }) {
             items.take(80).forEach { m -> DropdownMenuItem(text = { Text(m, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = { pick(m); setOpen(false) }) }
         }
@@ -397,7 +398,7 @@ fun LocalScreen(vm: MainViewModel) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             Text("Run a model on this phone with Ollama in Termux. Nothing is sent to the internet when you chat with it (the download itself uses the internet).", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 6.dp))
             Box2 {
-                Text(if (checking) "Checking the server…" else if (models != null) "✔ Ollama is running · ${models!!.size} model(s): ${models!!.take(4).joinToString()}" else "✗ Ollama is not running", fontWeight = FontWeight.SemiBold, color = if (models != null) Color(0xFF3F9B6A) else Err)
+                Text(if (checking) "Checking the server..." else if (models != null) "Ollama is running - ${models!!.size} model(s): ${models!!.take(4).joinToString()}" else "Ollama is not running", fontWeight = FontWeight.SemiBold, color = if (models != null) Color(0xFF3F9B6A) else Err)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { tick++ }) { Text("Check again") }
                 }
@@ -415,7 +416,7 @@ fun LocalScreen(vm: MainViewModel) {
                 Text("3. Download a model", fontWeight = FontWeight.SemiBold)
                 Text("Small models run on most phones. Larger ones need 8 GB+ RAM and are slow.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("llama3.2:1b" to "1B · tiny", "qwen2.5-coder:1.5b" to "1.5B · code", "llama3.2:3b" to "3B", "qwen2.5-coder:7b" to "7B · code, needs RAM", "deepseek-coder:6.7b" to "6.7B · code").forEach { (m, l) -> Pill("$m  ($l)", on = pick == m) { pick = m } }
+                    listOf("llama3.2:1b" to "1B - tiny", "qwen2.5-coder:1.5b" to "1.5B - code", "llama3.2:3b" to "3B", "qwen2.5-coder:7b" to "7B - code, needs RAM", "deepseek-coder:6.7b" to "6.7B - code").forEach { (m, l) -> Pill("$m  ($l)", on = pick == m) { pick = m } }
                 }
                 OutlinedButton(enabled = !vm.termRunning, onClick = { vm.runShell("ollama pull $pick") }) { Text("Download $pick") }
             }

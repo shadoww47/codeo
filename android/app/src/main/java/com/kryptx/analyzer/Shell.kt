@@ -85,7 +85,7 @@ fun dateText(ms: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefaul
 // ---------------------------------------------------------------------------------------------- side menu
 
 @Composable
-fun NavRow(glyph: String, label: String, selected: Boolean = false, onClick: () -> Unit) {
+fun NavRow(icon: Ic, label: String, selected: Boolean = false, onClick: () -> Unit) {
     val view = LocalView.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(9.dp))
@@ -93,7 +93,7 @@ fun NavRow(glyph: String, label: String, selected: Boolean = false, onClick: () 
             .clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(glyph, fontSize = 20.sp, color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.width(38.dp))
+        Box(Modifier.width(40.dp)) { Icon(icon, MaterialTheme.colorScheme.onBackground, 24.dp) }
         Text(label, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
     }
 }
@@ -105,7 +105,7 @@ fun MenuHeader(t: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LongRow(glyph: String, label: String, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+private fun LongRow(icon: Ic, label: String, selected: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
     val view = LocalView.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(9.dp))
@@ -114,7 +114,7 @@ private fun LongRow(glyph: String, label: String, selected: Boolean, onClick: ()
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(glyph, fontSize = 16.sp, color = Muted, modifier = Modifier.width(34.dp))
+        Box(Modifier.width(34.dp)) { Icon(icon, Muted, if (icon == Ic.DOT) 12.dp else 20.dp) }
         Text(label, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onBackground)
     }
 }
@@ -163,36 +163,36 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
                 Spacer(Modifier.width(8.dp))
                 Starburst(22.sp)
             }
-            NavRow("◌", "Chats", screen == Screen.CHAT) { go(Screen.CHAT) }
-            NavRow("▤", "Projects", screen == Screen.PROJECTS) { go(Screen.PROJECTS) }
-            NavRow("</>", "Code", screen == Screen.CODE) { go(Screen.CODE) }
-            NavRow("▦", "Files", screen == Screen.FILES) { go(Screen.FILES) }
-            NavRow("❖", "Artifacts", screen == Screen.GALLERY) { go(Screen.GALLERY) }
+            NavRow(Ic.CHAT, "Chats", screen == Screen.CHAT) { go(Screen.CHAT) }
+            NavRow(Ic.FOLDER, "Projects", screen == Screen.PROJECTS) { go(Screen.PROJECTS) }
+            NavRow(Ic.CODE, "Code", screen == Screen.CODE) { go(Screen.CODE) }
+            NavRow(Ic.FILE, "Files", screen == Screen.FILES) { go(Screen.FILES) }
+            NavRow(Ic.CUBES, "Artifacts", screen == Screen.GALLERY) { go(Screen.GALLERY) }
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
             if (projects.isNotEmpty()) {
                 MenuHeader("Projects")
                 projects.forEach { p ->
-                    LongRow("▤", p.name, p.path == vm.project && screen == Screen.CODE, { vm.selectProject(p.path); go(Screen.CODE) }, { go(Screen.PROJECTS) })
+                    LongRow(Ic.FOLDER, p.name, p.path == vm.project && screen == Screen.CODE, { vm.selectProject(p.path); go(Screen.CODE) }, { go(Screen.PROJECTS) })
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
             }
             val pinned = recents.filter { it.id in pins }
             if (pinned.isNotEmpty()) {
                 MenuHeader("Pinned")
-                pinned.forEach { c -> LongRow("★", c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+                pinned.forEach { c -> LongRow(Ic.STAR, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             }
             MenuHeader(if (vm.incognito) "Recents (this chat is incognito)" else "Recents")
             val others = recents.filter { it.id !in pins }
             if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
-            others.take(30).forEach { c -> LongRow("◦", c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+            others.take(30).forEach { c -> LongRow(Ic.DOT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
-            NavRow(if (more) "▾" else "▸", "More", false) { more = !more }
+            NavRow(if (more) Ic.CHEV_DOWN else Ic.CHEV_RIGHT, "More", false) { more = !more }
             if (more) {
                 listOf(
                     Screen.PREVIEW to "Preview of code in chat",
                     Screen.PROMPTS to "Prompt library", Screen.COMPARE to "Compare models", Screen.LOCAL to "Local model (Ollama)", Screen.SEARCH to "Search chats",
                     Screen.PRIVACY to "Privacy and security", Screen.USAGE to "Usage and context", Screen.ENGINE to "Engine status", Screen.TIPS to "Tips and shortcuts", Screen.ABOUT to "About",
-                ).forEach { (sc, l) -> LongRow("·", l, screen == sc, { go(sc) }, {}) }
+                ).forEach { (sc, l) -> LongRow(Ic.DOT, l, screen == sc, { go(sc) }, {}) }
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -200,7 +200,10 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             Box(
                 Modifier.size(58.dp).clip(CircleShape).background(Accents.color).clickable { Feel.tap(view); go(Screen.SETTINGS) },
                 contentAlignment = Alignment.Center,
-            ) { Text((vm.ui.userName.firstOrNull() ?: '⚙').uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) }
+            ) {
+                val ch = vm.ui.userName.firstOrNull()
+                if (ch != null) Text(ch.uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) else Icon(Ic.PERSON, Color.White, 28.dp)
+            }
             Spacer(Modifier.weight(1f))
             Row(
                 Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground).clickable { Feel.tap(view); newChat() }.padding(horizontal = 26.dp, vertical = 17.dp),
@@ -308,7 +311,7 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
         val goal = remember(open) { runCatching { File(info, "CODEO.md").readText().lines().drop(1).joinToString("\n").trim().take(600) }.getOrDefault("") }
         val chats = remember(open, vm.version) { vm.chatsFor(open) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-            TextButton(onClick = { page = null }) { Text("← Projects") }
+            BackBtn("Projects") { page = null }
             Text(info.name, fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 28.sp)
             Text(open, fontSize = 12.sp, color = Muted, fontFamily = MonoFont, modifier = Modifier.padding(bottom = 10.dp))
             if (goal.isNotEmpty()) Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth()) {
@@ -334,7 +337,7 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
                     shape = RoundedCornerShape(50), modifier = Modifier.weight(1f),
                 )
                 Box {
-                    TextButton(onClick = { filter = true }) { Text(if (archived) "Archived ▾" else "Yours ▾") }
+                    TextButton(onClick = { filter = true }) { Text(if (archived) "Archived" else "Yours"); Spacer(Modifier.width(4.dp)); Icon(Ic.CHEV_DOWN, Accents.color, 16.dp) }
                     DropdownMenu(expanded = filter, onDismissRequest = { filter = false }) {
                         DropdownMenuItem(text = { Text("Yours") }, onClick = { archived = false; filter = false })
                         DropdownMenuItem(text = { Text("Archived") }, onClick = { archived = true; filter = false })
@@ -342,7 +345,7 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
                 }
             }
             error?.let { Text(it, color = Bad2, fontSize = 13.sp) }
-            OutlinedButton(onClick = { pick.launch(null) }, modifier = Modifier.padding(vertical = 4.dp)) { Text("Open an existing folder…") }
+            OutlinedButton(onClick = { pick.launch(null) }, modifier = Modifier.padding(vertical = 4.dp)) { Text("Open an existing folder...") }
             if (list.isEmpty()) Text(
                 if (archived) "Nothing archived." else "No projects yet. Tap New project to make one. Each project is a folder on your phone in Codeo/Projects.",
                 color = Muted, modifier = Modifier.padding(top = 20.dp),
@@ -357,8 +360,8 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(p.name, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            if (p.pinned) Text("  ★", color = Accents.color, fontSize = 16.sp)
-                            if (p.path == vm.project) Text("  · selected", color = Muted, fontSize = 13.sp)
+                            if (p.pinned) { Spacer(Modifier.width(8.dp)); Icon(Ic.STAR, Accents.color, 16.dp) }
+                            if (p.path == vm.project) Text("  - selected", color = Muted, fontSize = 13.sp)
                         }
                         Text(dateText(p.modified), color = Muted, fontSize = 15.sp)
                     }
@@ -412,12 +415,12 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
                 ) {
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                            Text(if (e in webExt) "◧" else if (e in docExt) "▤" else "</>", color = Accents.color, fontSize = 16.sp)
+                            Icon(if (e in webExt) Ic.GLOBE else if (e in docExt) Ic.FILE else Ic.CODE, Accents.color, 22.dp)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(f.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text((f.parentFile?.name ?: "") + " · Edited " + dateText(f.lastModified()), fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text((f.parentFile?.name ?: "") + " - Edited " + dateText(f.lastModified()), fontSize = 12.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -429,13 +432,13 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
 // ---------------------------------------------------------------------------------------------- settings pieces
 
 @Composable
-fun SettingRow(glyph: String, title: String, value: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
+fun SettingRow(icon: Ic, title: String, value: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val view = LocalView.current
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { Feel.tap(view); onClick() } else Modifier).padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(glyph, fontSize = 20.sp, modifier = Modifier.width(40.dp))
+        Box(Modifier.width(40.dp)) { Icon(icon, MaterialTheme.colorScheme.onSurface, 24.dp) }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 18.sp)
             if (value != null) Text(value, fontSize = 16.sp, color = Muted)
@@ -474,7 +477,7 @@ private fun Tile(label: String, selected: Boolean, light: Boolean?, onClick: () 
 @Composable
 fun ColorModeTiles(current: String, set: (String) -> Unit) {
     Column(Modifier.padding(16.dp)) {
-        Text("◐  Color mode", fontSize = 18.sp, modifier = Modifier.padding(bottom = 10.dp))
+        Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) { Box(Modifier.width(40.dp)) { Icon(Ic.CONTRAST, MaterialTheme.colorScheme.onSurface, 24.dp) }; Text("Color mode", fontSize = 18.sp) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Tile("Light", current == "light", true) { set("light") }
             Tile("Dark", current == "dark", false) { set("dark") }
@@ -497,16 +500,16 @@ fun AppSettingsGroup(vm: MainViewModel) {
     )
     SectionTitle("App")
     SettingGroup {
-        SettingRow("☺", "Your name", vm.ui.userName.ifEmpty { "Not set" }) { n = vm.ui.userName; nameDialog = true }
+        SettingRow(Ic.PERSON, "Your name", vm.ui.userName.ifEmpty { "Not set" }) { n = vm.ui.userName; nameDialog = true }
         Box {
-            SettingRow("▯", "Default tab", when (vm.ui.defaultTab) { "code" -> "Code"; "last" -> "Last used"; else -> "Chat" }) { tabMenu = true }
+            SettingRow(Ic.PHONE, "Default tab", when (vm.ui.defaultTab) { "code" -> "Code"; "last" -> "Last used"; else -> "Chat" }) { tabMenu = true }
             DropdownMenu(expanded = tabMenu, onDismissRequest = { tabMenu = false }) {
                 listOf("chat" to "Chat", "code" to "Code", "last" to "Last used").forEach { (id, l) ->
                     DropdownMenuItem(text = { Text(l) }, onClick = { vm.setSecurity { defaultTab = id }; tabMenu = false })
                 }
             }
         }
-        SettingRow("≋", "Haptic feedback", trailing = {
+        SettingRow(Ic.VIBRATE, "Haptic feedback", trailing = {
             Switch(checked = vm.ui.haptics, onCheckedChange = { v -> vm.setSecurity { haptics = v }; Feel.on = v })
         })
     }
@@ -516,7 +519,7 @@ fun AppSettingsGroup(vm: MainViewModel) {
     }
     SettingGroup {
         Box {
-            SettingRow("Tт", "Font style", when (vm.ui.fontStyle) { "mono" -> "Mono"; else -> "Default" }) { fontMenu = true }
+            SettingRow(Ic.FONT, "Font style", when (vm.ui.fontStyle) { "mono" -> "Mono"; else -> "Default" }) { fontMenu = true }
             DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
                 listOf("default" to "Default", "mono" to "Mono").forEach { (id, l) ->
                     DropdownMenuItem(text = { Text(l) }, onClick = { vm.setSecurity { fontStyle = id }; Look.style = id; fontMenu = false })
@@ -575,11 +578,11 @@ fun PlanCard(text: String) {
     val done = rows.count { r -> r.startsWith("\u2611") }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
         Column(Modifier.padding(12.dp)) {
-            Text("Plan  ·  $done of ${rows.size} done", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Muted)
+            Text("Plan  -  $done of ${rows.size} done", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Muted)
             rows.forEach { r ->
                 val ok = r.startsWith("\u2611")
                 Row(Modifier.padding(top = 6.dp)) {
-                    Text(r.take(1), color = if (ok) Color(0xFF3F9B6A) else Muted, modifier = Modifier.width(24.dp))
+                    Box(Modifier.width(26.dp).padding(top = 1.dp)) { Icon(if (ok) Ic.CHECK else Ic.CIRCLE, if (ok) Color(0xFF3F9B6A) else Muted, 18.dp) }
                     Text(
                         r.drop(2), fontSize = 14.sp, color = if (ok) Muted else MaterialTheme.colorScheme.onSurface,
                         textDecoration = if (ok) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None,
@@ -604,9 +607,9 @@ fun DiffCard(text: String, undone: List<String>, onUndo: (String) -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("\u0394 $title", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                Icon(Ic.FILE, Muted, 16.dp); Spacer(Modifier.width(6.dp)); Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, modifier = Modifier.weight(1f))
                 if (id != null) {
-                    if (id in undone) Text("Undone \u2713", color = Muted, fontSize = 13.sp)
+                    if (id in undone) Text("Undone", color = Muted, fontSize = 13.sp)
                     else TextButton(onClick = { onUndo(id) }) { Text("Undo", color = Accents.color) }
                 }
             }
@@ -621,7 +624,20 @@ fun DiffCard(text: String, undone: List<String>, onUndo: (String) -> Unit) {
                     },
                 )
             }
-            if (long) Text(if (open) "Show less \u25B4" else "Show ${body.size - 12} more lines \u25BE", color = Accents.color, fontSize = 12.sp, modifier = Modifier.clickable { open = !open }.padding(top = 6.dp))
+            if (long) Text(if (open) "Show less" else "Show ${body.size - 12} more lines", color = Accents.color, fontSize = 12.sp, modifier = Modifier.clickable { open = !open }.padding(top = 6.dp))
         }
+    }
+}
+
+@Composable
+fun BackBtn(label: String, onClick: () -> Unit) {
+    val view = LocalView.current
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).clickable { Feel.tap(view); onClick() }.padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ic.BACK, Accents.color, 20.dp)
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = Accents.color, fontSize = 15.sp)
     }
 }

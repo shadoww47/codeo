@@ -43,11 +43,11 @@ function Extensions({ bridge }: { bridge: Bridge }) {
   return (
     <section>
       <h3>Skills, plugins, MCP servers</h3>
-      <p className="dim">Type a source or name, then choose what to do. Skill: URL or path. Plugin: user/repo, URL, .zip or folder. MCP: <code>name command args…</code>. You can also just ask the agent in the chat.</p>
+      <p className="dim">Type a source or name, then choose what to do. Skill: URL or path. Plugin: user/repo, URL, .zip or folder. MCP: <code>name command args...</code>. You can also just ask the agent in the chat.</p>
       <input className="wide" value={src} placeholder="source or name" onChange={(e) => setSrc(e.target.value)} />
       {row("Skills", "skills", "skill-install", "URL of a SKILL.md / .md file, or a path", "skill-remove")}
       {row("Plugins", "plugins", "plugin-install", "user/repo, GitHub or .zip URL, folder or .zip file", "plugin-remove")}
-      {row("MCP servers", "mcp", "mcp-add", "name command [args…]", "mcp-remove")}
+      {row("MCP servers", "mcp", "mcp-add", "name command [args...]", "mcp-remove")}
       <div className="ext-row">
         <strong>More</strong>
         <button disabled={busy} onClick={() => void run("mcp-tools")}>MCP tools</button>
@@ -55,7 +55,7 @@ function Extensions({ bridge }: { bridge: Bridge }) {
         <button disabled={busy} onClick={() => void run("memory")}>Memory</button>
         <button disabled={busy} onClick={() => void run("trust")}>Trust this folder</button>
       </div>
-      <pre className="out">{busy ? "…" : out}</pre>
+      <pre className="out">{busy ? "..." : out}</pre>
     </section>
   );
 }
@@ -152,7 +152,7 @@ export function Settings({ bridge, state, onState, onResume }: { bridge: Bridge;
       <section>
         <h3>About</h3>
         <p className="dim">
-          Codeo {state.version} · {state.runtime} · {state.provider}
+          Codeo {state.version} - {state.runtime} - {state.provider}
         </p>
       </section>
     </div>
