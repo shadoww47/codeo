@@ -295,7 +295,13 @@ fun CodeoApp(vm: MainViewModel) {
                 val subPage = screen == Screen.SETTINGS && SettingsNav.page != ""
                 if (subPage) RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.BACK) { SettingsNav.page = "" }
                 else RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.MENU) { scope.launch { drawer.open() } }
-                if (!vm.incognito && (screen == Screen.CHAT || workspace)) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                var titleMenu by remember { mutableStateOf(false) }
+                val meta = if (!vm.incognito && screen == Screen.CHAT && vm.items.isNotEmpty()) vm.chats().firstOrNull { it.id == vm.currentChatId } else null
+                if (titleMenu && meta != null) ChatMenu(vm, meta) { titleMenu = false }
+                if (meta != null) Text(
+                    meta.title.ifEmpty { "Chat" }, fontWeight = FontWeight.Medium, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center, modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { titleMenu = true }.padding(vertical = 8.dp),
+                ) else if (!vm.incognito && (screen == Screen.CHAT || workspace)) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     Segmented("Chat", "Code", workspace, { go(Screen.CHAT) }, { go(Screen.CODE) })
                 } else Text(
                     if (vm.incognito) "Incognito chat" else if (subPage) settingsTitle(SettingsNav.page) else screen.label,
@@ -345,7 +351,7 @@ fun CodeoApp(vm: MainViewModel) {
                     Screen.BUILD -> BuildScreen(vm)
                     Screen.PREVIEW -> PreviewScreen(vm)
                     Screen.FILES -> FilesScreen(vm)
-                    Screen.PROJECTS -> ProjectsScreen(vm, { go(Screen.CODE) }) { id -> vm.loadChat(id); go(Screen.CODE) }
+                    Screen.PROJECTS -> ProjectsScreen(vm, { go(Screen.CODE) }, { p -> vm.switchMode(Mode.CHAT); vm.newChat(); vm.chatProject = p; go(Screen.CHAT) }) { id -> vm.loadChat(id); go(Screen.CODE) }
                     Screen.GALLERY -> GalleryScreen(vm, { screen = Screen.FILES }, { screen = Screen.SITE })
                     Screen.SITE -> SiteScreen(vm)
                     Screen.PROMPTS -> PromptsScreen(vm) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
@@ -508,6 +514,9 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
     }
 
     var showAdd by remember { mutableStateOf(false) }
+    var showVoice by remember { mutableStateOf(false) }
+    if (showVoice) VoiceMode(vm, dictation) { showVoice = false }
+    androidx.compose.runtime.SideEffect { AskBus.send = { a -> vm.send(a) } }
     var camFile by remember { mutableStateOf<java.io.File?>(null) }
     val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) camFile?.let { vm.files.add(it) } }
     if (showAdd) AddSheet(
@@ -539,7 +548,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
                 }
             }
             itemsIndexed(vm.items, key = { _, it -> it.id }) { idx, it -> FadeIn(animate = idx >= vm.items.size - 2 && vm.running) { ItemView(it, dim, vm.undone) { id -> vm.undo(id) } } }
-            if (!vm.running && vm.items.lastOrNull()?.kind == Kind.TEXT) item { AnswerActions(vm) }
+            if (!vm.running && vm.items.lastOrNull()?.kind.let { it == Kind.TEXT || it == Kind.ERROR }) item { AnswerActions(vm) }
             if (vm.ask != null) item { AskCard(vm) }
             if (vm.running && vm.ask == null) item {
                 Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -603,14 +612,8 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
                         } else {
                             RoundBtn("", if (text.isNotBlank()) Orange else MaterialTheme.colorScheme.onBackground, if (text.isNotBlank()) Color.White else MaterialTheme.colorScheme.background, enabled = true, icon = if (text.isNotBlank()) Ic.SEND else Ic.VOICE) {
                                 if (text.isBlank()) {
-                                    // voice mode: speak, it is sent when you stop talking, and the answer is read aloud
                                     if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { mic.launch(Manifest.permission.RECORD_AUDIO); return@RoundBtn }
-                                    listening = true
-                                    dictation.start(
-                                        onPartialText = { p -> text = p },
-                                        onFinalText = { f -> listening = false; text = ""; if (f.isNotBlank()) { vm.speakNext = true; vm.send(f) } },
-                                        onFail = { m -> vm.notice = m; listening = false },
-                                    )
+                                    showVoice = true
                                     return@RoundBtn
                                 }
                                 scope.launch {
@@ -672,7 +675,7 @@ fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), onUndo: (
             }
             Kind.ERROR -> Row(Modifier.padding(vertical = 4.dp)) { Icon(Ic.WARN, Red, 18.dp, Modifier.padding(top = 2.dp)); Spacer(Modifier.width(8.dp)); Text(it.text, color = Red) }
             Kind.OK -> Row(Modifier.padding(vertical = 4.dp)) { Icon(Ic.CHECK, Green, 18.dp, Modifier.padding(top = 2.dp)); Spacer(Modifier.width(8.dp)); Text(it.text, color = Green) }
-            Kind.CODE -> CodeBlock(it.text, it.lang)
+            Kind.CODE -> if (it.lang == "ask") QuestionCard(it.text) else if (it.lang == "next") NextChips(it.text) else CodeBlock(it.text, it.lang)
             Kind.PLAN -> PlanCard(it.text)
             Kind.DIFF -> DiffCard(it.text, undone, onUndo)
             Kind.TEXT -> Markdown(it.text, Orange)
@@ -738,6 +741,8 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
                 SettingRow(Ic.TERMINAL, "Agent", "Steps, thinking lines") { page = "agent" }
                 SettingRow(Ic.STAR_OUTLINE, "Skills", "Playbooks the agent can use") { page = "skills" }
                 SettingRow(Ic.PERSON, "Memory", "What Codeo should always know") { page = "memory" }
+                SettingRow(Ic.EDIT, "Custom instructions", "Rules Codeo always follows") { page = "custom" }
+                SettingRow(Ic.GLOBE, "Web search", "Free search and link reading") { page = "web" }
                 SettingRow(Ic.CHAT, "Saved chats", "${chats.size} saved") { page = "chats" }
                 SettingRow(Ic.INFO, "About", "Version ${BuildConfigVersion.name(ctx)}") { page = "about" }
             }
@@ -888,8 +893,47 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
 
         }
         if (page == "skills") {
-        Card { SkillsSection(ctx) }
+        SkillsSection(ctx)
 
+        }
+        if (page == "custom") {
+        SectionTitle("Response style")
+        Card {
+            var st by remember { mutableStateOf(s.style) }
+            var sf by remember { mutableStateOf(s.serifAnswers) }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Normal", "Concise", "Explanatory", "Formal", "Learning").forEach { n -> Pill(n, on = st == n) { st = n; s.style = n } }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+                Switch(checked = sf, onCheckedChange = { sf = it; s.serifAnswers = it })
+                Spacer(Modifier.width(10.dp))
+                Text("Serif font for answers")
+            }
+        }
+        SectionTitle("Custom instructions")
+        Card {
+            var ci by remember { mutableStateOf(s.customInstructions) }
+            Text("Rules added to every message in Chat and Code, for example tone, language or format.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(
+                value = ci, onValueChange = { ci = it; s.customInstructions = it },
+                placeholder = { Text("For example: Answer briefly. Reply in English. Show code before explaining.") },
+                minLines = 4, maxLines = 8, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+        }
+        if (page == "web") {
+        SectionTitle("Web search")
+        Card {
+            var sx by remember { mutableStateOf(s.searxUrl) }
+            Text("Chat tries your SearXNG server first (if set), then DuckDuckGo, then Wikipedia. Links you paste are read through r.jina.ai.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(
+                value = sx, onValueChange = { sx = it; s.searxUrl = it },
+                label = { Text("SearXNG address (optional)") },
+                placeholder = { Text("https://searx.example.org") },
+                singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            Text("The server must allow format=json.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        }
         }
         if (page == "memory") {
         Card { MemorySection(vm) { vm.openNotes() } }
@@ -948,7 +992,7 @@ private fun kxTypography(): Typography = Typography().let { t ->
 
 private fun settingsTitle(p: String) = when (p) {
     "model" -> "Model"; "look" -> "Appearance"; "sec" -> "Security and privacy"; "voice" -> "Voice and alerts"; "agent" -> "Agent"
-    "skills" -> "Skills"; "memory" -> "Memory"; "chats" -> "Saved chats"; "about" -> "About"; else -> "Settings"
+    "skills" -> "Skills"; "memory" -> "Memory"; "custom" -> "Custom instructions"; "web" -> "Web search"; "chats" -> "Saved chats"; "about" -> "About"; else -> "Settings"
 }
 
 @Composable
@@ -974,18 +1018,109 @@ fun AnswerActions(vm: MainViewModel) {
     val ctx = LocalContext.current
     val clip = androidx.compose.ui.platform.LocalClipboardManager.current
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val hasAnswer = vm.items.lastOrNull()?.kind == Kind.TEXT
     val answer = vm.items.lastOrNull { it.kind == Kind.TEXT }?.text.orEmpty()
+    var vote by remember(vm.items.size) { mutableStateOf(0) }
+    var shareMenu by remember { mutableStateOf(false) }
     @Composable
-    fun act(ic: Ic, onClick: () -> Unit) {
+    fun act(ic: Ic, tint: Color = dim, onClick: () -> Unit) {
         val view = androidx.compose.ui.platform.LocalView.current
-        Box(Modifier.size(40.dp).clip(CircleShape).clickable { Feel.tap(view); onClick() }, contentAlignment = Alignment.Center) { Icon(ic, dim, 20.dp) }
+        Box(Modifier.size(40.dp).clip(CircleShape).clickable { Feel.tap(view); onClick() }, contentAlignment = Alignment.Center) { Icon(ic, tint, 21.dp) }
     }
     Row(Modifier.padding(top = 2.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Bloom(14.sp)
-        Spacer(Modifier.width(10.dp))
-        act(Ic.COPY) { clip.setText(androidx.compose.ui.text.AnnotatedString(answer)) }
-        act(Ic.SHARE) { Exporter.shareText(ctx, answer) }
+        if (hasAnswer) {
+            act(Ic.COPY) { clip.setText(androidx.compose.ui.text.AnnotatedString(answer)) }
+            Box {
+                act(Ic.SHARE) { shareMenu = true }
+                DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                    DropdownMenuItem(text = { Text("Share as text") }, onClick = { shareMenu = false; Exporter.shareText(ctx, answer) })
+                    if (answer.contains("```")) DropdownMenuItem(text = { Text("Share code as zip") }, onClick = { shareMenu = false; Exporter.zipCodeBlocks(ctx, answer)?.let { Exporter.share(ctx, it, "application/zip") } })
+                    DropdownMenuItem(text = { Text("Share as image") }, onClick = { shareMenu = false; runCatching { Exporter.shareImage(ctx, answer) } })
+                }
+            }
+            act(Ic.PLAY) { vm.readAloud(answer) }
+            act(Ic.LIKE, if (vote == 1) Orange else dim) { vote = if (vote == 1) 0 else 1 }
+            act(Ic.DISLIKE, if (vote == -1) Orange else dim) { vote = if (vote == -1) 0 else -1 }
+        }
         act(Ic.REFRESH) { vm.retry() }
         act(Ic.EDIT) { vm.editLast() }
+        if (hasAnswer) { Spacer(Modifier.weight(1f)); Bloom(14.sp) }
+    }
+}
+
+/** Tappable follow-up questions the model suggests after an answer. */
+@Composable
+fun NextChips(json: String) {
+    val items = remember(json) { runCatching { val a = org.json.JSONArray(json.trim()); (0 until a.length()).map { a.getString(it) }.take(3) }.getOrDefault(emptyList()) }
+    Column(Modifier.padding(top = 4.dp)) {
+        items.forEach { q ->
+            Text(
+                q, fontSize = 14.sp, color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(vertical = 3.dp).clip(RoundedCornerShape(50)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50))
+                    .clickable { AskBus.send(q) }.padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+/** Global hook so a question card can send the user's answers as the next message. */
+object AskBus {
+    var send: (String) -> Unit = {}
+}
+
+/** The model asked a question with a fenced ask block: one question at a time, numbered options, or a typed answer. */
+@Composable
+fun QuestionCard(json: String) {
+    val parsed = remember(json) {
+        runCatching {
+            val arr = org.json.JSONObject(json).getJSONArray("questions")
+            (0 until arr.length()).map { i ->
+                val q = arr.getJSONObject(i)
+                val o = q.optJSONArray("options")
+                q.optString("q") to (0 until (o?.length() ?: 0)).map { j -> o!!.getString(j) }
+            }
+        }.getOrNull()
+    }
+    if (parsed == null || parsed.isEmpty()) { CodeBlock(json, "json"); return }
+    val answers = remember(json) { androidx.compose.runtime.mutableStateListOf<String>() }
+    var own by remember(json) { mutableStateOf("") }
+    var skipped by remember(json) { mutableStateOf(false) }
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val line = MaterialTheme.colorScheme.outline
+    if (skipped || answers.size >= parsed.size) {
+        Text(if (skipped) "Question skipped" else "Answered", color = dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+        return
+    }
+    val idx = answers.size
+    fun choose(a: String) {
+        answers.add(a)
+        own = ""
+        if (answers.size >= parsed.size) AskBus.send(parsed.withIndex().joinToString("\n") { (i, p) -> "${p.first} ${answers[i]}" })
+    }
+    Surface(shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, line), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${idx + 1} of ${parsed.size}", color = dim, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Box(Modifier.size(40.dp).clip(CircleShape).clickable { skipped = true }, contentAlignment = Alignment.Center) { Icon(Ic.CLOSE, MaterialTheme.colorScheme.onSurface, 22.dp) }
+            }
+            Text(parsed[idx].first, fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 10.dp))
+            parsed[idx].second.forEachIndexed { i, o ->
+                if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+                Row(Modifier.fillMaxWidth().clickable { choose(o) }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) { Text("${i + 1}", fontSize = 16.sp) }
+                    Text(o, fontSize = 18.sp, lineHeight = 24.sp, modifier = Modifier.padding(start = 14.dp))
+                }
+            }
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.text.BasicTextField(
+                    value = own, onValueChange = { own = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 18.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Orange),
+                    modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                    decorationBox = { inner -> if (own.isEmpty()) Text("Type your own answer", color = dim, fontSize = 18.sp); inner() },
+                )
+                RoundBtn("", if (own.isNotBlank()) Orange else MaterialTheme.colorScheme.surfaceVariant, if (own.isNotBlank()) Color.White else dim, enabled = own.isNotBlank(), size = 44, icon = Ic.UP) { choose(own.trim()) }
+            }
+        }
     }
 }

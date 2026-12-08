@@ -135,6 +135,18 @@ class Settings(context: Context) {
     var fontStyle: String
         get() = p.getString("fontStyle", "default") ?: "default"
         set(v) = p.edit().putString("fontStyle", v).apply()
+    var searxUrl: String
+        get() = p.getString("searxUrl", "") ?: ""
+        set(v) = p.edit().putString("searxUrl", v.trim()).apply()
+    var customInstructions: String
+        get() = p.getString("customInstructions", "") ?: ""
+        set(v) = p.edit().putString("customInstructions", v).apply()
+    var serifAnswers: Boolean
+        get() = p.getBoolean("serifAnswers", true)
+        set(v) = p.edit().putBoolean("serifAnswers", v).apply()
+    var style: String
+        get() = p.getString("style", "Normal") ?: "Normal"
+        set(v) = p.edit().putString("style", v).apply()
     var webSearch: Boolean
         get() = p.getBoolean("webSearch", false)
         set(v) = p.edit().putBoolean("webSearch", v).apply()

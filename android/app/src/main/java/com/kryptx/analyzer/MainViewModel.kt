@@ -44,6 +44,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var ui by mutableStateOf(snapshot())
     var mode by mutableStateOf(settings.mode)
     var project by mutableStateOf(settings.project)
+    /** Folder whose knowledge files and notes a chat-mode conversation uses (set by "Chat with knowledge"). */
+    var chatProject by mutableStateOf("")
     var showProjects by mutableStateOf(false)
     var showModels by mutableStateOf(false)
     /** Text waiting to be put into the message box (from the prompt library). */
@@ -242,6 +244,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val history = ArrayList<String>()
     private var termId = 1L
 
+    val currentChatId: String get() = chatId
     private var chatId = store.newId()
     private var title = ""
     private val lines = ArrayList<ChatLine>()
@@ -345,12 +348,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Memory and the project's CODEO.md, added in front of what you type. */
     private fun preamble(proj: String): String {
-        if (!settings.useMemory) return ""
         val parts = ArrayList<String>()
+        when (settings.style) {
+            "Concise" -> parts.add("Response style: be concise. Short answers, no filler.")
+            "Explanatory" -> parts.add("Response style: explain step by step with reasons and examples.")
+            "Formal" -> parts.add("Response style: formal, precise, professional tone.")
+            "Learning" -> parts.add("Response style: act as a patient teacher. Guide the user with questions and hints before giving full answers.")
+        }
+        if (settings.customInstructions.isNotBlank()) parts.add("Always follow these instructions from the user:\n" + settings.customInstructions.trim().take(2000))
+        if (!settings.useMemory) return if (parts.isEmpty()) "" else "[Background, not a request]\n" + parts.joinToString("\n\n") + "\n[End of background]\n\n"
         if (settings.memory.isNotBlank()) parts.add("About the user:\n" + settings.memory.trim().take(2000))
         if (proj.isNotEmpty()) {
             val f = File(proj, "CODEO.md")
             if (f.isFile) try { parts.add("Project notes (CODEO.md):\n" + f.readText().take(4000)) } catch (e: Exception) { }
+            val kd = File(proj, "knowledge")
+            if (kd.isDirectory) {
+                var left = 12000
+                kd.listFiles()?.filter { it.isFile }?.sortedBy { it.name }?.forEach { k ->
+                    if (left > 0) try {
+                        val txt = k.readText().take(left)
+                        left -= txt.length
+                        parts.add("Project knowledge file ${k.name}:\n$txt")
+                    } catch (e: Exception) { }
+                }
+            }
         }
         return if (parts.isEmpty()) "" else "[Background, not a request]\n" + parts.joinToString("\n\n") + "\n[End of background]\n\n"
     }
@@ -363,23 +384,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         cmpA = ""
         cmpB = ""
         viewModelScope.launch(Dispatchers.IO) {
-            var err: String? = ensureReady()
+            var err: String? = null
             for ((i, m) in listOf(a, b).withIndex()) {
-                if (err != null) break
                 val sb = StringBuilder()
-                var pend = ""
-                err = try {
-                    engine.run(settings, q.trim(), emptyList(), "cmp${System.currentTimeMillis()}$i", { c ->
-                        pend += c
-                        val (done, rest) = takeLines(pend)
-                        pend = rest
-                        for (l in done) if (!l.startsWith("\u0005")) sb.appendLine(l)
-                        main.post { if (i == 0) cmpA = sb.toString().trim() else cmpB = sb.toString().trim() }
-                    }, { _, _ -> }, Mode.CHAT, "", modelOverride = m)
-                } catch (e: Exception) { e.message ?: e.toString() }
-                if (pend.isNotBlank() && !pend.startsWith("\u0005")) sb.append(pend)
-                val text = sb.toString().trim()
-                main.post { if (i == 0) cmpA = text else cmpB = text }
+                err = DirectChat.stream(settings.endpoint, settings.apiKey, m, "", listOf("user" to q.trim()), emptyList(), { }, { d ->
+                    sb.append(d)
+                    val t = sb.toString()
+                    main.post { if (i == 0) cmpA = t else cmpB = t }
+                })
+                if (err != null) break
             }
             main.post {
                 cmpRunning = false
@@ -454,7 +467,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val m = mode
         val proj = project
         val hist = lines.filter { it.k == 0 || it.k == 1 }.map { (if (it.k == 0) "user" else "assistant") to it.t }
-        val sys0 = preamble("")
+        val sys0 = preamble(chatProject)
         val web = webSearch && m == Mode.CHAT
         val showThink = settings.thinking
         viewModelScope.launch(Dispatchers.IO) {
@@ -464,8 +477,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     var hits = emptyList<WebSearch.Hit>()
                     if (web) {
                         onChunk("\u25CF Searching the web\n")
-                        hits = WebSearch.run(t)
+                        hits = WebSearch.run(t, settings.searxUrl)
                         if (hits.isNotEmpty()) sys += "\n\nWeb search results. Use them when they help and cite them as [1], [2]:\n" + WebSearch.context(hits)
+                    }
+                    val links = WebSearch.links(t)
+                    if (links.isNotEmpty()) {
+                        onChunk("\u25CF Reading " + links.size + " link" + (if (links.size > 1) "s" else "") + "\n")
+                        val pages = links.mapNotNull { u -> WebSearch.read(u)?.let { u to it } }
+                        if (pages.isNotEmpty()) sys += "\n\nContents of links the user pasted:\n" + pages.joinToString("\n\n") { (u, c) -> "--- $u ---\n$c" }
                     }
                     val th = StringBuilder()
                     fun flush() {
@@ -580,6 +599,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun clearChat() {
+        chatProject = ""
         chatId = store.newId()
         title = ""
         lines.clear()
@@ -649,6 +669,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopSpeaking() = speaker.stop()
+    /** Copies picked files into the project's knowledge folder. */
+    fun addKnowledge(path: String, uris: List<Uri>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val d = File(path, "knowledge").apply { mkdirs() }
+            var n = 0
+            uris.forEach { u -> try { FileShare.copyToDir(getApplication(), u, d); n++ } catch (e: Exception) { } }
+            main.post { notice = if (n == uris.size) "Added $n knowledge file${if (n == 1) "" else "s"}." else "Added $n of ${uris.size} files."; version++ }
+        }
+    }
+
+    fun knowledgeFiles(path: String): List<String> = File(path, "knowledge").listFiles()?.filter { it.isFile }?.map { it.name }?.sorted().orEmpty()
+
+    fun readAloud(text: String) { speaker.onDone = null; speaker.stop(); speaker.speak(text) }
+
+    /** Speaks [text] and calls [done] on the main thread when it ends. */
+    fun speakThen(text: String, done: () -> Unit) {
+        speaker.stop()
+        speaker.onDone = { main.post { speaker.onDone = null; done() } }
+        speaker.speak(text)
+    }
+
+    fun stopSpeaking() { speaker.onDone = null; speaker.stop() }
 
     fun exportMarkdown(): String = Export.markdown(title, lines)
     fun exportTitle(): String = title

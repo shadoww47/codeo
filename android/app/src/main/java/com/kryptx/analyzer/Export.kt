@@ -73,6 +73,51 @@ object Exporter {
         ctx.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    /** Draws an answer as a plain card image (white page, dark text) and shares it. */
+    fun shareImage(ctx: Context, markdown: String) {
+        val plain = markdown.lineSequence().joinToString("\n") { l ->
+            l.replace(Regex("^#{1,6}\\s*"), "").replace("**", "").replace("`", "").replace(Regex("^\\s*[-*]\\s+"), "\u2022 ")
+        }.trim().take(6000)
+        val w = 1080
+        val pad = 72
+        val tp = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1F1E1D.toInt(); textSize = 40f }
+        val tag = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8A857D.toInt(); textSize = 30f }
+        val layout = android.text.StaticLayout.Builder.obtain(plain, 0, plain.length, tp, w - pad * 2).setLineSpacing(10f, 1f).build()
+        val h = pad + layout.height + 60 + 30 + pad
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(bmp)
+        cv.drawColor(0xFFFAF9F5.toInt())
+        cv.save(); cv.translate(pad.toFloat(), pad.toFloat()); layout.draw(cv); cv.restore()
+        cv.drawText("Codeo", pad.toFloat(), (h - pad).toFloat(), tag)
+        val f = File(ctx.cacheDir, "share").apply { mkdirs() }.let { File(it, "answer.png") }
+        f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        share(ctx, f, "image/png")
+    }
+
+    /** Saves every code block of an answer as a file and zips them. Returns null when there are none. */
+    fun zipCodeBlocks(ctx: Context, markdown: String): File? {
+        val blocks = Regex("```([^\\n`]*)\\n([\\s\\S]*?)```").findAll(markdown).toList()
+        if (blocks.isEmpty()) return null
+        val ext = mapOf("kotlin" to "kt", "python" to "py", "javascript" to "js", "typescript" to "ts", "rust" to "rs", "bash" to "sh", "shell" to "sh", "html" to "html", "css" to "css", "json" to "json", "java" to "java", "c" to "c", "cpp" to "cpp", "go" to "go", "xml" to "xml", "yaml" to "yml", "sql" to "sql", "markdown" to "md")
+        val out = File(dir(ctx), "codeo-files.zip")
+        val used = HashSet<String>()
+        ZipOutputStream(out.outputStream().buffered()).use { z ->
+            blocks.forEachIndexed { i, m ->
+                val info = m.groupValues[1].trim()
+                val lang = info.substringBefore(' ').lowercase()
+                var name = info.substringAfter(' ', "").trim().takeIf { it.contains('.') && !it.contains(' ') }
+                    ?: Regex("^(?://|#|--|<!--)\\s*(?:file(?:name)?:\\s*)?([\\w./-]+\\.\\w+)").find(m.groupValues[2].trimStart())?.groupValues?.get(1)
+                    ?: "file${i + 1}." + (ext[lang] ?: lang.ifEmpty { "txt" })
+                name = name.trimStart('/').replace("..", "_")
+                while (!used.add(name)) name = "copy_$name"
+                z.putNextEntry(ZipEntry(name))
+                z.write(m.groupValues[2].toByteArray())
+                z.closeEntry()
+            }
+        }
+        return out
+    }
+
     fun shareText(ctx: Context, text: String) {
         val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         ctx.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

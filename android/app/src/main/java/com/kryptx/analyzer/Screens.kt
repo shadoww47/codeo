@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -94,10 +95,14 @@ fun CodeBlock(code: String, lang: String) {
     val pal = if (isDark(MaterialTheme.colorScheme.background)) Highlight.dark else Highlight.light
     val text = remember(code, lang, pal) { Highlight.apply(code, lang, pal) }
     var copied by remember { mutableStateOf(false) }
+    var live by remember { mutableStateOf(false) }
+    val isHtml = lang.lowercase() in listOf("html", "htm", "svg") || code.trimStart().startsWith("<!doctype html", ignoreCase = true)
+    if (live) HtmlPreview(code) { live = false }
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(9.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(lang.ifEmpty { "code" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                if (isHtml) TextButton(onClick = { live = true }) { Text("Preview", fontSize = 12.sp) }
                 TextButton(onClick = {
                     clip.setText(AnnotatedString(code))
                     copied = true
@@ -547,7 +552,7 @@ fun AboutScreen(ctx: Context) {
             Text("Tidier layout: Chat and Code at the top, with Agent, Files, Terminal, Build and Web as tabs inside Code; Settings is a list that opens one page per topic; project and permission chips sit above the message box. New look: ribbon-C app icon with a rounded-flower mark in the app, squarer cards with round buttons, all-sans text. New side menu like the Claude app (Chats, Projects, Code, Files, Artifacts), a Projects screen with search, pin, archive, rename, duplicate and delete, project goals saved as CODEO.md, chats grouped per project, Claude-style settings rows with colour-mode tiles and a font style, incognito chat, long-press chat menu (rename, pin, delete), voice mode, starter chips, a limit-reached card, haptics, default tab, and your name. Also: project templates, file browser and editor, web preview, prompt library, compare two models, local model helper (Ollama), memory and CODEO.md, tutor skills.", fontSize = 14.sp)
         }
         SectionTitle("Licences")
-        Text("Lora font by Cyreal, SIL Open Font License 1.1. DejaVu fonts, free Bitstream Vera/DejaVu licence. Jetpack Compose and AndroidX, Apache 2.0.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Inter font by Rasmus Andersson, SIL Open Font License 1.1. DejaVu Sans Mono, free Bitstream Vera/DejaVu licence. Jetpack Compose and AndroidX, Apache 2.0.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Codeo is independent and is not made by or affiliated with Anthropic.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
     }
 }
@@ -560,19 +565,32 @@ fun SkillsSection(ctx: Context) {
     var tick by remember { mutableStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     val skills = remember(tick) { store.all() }
-    SectionTitle("Skills")
-    Text("Playbooks the agent loads when they match your task. Switch them off if you don't want them.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Playbooks the agent loads when they match your task. Switch off the ones you don't want.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
     skills.forEach { sk ->
-        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(sk.name, fontWeight = FontWeight.SemiBold)
-                Text(sk.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                Icon(Ic.PUZZLE, MaterialTheme.colorScheme.onBackground, 24.dp)
             }
-            if (!sk.builtIn) TextButton(onClick = { store.remove(sk.name); tick++ }) { Text("Delete", color = Bad) }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(sk.name, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sk.description.isNotBlank()) Text(sk.description, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (!sk.builtIn) Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable { store.remove(sk.name); tick++ }, contentAlignment = Alignment.Center) {
+                Icon(Ic.CLOSE, Bad, 20.dp)
+            }
             Switch(checked = store.enabled(sk.name), onCheckedChange = { store.setEnabled(sk.name, it); tick++ })
         }
     }
-    OutlinedButton(onClick = { adding = true }, modifier = Modifier.padding(top = 6.dp)) { Icon(Ic.PLUS, Accents.color, 16.dp); Spacer(Modifier.width(6.dp)); Text("New skill") }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface).clickable { adding = true }.padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Accent), contentAlignment = Alignment.Center) { Icon(Ic.PLUS, Color.White, 24.dp) }
+        Text("New skill", fontSize = 18.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 14.dp))
+    }
     if (adding) {
         var n by remember { mutableStateOf("") }
         var d by remember { mutableStateOf("") }
@@ -631,6 +649,32 @@ fun PrivacyScreen(vm: MainViewModel) {
         Card {
             Text("Permissions", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
             Text("- Internet: talk to your model provider.\n- All files access: share files with Termux and your projects.\n- Run commands in Termux: start the engine and your shell.\n- Microphone: voice dictation, only while you hold it on.\n- Notifications: tell you when a task finishes (optional).", fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+/** Opens HTML written in a chat answer in a full-screen page. Scripts run, but the page has no access to the app. */
+@Composable
+fun HtmlPreview(html: String, close: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = close, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.CLOSE) { close() }
+                    Text("Preview", fontWeight = FontWeight.Medium, fontSize = 18.sp, modifier = Modifier.padding(start = 8.dp))
+                }
+                androidx.compose.ui.viewinterop.AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { c ->
+                        android.webkit.WebView(c).apply {
+                            settings.javaScriptEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                        }
+                    },
+                )
+            }
         }
     }
 }

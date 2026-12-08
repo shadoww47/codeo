@@ -167,12 +167,14 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
     val pins = vm.settings.pinnedChats
     val projects = remember(vm.version) { vm.projects(false).take(4) }
     var menuFor by remember { mutableStateOf<ChatMeta?>(null) }
-    var more by remember { mutableStateOf(false) }
+    var profile by remember { mutableStateOf(false) }
     menuFor?.let { c -> ChatMenu(vm, c) { menuFor = null } }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 96.dp)) {
             Row(Modifier.padding(start = 26.dp, top = 24.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Codeo", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 30.sp)
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.padding(end = 18.dp).size(40.dp).clip(CircleShape).clickable { go(Screen.SEARCH) }, contentAlignment = Alignment.Center) { Icon(Ic.SEARCH, MaterialTheme.colorScheme.onBackground, 24.dp) }
             }
             NavRow(Ic.CHAT, "Chats", screen == Screen.CHAT) { go(Screen.CHAT) }
             NavRow(Ic.FOLDER, "Projects", screen == Screen.PROJECTS) { go(Screen.PROJECTS) }
@@ -197,29 +199,38 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
             others.take(30).forEach { c -> LongRow(Ic.CHAT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
-            NavRow(if (more) Ic.CHEV_DOWN else Ic.CHEV_RIGHT, "More", false) { more = !more }
-            if (more) {
-                listOf(
-                    Screen.PREVIEW to "Preview of code in chat",
-                    Screen.PROMPTS to "Prompt library", Screen.EXPORT to "Zip and export", Screen.COMPARE to "Compare models", Screen.LOCAL to "Local model (Ollama)", Screen.SEARCH to "Search chats",
-                    Screen.PRIVACY to "Privacy and security", Screen.USAGE to "Usage and context", Screen.ENGINE to "Engine status", Screen.TIPS to "Tips and shortcuts", Screen.ABOUT to "About",
-                ).forEach { (sc, l) ->
-                    val ic = when (sc) {
-                        Screen.PREVIEW -> Ic.GLOBE; Screen.PROMPTS -> Ic.SPARK; Screen.EXPORT -> Ic.ARCHIVE; Screen.COMPARE -> Ic.CUBES; Screen.LOCAL -> Ic.PHONE; Screen.SEARCH -> Ic.SEARCH
-                        Screen.PRIVACY -> Ic.SHIELD; Screen.USAGE -> Ic.FILTER; Screen.ENGINE -> Ic.TERMINAL; Screen.TIPS -> Ic.STAR_OUTLINE; else -> Ic.INFO
-                    }
-                    LongRow(ic, l, screen == sc, { go(sc) }, {})
-                }
-            }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             val view = LocalView.current
-            Box(
-                Modifier.size(58.dp).clip(CircleShape).background(Accents.color).clickable { Feel.tap(view); go(Screen.SETTINGS) },
-                contentAlignment = Alignment.Center,
-            ) {
-                val ch = vm.ui.userName.firstOrNull()
-                if (ch != null) Text(ch.uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) else Icon(Ic.PERSON, Color.White, 28.dp)
+            Box {
+                Box(
+                    Modifier.size(58.dp).clip(CircleShape).background(Accents.color).clickable { Feel.tap(view); profile = true },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val ch = vm.ui.userName.firstOrNull()
+                    if (ch != null) Text(ch.uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) else Icon(Ic.PERSON, Color.White, 28.dp)
+                }
+                DropdownMenu(expanded = profile, onDismissRequest = { profile = false }) {
+                    listOf(
+                        Triple(Screen.SETTINGS, Ic.PERSON, "Settings"),
+                        Triple(Screen.PRIVACY, Ic.SHIELD, "Privacy and security"),
+                        Triple(Screen.USAGE, Ic.FILTER, "Usage and context"),
+                        Triple(Screen.ENGINE, Ic.TERMINAL, "Engine status"),
+                        Triple(Screen.PROMPTS, Ic.SPARK, "Prompt library"),
+                        Triple(Screen.EXPORT, Ic.ARCHIVE, "Zip and export"),
+                        Triple(Screen.COMPARE, Ic.CUBES, "Compare models"),
+                        Triple(Screen.LOCAL, Ic.PHONE, "Local model"),
+                        Triple(Screen.PREVIEW, Ic.GLOBE, "Preview"),
+                        Triple(Screen.TIPS, Ic.STAR_OUTLINE, "Tips and shortcuts"),
+                        Triple(Screen.ABOUT, Ic.INFO, "About"),
+                    ).forEach { (sc, ic, l) ->
+                        DropdownMenuItem(
+                            text = { Text(l) },
+                            leadingIcon = { Icon(ic, MaterialTheme.colorScheme.onBackground, 20.dp) },
+                            onClick = { profile = false; go(sc) },
+                        )
+                    }
+                }
             }
             Spacer(Modifier.weight(1f))
             Row(
@@ -309,7 +320,7 @@ private fun ProjectMenu(vm: MainViewModel, p: MainViewModel.ProjectInfo, archive
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -> Unit) {
+fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openKnowledge: (String) -> Unit, openChat: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     var archived by remember { mutableStateOf(false) }
     var filter by remember { mutableStateOf(false) }
@@ -345,6 +356,17 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openChat: (String) -
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.selectProject(open); vm.newChat(); openCode() }) { Text("New chat here") }
                 OutlinedButton(onClick = { vm.selectProject(open); vm.openNotes() }) { Text("Edit goal") }
+            }
+            val knowPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.addKnowledge(open, uris) }
+            val know = remember(vm.version, open) { vm.knowledgeFiles(open) }
+            Text("Knowledge", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+            Text(
+                if (know.isEmpty()) "Add text or code files. Chat with knowledge reads them before answering." else know.joinToString(", "),
+                fontSize = 13.sp, color = Muted,
+            )
+            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { knowPick.launch(arrayOf("text/*", "application/json", "application/octet-stream")) }) { Text("Add files") }
+                Button(onClick = { vm.selectProject(open); openKnowledge(open) }) { Text("Chat with knowledge") }
             }
             Text("Chats in this project", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
             if (chats.isEmpty()) Text("No chats yet. Chats you have in Code mode with this project selected show up here.", fontSize = 13.sp, color = Muted)

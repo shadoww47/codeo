@@ -24,7 +24,7 @@ import kotlin.math.sin
 /** Line icons drawn in code (no emoji, no font symbols), on a 24 x 24 grid. */
 enum class Ic {
     MENU, CLOSE, PLUS, SEND, STOP, MIC, VOICE, GHOST, CHAT, FOLDER, CODE, FILE, CUBES, STAR, STAR_OUTLINE, SEARCH,
-    CHEV_DOWN, CHEV_UP, CHEV_RIGHT, BACK, UP, CHECK, WARN, SHIELD, CONTRAST, PERSON, PHONE, TERMINAL, INFO, SPARK, GLOBE, DOT, CIRCLE, FONT, VIBRATE, FILTER, CAMERA, IMAGE, LOCK, ARCHIVE, PIN, COPY, REFRESH, SHARE, EDIT, PUZZLE, NONE,
+    CHEV_DOWN, CHEV_UP, CHEV_RIGHT, BACK, UP, CHECK, WARN, SHIELD, CONTRAST, PERSON, PHONE, TERMINAL, INFO, SPARK, GLOBE, DOT, CIRCLE, FONT, VIBRATE, FILTER, CAMERA, IMAGE, LOCK, ARCHIVE, PIN, COPY, REFRESH, SHARE, EDIT, PUZZLE, PLAY, LIKE, DISLIKE, NONE,
 }
 
 @Composable
@@ -133,6 +133,9 @@ private fun DrawScope.draw(ic: Ic, s: Float, c: Color) {
         Ic.SHARE -> { dot(18f, 5.5f, 2.4f); dot(6f, 12f, 2.4f); dot(18f, 18.5f, 2.4f); line(8f, 11f, 16f, 6.7f); line(8f, 13f, 16f, 17.3f) }
         Ic.EDIT -> { poly(5f, 19f, 6f, 14.5f, 15.5f, 5f, 19f, 8.5f, 9.5f, 18f, close = true); line(13.5f, 7f, 17f, 10.5f) }
         Ic.PUZZLE -> { rr(4f, 4f, 11f, 11f, 2f); rr(13f, 4f, 20f, 11f, 2f); rr(4f, 13f, 11f, 20f, 2f); rr(13f, 13f, 20f, 20f, 2f) }
+        Ic.PLAY -> poly(8f, 5f, 19f, 12f, 8f, 19f, close = true)
+        Ic.LIKE -> { rr(3.5f, 11f, 7.5f, 20f, 1.5f); poly(7.5f, 11f, 11.5f, 4f, 14f, 4f, 14f, 9f, 19.5f, 9f, 18.5f, 19.5f, 7.5f, 19.5f) }
+        Ic.DISLIKE -> { rr(3.5f, 4f, 7.5f, 13f, 1.5f); poly(7.5f, 13f, 11.5f, 20f, 14f, 20f, 14f, 15f, 19.5f, 15f, 18.5f, 4.5f, 7.5f, 4.5f) }
         Ic.NONE -> {}
     }
 }

@@ -84,7 +84,7 @@ val Orange: Color get() = Accents.color
 fun motionOn(ctx: Context): Boolean =
     try { AndroidSettings.Global.getFloat(ctx.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f } catch (e: Exception) { true }
 
-/** The Codeo mark in the app: a rounded flower. While [spinning] it turns slowly and its colours shimmer; otherwise it is the accent colour. */
+/** The Codeo mark in the app: a rounded flower. While [spinning] it turns slowly; otherwise it is the accent colour. */
 @Composable
 fun Starburst(size: TextUnit, spinning: Boolean = false, seconds: Int = 10) = Bloom(size, spinning, seconds)
 
@@ -94,14 +94,13 @@ fun Bloom(size: TextUnit, thinking: Boolean = false, seconds: Int = 10) {
     val on = thinking && remember { motionOn(ctx) }
     val t = rememberInfiniteTransition(label = "bloom")
     val turn by t.animateFloat(0f, 360f, infiniteRepeatable(tween(maxOf(seconds, 4) * 1000, easing = LinearEasing)), label = "turn")
-    val hue by t.animateFloat(0f, 360f, infiniteRepeatable(tween(6000, easing = LinearEasing)), label = "hue")
     val dp = with(androidx.compose.ui.platform.LocalDensity.current) { size.toDp() }
     val accent = Orange
     Canvas(Modifier.size(dp * 1.1f).rotate(if (on) turn else 0f)) {
         val w = this.size.width
         val c = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
         for (i in 0 until 8) {
-            val col = if (on) Color.hsv((hue + i * 45f) % 360f, 0.55f, 0.95f) else accent
+            val col = accent
             rotate(i * 45f, c) {
                 drawOval(
                     col.copy(alpha = if (i % 2 == 0) 1f else 0.78f),
@@ -148,11 +147,22 @@ class Speaker(private val ctx: Context) {
     private var tts: TextToSpeech? = null
     private var ready = false
 
+    /** Called when the current speech has finished (or failed). */
+    @Volatile var onDone: (() -> Unit)? = null
+
     private fun ensure() {
         if (tts != null) return
         tts = TextToSpeech(ctx.applicationContext) { st ->
             ready = st == TextToSpeech.SUCCESS
-            if (ready) tts?.language = Locale.getDefault()
+            if (ready) {
+                tts?.language = Locale.getDefault()
+                tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) { onDone?.invoke() }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { onDone?.invoke() }
+                })
+            }
         }
     }
 

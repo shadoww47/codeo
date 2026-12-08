@@ -64,6 +64,8 @@ fun Markdown(text: String, accent: Color) {
     val lines = text.lines()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.outline
+    val serif = androidx.compose.ui.platform.LocalContext.current.let { remember { Settings(it).serifAnswers } }
+    androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(fontFamily = if (serif) androidx.compose.ui.text.font.FontFamily.Serif else null))) {
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         var i = 0
         while (i < lines.size) {
@@ -125,4 +127,5 @@ fun Markdown(text: String, accent: Color) {
             }
         }
     }
+}
 }
