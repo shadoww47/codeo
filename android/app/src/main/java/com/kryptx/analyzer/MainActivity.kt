@@ -465,13 +465,6 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
     val dictation = remember { Dictation(ctx) }
     var listening by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { dictation.stop() } }
-    LaunchedEffect(vm.wantVoice) {
-        if (vm.wantVoice) {
-            vm.wantVoice = false
-            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) showVoice = true
-            else mic.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
     LaunchedEffect(vm.draft) { vm.draft?.let { text = it; vm.draft = null } }
 
     val scope = rememberCoroutineScope()
@@ -524,6 +517,13 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     if (showVoice) VoiceMode(vm, dictation) { showVoice = false }
+    LaunchedEffect(vm.wantVoice) {
+        if (vm.wantVoice) {
+            vm.wantVoice = false
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) showVoice = true
+            else mic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     androidx.compose.runtime.SideEffect { AskBus.send = { a -> vm.send(a) }; AskBus.edit = { a -> vm.editFrom(a) } }
     var camFile by remember { mutableStateOf<java.io.File?>(null) }
     val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) camFile?.let { vm.files.add(it) } }
