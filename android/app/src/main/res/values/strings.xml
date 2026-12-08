@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_desc">Ask Codeo or start a new chat from the home screen</string>
+    <string name="sc_new_chat">New chat</string>
+    <string name="sc_voice">Voice</string>
+    <string name="sc_code">Code</string>
 </resources>

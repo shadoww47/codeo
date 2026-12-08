@@ -138,8 +138,20 @@ fun ChatMenu(vm: MainViewModel, c: ChatMeta, dismiss: () -> Unit) {
     var rename by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var t by remember { mutableStateOf(c.title) }
+    var folderDlg by remember { mutableStateOf(false) }
+    var fname by remember { mutableStateOf(vm.folderOf(c.id)) }
     val pinned = c.id in vm.settings.pinnedChats
-    if (rename) AlertDialog(
+    if (folderDlg) AlertDialog(
+        onDismissRequest = dismiss, title = { Text("Folder") },
+        text = {
+            Column {
+                OutlinedTextField(value = fname, onValueChange = { fname = it }, singleLine = true, label = { Text("Folder name (empty removes)") })
+                vm.allFolders().forEach { f -> TextButton(onClick = { fname = f }) { Text(f) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = { vm.setFolder(c.id, fname); dismiss() }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
+    ) else if (rename) AlertDialog(
         onDismissRequest = dismiss, title = { Text("Rename chat") },
         text = { OutlinedTextField(value = t, onValueChange = { t = it }, singleLine = true) },
         confirmButton = { TextButton(enabled = t.isNotBlank(), onClick = { vm.renameChat(c.id, t); dismiss() }) { Text("Save") } },
@@ -154,6 +166,7 @@ fun ChatMenu(vm: MainViewModel, c: ChatMeta, dismiss: () -> Unit) {
             Column {
                 TextButton(onClick = { rename = true }) { Text("Rename") }
                 TextButton(onClick = { vm.togglePinChat(c.id); dismiss() }) { Text(if (pinned) "Unpin" else "Pin") }
+                TextButton(onClick = { folderDlg = true }) { Text(vm.folderOf(c.id).let { if (it.isEmpty()) "Move to folder" else "Folder: $it" }) }
                 TextButton(onClick = { confirm = true }) { Text("Delete", color = Bad2) }
             }
         },
@@ -194,8 +207,13 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
                 MenuHeader("Pinned")
                 pinned.forEach { c -> LongRow(Ic.PIN, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             }
+            val foldered = recents.filter { it.id !in pins && vm.folderOf(it.id).isNotEmpty() }
+            foldered.map { vm.folderOf(it.id) }.distinct().sorted().forEach { f ->
+                MenuHeader(f)
+                foldered.filter { vm.folderOf(it.id) == f }.forEach { c -> LongRow(Ic.FOLDER, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+            }
             MenuHeader("Recents")
-            val others = recents.filter { it.id !in pins }
+            val others = recents.filter { it.id !in pins && vm.folderOf(it.id).isEmpty() }
             if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
             others.take(30).forEach { c -> LongRow(Ic.CHAT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
@@ -773,6 +791,7 @@ fun AddSheet(vm: MainViewModel, dismiss: () -> Unit, pickFile: () -> Unit, pickI
             }
             AddRow(Ic.FOLDER, "Add to project", vm.project.substringAfterLast('/').ifEmpty { "None" }) { dismiss(); vm.showProjects = true }
             AddRow(Ic.GLOBE, "Web search", trailing = { Switch(checked = vm.webSearch, onCheckedChange = { vm.toggleWebSearch() }) }) { vm.toggleWebSearch() }
+            AddRow(Ic.SEARCH, "Research", "Several searches, reads sources", trailing = { Switch(checked = vm.research, onCheckedChange = { vm.toggleResearch() }) }) { vm.toggleResearch() }
             AddRow(Ic.PUZZLE, "Skills", "Playbooks Codeo can use") { dismiss(); SettingsNav.page = "skills"; openScreen(Screen.SETTINGS) }
             AddRow(Ic.SPARK, "Prompt library", "Ready-made prompts") { dismiss(); openScreen(Screen.PROMPTS) }
             AddRow(Ic.ARCHIVE, "Zip and export", "Zip a project or save this chat") { dismiss(); openScreen(Screen.EXPORT) }

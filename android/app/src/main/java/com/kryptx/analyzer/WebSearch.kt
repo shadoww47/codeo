@@ -79,7 +79,26 @@ object WebSearch {
         Regex("""https?://[^\s<>"')\]]+""").findAll(text).map { it.value.trimEnd('.', ',', ';') }.distinct().take(3).toList()
 
     /** Reads one page as plain text through the free r.jina.ai reader. */
-    fun read(url: String): String? = get("https://r.jina.ai/$url", 20000, "text/plain")?.trim()?.take(6000)?.ifBlank { null }
+    fun read(url: String, githubToken: String = ""): String? {
+        val m = Regex("""^https?://github\.com/([\w.-]+)/([\w.-]+)/?$""").find(url)
+        if (m != null) githubReadme(m.groupValues[1], m.groupValues[2].removeSuffix(".git"), githubToken)?.let { return it }
+        return jina(url)
+    }
+
+    /** The README of a GitHub repository through the API (uses your token when set, which also allows private repos). */
+    private fun githubReadme(owner: String, repo: String, token: String): String? = try {
+        val c = (URL("https://api.github.com/repos/$owner/$repo/readme").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000; readTimeout = 10000
+            setRequestProperty("Accept", "application/vnd.github.raw+json")
+            setRequestProperty("User-Agent", "Codeo")
+            if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+        }
+        if (c.responseCode !in 200..299) null else "README of $owner/$repo\n" + c.inputStream.bufferedReader().use { it.readText() }.take(6000)
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun jina(url: String): String? = get("https://r.jina.ai/$url", 20000, "text/plain")?.trim()?.take(6000)?.ifBlank { null }
 
     fun context(hits: List<Hit>): String = hits.withIndex().joinToString("\n") { (i, h) -> "[${i + 1}] ${h.title} (${h.url})\n${h.snippet}" }
 }

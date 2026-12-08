@@ -273,6 +273,7 @@ fun CodeoApp(vm: MainViewModel) {
         when (vm.shortcut) {
             "com.kryptx.analyzer.NEW_CHAT" -> { vm.newChat(); go(Screen.CHAT) }
             "com.kryptx.analyzer.OPEN_CODE" -> go(Screen.CODE)
+            "com.kryptx.analyzer.VOICE" -> { vm.newChat(); go(Screen.CHAT); vm.wantVoice = true }
         }
         vm.shortcut = null
     }
@@ -464,6 +465,13 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
     val dictation = remember { Dictation(ctx) }
     var listening by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { dictation.stop() } }
+    LaunchedEffect(vm.wantVoice) {
+        if (vm.wantVoice) {
+            vm.wantVoice = false
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) showVoice = true
+            else mic.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
     LaunchedEffect(vm.draft) { vm.draft?.let { text = it; vm.draft = null } }
 
     val scope = rememberCoroutineScope()
@@ -516,7 +524,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
     var showAdd by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     if (showVoice) VoiceMode(vm, dictation) { showVoice = false }
-    androidx.compose.runtime.SideEffect { AskBus.send = { a -> vm.send(a) } }
+    androidx.compose.runtime.SideEffect { AskBus.send = { a -> vm.send(a) }; AskBus.edit = { a -> vm.editFrom(a) } }
     var camFile by remember { mutableStateOf<java.io.File?>(null) }
     val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) camFile?.let { vm.files.add(it) } }
     if (showAdd) AddSheet(
@@ -639,8 +647,11 @@ fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), onUndo: (
     SelectionContainer {
         when (it.kind) {
             Kind.USER -> Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), horizontalArrangement = Arrangement.End) {
-                Surface(color = surf, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 320.dp)) {
-                    Text(it.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
+                Column(horizontalAlignment = Alignment.End) {
+                    Surface(color = surf, shape = RoundedCornerShape(12.dp), modifier = Modifier.widthIn(max = 320.dp)) {
+                        Text(it.text, modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp))
+                    }
+                    Text("Edit from here", fontSize = 12.sp, color = dim, modifier = Modifier.padding(top = 4.dp, end = 4.dp).clickable { AskBus.edit(it.text) })
                 }
             }
             Kind.STEP -> Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -742,6 +753,7 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
                 SettingRow(Ic.STAR_OUTLINE, "Skills", "Playbooks the agent can use") { page = "skills" }
                 SettingRow(Ic.PERSON, "Memory", "What Codeo should always know") { page = "memory" }
                 SettingRow(Ic.EDIT, "Custom instructions", "Rules Codeo always follows") { page = "custom" }
+                SettingRow(Ic.PUZZLE, "Connectors", "GitHub token for repo links") { page = "conn" }
                 SettingRow(Ic.GLOBE, "Web search", "Free search and link reading") { page = "web" }
                 SettingRow(Ic.CHAT, "Saved chats", "${chats.size} saved") { page = "chats" }
                 SettingRow(Ic.INFO, "About", "Version ${BuildConfigVersion.name(ctx)}") { page = "about" }
@@ -921,6 +933,20 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             )
         }
         }
+        if (page == "conn") {
+        SectionTitle("Connectors")
+        Card {
+            var gh by remember { mutableStateOf(s.githubToken) }
+            Text("GitHub", fontWeight = FontWeight.SemiBold)
+            Text("Paste a repository link in chat and Codeo reads its README. A personal access token (read-only) also lets it read private repositories. It stays on this device.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            OutlinedTextField(
+                value = gh, onValueChange = { gh = it; s.githubToken = it },
+                label = { Text("Personal access token (optional)") }, singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+        }
         if (page == "web") {
         SectionTitle("Web search")
         Card {
@@ -992,7 +1018,7 @@ private fun kxTypography(): Typography = Typography().let { t ->
 
 private fun settingsTitle(p: String) = when (p) {
     "model" -> "Model"; "look" -> "Appearance"; "sec" -> "Security and privacy"; "voice" -> "Voice and alerts"; "agent" -> "Agent"
-    "skills" -> "Skills"; "memory" -> "Memory"; "custom" -> "Custom instructions"; "web" -> "Web search"; "chats" -> "Saved chats"; "about" -> "About"; else -> "Settings"
+    "skills" -> "Skills"; "memory" -> "Memory"; "custom" -> "Custom instructions"; "conn" -> "Connectors"; "web" -> "Web search"; "chats" -> "Saved chats"; "about" -> "About"; else -> "Settings"
 }
 
 @Composable
@@ -1066,6 +1092,7 @@ fun NextChips(json: String) {
 /** Global hook so a question card can send the user's answers as the next message. */
 object AskBus {
     var send: (String) -> Unit = {}
+    var edit: (String) -> Unit = {}
 }
 
 /** The model asked a question with a fenced ask block: one question at a time, numbered options, or a typed answer. */

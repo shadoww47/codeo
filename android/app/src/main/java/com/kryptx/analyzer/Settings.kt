@@ -166,6 +166,15 @@ class Settings(context: Context) {
     var archivedProjects: Set<String>
         get() = list("arcP")
         set(v) = putList("arcP", v)
+    var chatFolders: Set<String>
+        get() = list("fldC")
+        set(v) = putList("fldC", v)
+    var research: Boolean
+        get() = p.getBoolean("research", false)
+        set(v) = p.edit().putBoolean("research", v).apply()
+    var githubToken: String
+        get() = p.getString("githubToken", "") ?: ""
+        set(v) = p.edit().putString("githubToken", v.trim()).apply()
     var pinnedChats: Set<String>
         get() = list("pinC")
         set(v) = putList("pinC", v)

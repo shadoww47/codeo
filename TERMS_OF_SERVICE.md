@@ -1,8 +1,14 @@
-# Kryptx Terms of Service
+# Codeo Terms of Service
 
-1. Kryptx is provided "as is", without warranty of any kind.
-2. Use it only on software and scripts you **own** or are **authorised** to analyse (security research, malware analysis, CTFs, recovering your own lost source, interoperability).
-3. You are responsible for complying with the law and with the licence terms of anything you analyse. Do not use Kryptx to bypass licensing, to attack services, or to take credit for others' protected work.
-4. AI output can be wrong. Review any script the AI engine writes before trusting its result.
-5. The AI sandbox runs scripts inside Kryptx's private folder with a time limit, but you remain responsible for what you ask it to run and for approving any tool installation.
-6. The authors are not liable for damages arising from use of the software.
+Last updated: December 2026
+
+1. **As is.** Codeo is provided "as is", without warranty of any kind.
+2. **Your account with providers.** You supply your own API key. You are responsible for the costs, limits and terms of the provider you connect to.
+3. **Lawful use.** Use Codeo only on software, files and systems you own or are authorised to work on. Do not use it to bypass licences, attack services, or take credit for others' protected work.
+4. **AI output can be wrong.** Check answers and review any code or command before you rely on it or run it.
+5. **Code mode.** The agent can write files and run commands in the project folder you choose. Pick the folder carefully, review permission prompts, and keep backups. You are responsible for what you allow it to run.
+6. **Security tools.** The analysis tools are static and meant for security research, CTFs, malware analysis, recovering your own source and interoperability.
+7. **Third-party services.** Search, link reading, speech and update checks use third-party services described in the Privacy Policy. Their terms apply.
+8. **Licence.** The software is released under the MIT licence. Bundled fonts keep their own licences.
+9. **Liability.** To the fullest extent permitted by law, the authors are not liable for damages arising from use of the software.
+10. **Changes.** These terms may change; the current version is the one in the repository.

@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,7 +65,7 @@ fun Markdown(text: String, accent: Color) {
     val lines = text.lines()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val line = MaterialTheme.colorScheme.outline
-    val serif = androidx.compose.ui.platform.LocalContext.current.let { remember { Settings(it).serifAnswers } }
+    val serif = androidx.compose.ui.platform.LocalContext.current.let { c: android.content.Context -> remember { Settings(c).serifAnswers } }
     androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(fontFamily = if (serif) androidx.compose.ui.text.font.FontFamily.Serif else null))) {
     Column(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         var i = 0

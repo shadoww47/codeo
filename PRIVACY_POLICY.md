@@ -1,9 +1,41 @@
-# Kryptx Privacy Policy
+# Codeo Privacy Policy
 
-Kryptx v1.0 analyses files **locally on your device**.
+Last updated: December 2026
 
-- **No telemetry, no analytics, no accounts.**
-- Files you open are never uploaded by Kryptx.
-- The only network traffic is the **AI tab**, and only when *you* press a button. It sends the prompt and any file excerpt you attached to the provider endpoint you configured (NVIDIA NIM, Groq, OpenRouter, OpenAI, or a local server). That provider's own privacy policy applies to that data.
-- Your API key is stored in `kryptx_config.json` in the app's private folder. It is only sent to the endpoint you chose.
-- Exported files (`/sdcard/Download/kryptx_*`) are created only when you tap an export button.
+Codeo (formerly Kryptx) is built so that your data stays with you. There are no accounts, no analytics and no telemetry.
+
+## What stays on your device
+- Chats, memory, custom instructions, projects and settings are stored in the app's private storage. Chats and memory are encrypted.
+- Your API key is encrypted with the Android Keystore.
+- Files you attach are copied to the app's private cache and are removed with it.
+- Exports (zips, Markdown, images) are created only when you tap an export or share button.
+
+## What leaves your device
+Only what you choose to send, and only to these places:
+
+| When | What is sent | To whom |
+|---|---|---|
+| You send a message | Your message, attached files, chat history, memory and custom instructions | The AI provider endpoint you configured |
+| Web search is on | Your search query | Your SearXNG server if set, otherwise DuckDuckGo, then Wikipedia |
+| You paste a link or use Research | The link or page address | r.jina.ai, a free page reader, and the page itself |
+| GitHub connector token set | The token, with requests for GitHub pages | GitHub |
+| Dictation or voice mode | Audio | Android's speech recognition service, under Google's or your device maker's policy |
+| Read aloud | Text | Android's on-device or system text-to-speech engine |
+| Update check | A request for the latest release | GitHub |
+
+Each of those services has its own privacy policy, which applies to the data they receive. Codeo does not run any server of its own.
+
+## Your controls
+- Incognito chat is never saved.
+- Privacy mode in Settings stops chats from being stored.
+- Settings > Security and privacy can lock the app and wipe all data.
+- Delete a chat from its menu, or clear everything with the wipe option.
+
+## Children
+Codeo is not directed at children under 13.
+
+## Changes
+Changes to this policy are published in this file in the repository.
+
+## Contact
+Open an issue at https://github.com/shadoww47/kryptx, or use a private security advisory for sensitive reports.

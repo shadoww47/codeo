@@ -56,6 +56,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var wantFiles by mutableStateOf(false)
     /** Set by the widget, the quick tile or a shortcut intent. */
     var shortcut by mutableStateOf<String?>(null)
+    var wantVoice by mutableStateOf(false)
 
     /** Ids of file edits that were undone. */
     val undone = mutableStateListOf<String>()
@@ -106,6 +107,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.delete(id)
         settings.pinnedChats = settings.pinnedChats - id
         if (id == chatId) clearChat()
+        version++
+    }
+
+    fun folderOf(id: String): String = settings.chatFolders.firstOrNull { it.startsWith("$id\t") }?.substringAfter('\t').orEmpty()
+
+    fun allFolders(): List<String> = settings.chatFolders.map { it.substringAfter('\t') }.filter { it.isNotBlank() }.distinct().sorted()
+
+    fun setFolder(id: String, name: String) {
+        val rest = settings.chatFolders.filterNot { it.startsWith("$id\t") }.toSet()
+        settings.chatFolders = if (name.isBlank()) rest else rest + "$id\t${name.trim().take(30)}"
         version++
     }
 
@@ -475,7 +486,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (m == Mode.CHAT) {
                     var sys = sys0
                     var hits = emptyList<WebSearch.Hit>()
-                    if (web) {
+                    if (web && research) {
+                        onChunk("\u25CF Planning the research\n")
+                        val plan = StringBuilder()
+                        DirectChat.stream(settings.endpoint, settings.apiKey, settings.model, "Reply with only 3 short, different web search queries for researching the user's question, one per line, no numbering.", listOf("user" to t), emptyList(), { }, { d -> plan.append(d) })
+                        val qs = plan.lines().map { it.trim().trim('-', '*', '"').trim() }.filter { it.length > 3 }.take(3).ifEmpty { listOf(t) }
+                        val seen = HashSet<String>()
+                        val all = ArrayList<WebSearch.Hit>()
+                        for (q in qs) {
+                            onChunk("\u25CF Searching: " + q.take(60) + "\n")
+                            WebSearch.run(q, settings.searxUrl, 4).forEach { h -> if (seen.add(h.url)) all.add(h) }
+                        }
+                        hits = all.take(8)
+                        onChunk("\u25CF Reading sources\n")
+                        val pages = hits.take(3).mapNotNull { h -> WebSearch.read(h.url, settings.githubToken)?.take(2500)?.let { h.url to it } }
+                        if (hits.isNotEmpty()) sys += "\n\nResearch sources. Write a thorough, well structured report and cite as [1], [2]:\n" + WebSearch.context(hits) +
+                            (if (pages.isEmpty()) "" else "\n\nPage excerpts:\n" + pages.joinToString("\n\n") { (u, c) -> "--- $u ---\n$c" })
+                    } else if (web) {
                         onChunk("\u25CF Searching the web\n")
                         hits = WebSearch.run(t, settings.searxUrl)
                         if (hits.isNotEmpty()) sys += "\n\nWeb search results. Use them when they help and cite them as [1], [2]:\n" + WebSearch.context(hits)
@@ -483,7 +510,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val links = WebSearch.links(t)
                     if (links.isNotEmpty()) {
                         onChunk("\u25CF Reading " + links.size + " link" + (if (links.size > 1) "s" else "") + "\n")
-                        val pages = links.mapNotNull { u -> WebSearch.read(u)?.let { u to it } }
+                        val pages = links.mapNotNull { u -> WebSearch.read(u, settings.githubToken)?.let { u to it } }
                         if (pages.isNotEmpty()) sys += "\n\nContents of links the user pasted:\n" + pages.joinToString("\n\n") { (u, c) -> "--- $u ---\n$c" }
                     }
                     val th = StringBuilder()
@@ -547,6 +574,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var webSearch by mutableStateOf(settings.webSearch)
         private set
 
+    var research by mutableStateOf(settings.research)
+    fun toggleResearch() {
+        research = !research
+        settings.research = research
+        if (research && !webSearch) toggleWebSearch()
+    }
+
+    /** Takes the user message with this text (and everything after it) back into the message box. */
+    /** Keeps the chat as it is now as a separate saved chat before it is cut back, so no version is lost. */
+    private fun saveBranch() {
+        if (settings.privacy || incognito || lines.size < 2) return
+        store.save(store.newId(), (title.ifEmpty { "Chat" }).take(60) + " (earlier version)", lines.toList(), "")
+        version++
+    }
+
+    fun editFrom(text: String) {
+        if (running) return
+        val i = lines.indexOfLast { it.k == 0 && it.t == text }
+        if (i < 0) return
+        saveBranch()
+        while (lines.size > i) lines.removeAt(lines.size - 1)
+        folder.restore(lines)
+        show()
+        draft = text
+    }
+
     fun toggleWebSearch() {
         webSearch = !webSearch
         settings.webSearch = webSearch
@@ -557,6 +610,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (running) return
         val i = lines.indexOfLast { it.k == 0 }
         if (i < 0) return
+        saveBranch()
         val q = lines[i].t
         while (lines.size > i) lines.removeAt(lines.size - 1)
         folder.restore(lines)
@@ -668,7 +722,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    fun stopSpeaking() = speaker.stop()
     /** Copies picked files into the project's knowledge folder. */
     fun addKnowledge(path: String, uris: List<Uri>) {
         viewModelScope.launch(Dispatchers.IO) {
