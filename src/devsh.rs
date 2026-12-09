@@ -70,7 +70,7 @@ pub fn open_package(pkg: &str) -> bool {
 
 /// Old-Android fallback: copy the APK to Download and ask the package installer to open it.
 pub fn install_apk_file(path: &str) -> bool {
-    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Kryptx.apk".into());
+    let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Codeo.apk".into());
     let dest = format!("/sdcard/Download/{name}");
     if std::fs::copy(path, &dest).is_err() {
         return false;
@@ -90,14 +90,14 @@ pub fn termux_installed() -> bool {
     ok("pm path com.termux")
 }
 
-/// Opens Kryptx's own page in Android settings (to grant "Run commands in Termux environment").
+/// Opens Codeo's own page in Android settings (to grant "Run commands in Termux environment").
 pub fn open_app_settings(pkg: &str) -> bool {
     ok(&format!("am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:{pkg} -f 0x10000000"))
 }
 
 /// Shell-uid notification (works on some devices only).
 pub fn notify(title: &str, text: &str) -> bool {
-    ok(&format!("cmd notification post -S bigtext -t {} kryptx {}", q(title), q(text)))
+    ok(&format!("cmd notification post -S bigtext -t {} codeo {}", q(title), q(text)))
 }
 
 /// Run a command inside Termux (needs `allow-external-apps = true` in ~/.termux/termux.properties and the

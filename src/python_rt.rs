@@ -2,15 +2,15 @@
 //!
 //! The interpreter, its frozen stdlib and `ai_engine.py` live inside the binary, so the
 //! Android user installs neither Python nor Rust. RustPython has no usable `ssl`/`subprocess`,
-//! so the Rust host injects a native module `kryptx_native`:
+//! so the Rust host injects a native module `codeo_native`:
 //!   http_post(json) -> json   HTTPS via ureq
-//!   kryptx(args)    -> str    the Rust analysis engines
+//!   codeo(args)    -> str    the Rust analysis engines
 //!   emit(text)      -> str    live output channel to the chat UI
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// Set by the Stop button; the engine checks it between steps (`kryptx_native.cancelled`).
+/// Set by the Stop button; the engine checks it between steps (`codeo_native.cancelled`).
 pub static CANCEL: AtomicBool = AtomicBool::new(false);
 
 pub fn cancel() {
@@ -182,7 +182,7 @@ mod imp {
     }
 
     #[vm::pymodule]
-    mod kryptx_native {
+    mod codeo_native {
         use super::*;
 
         /// http_post(request_json) -> json string: {"lines":[..]} or {"error":".."}
@@ -194,9 +194,9 @@ mod imp {
             }
         }
 
-        /// kryptx(args) -> str : run a Kryptx CLI subcommand in-process.
+        /// codeo(args) -> str : run a Codeo CLI subcommand in-process.
         #[pyfunction]
-        fn kryptx(args: Vec<String>) -> String {
+        fn codeo(args: Vec<String>) -> String {
             crate::cli::exec_args(&args)
         }
 
@@ -243,11 +243,11 @@ mod imp {
     }
 
     const DRIVER: &str = r#"
-import sys, kryptx_native
-sys.argv = ["kryptx-ai"]
+import sys, codeo_native
+sys.argv = ["codeo-ai"]
 class _Out:
     def write(self, s):
-        kryptx_native.emit(s)
+        codeo_native.emit(s)
         return len(s)
     def flush(self):
         pass
@@ -276,14 +276,14 @@ except BaseException as e:
         let interp = vm::Interpreter::with_init(Default::default(), |vm| {
             vm.add_native_modules(rustpython_stdlib::get_module_inits());
             vm.add_frozen(rustpython_pylib::FROZEN_STDLIB);
-            vm.add_native_module("kryptx_native".to_owned(), Box::new(kryptx_native::make_module));
+            vm.add_native_module("codeo_native".to_owned(), Box::new(codeo_native::make_module));
             vm.add_frozen(vm::py_freeze!(dir = "ai"));
         });
         let r = interp.enter(|vm| {
             let scope = vm.new_scope_with_builtins();
             let list: Vec<_> = args.iter().map(|a| vm.ctx.new_str(a.as_str()).into()).collect();
             scope.globals.set_item("ARGS", vm.ctx.new_list(list).into(), vm).map_err(|e| py_err(vm, e))?;
-            vm.run_code_string(scope, DRIVER, "<kryptx-ai>".to_owned()).map(|_| ()).map_err(|e| py_err(vm, e))
+            vm.run_code_string(scope, DRIVER, "<codeo-ai>".to_owned()).map(|_| ()).map_err(|e| py_err(vm, e))
         });
         *SINK.lock().unwrap() = None;
         r

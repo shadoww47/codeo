@@ -1,12 +1,12 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Kryptx setup for Termux. Run it once (Kryptx > Settings > Termux copies the exact command for you).
+# Codeo setup for Termux. Run it once (Codeo > Settings > Termux copies the exact command for you).
 # It installs python and curl, allows other apps to run commands, checks storage access and downloads
-# the small `kryptx` helper tool the AI uses for Lua / APK / DEX / ELF analysis.
+# the small `codeo` helper tool the AI uses for Lua / APK / DEX / ELF analysis.
 set -e
-REPO="${KRYPTX_REPO:-shadoww47/kryptx}"
-SHARED=/sdcard/Download/kryptx_out/.run
+REPO="${CODEO_REPO:-shadoww47/codeo}"
+SHARED=/sdcard/Download/codeo_out/.run
 
-echo "== Kryptx: preparing Termux =="
+echo "== Codeo: preparing Termux =="
 pkg update -y
 pkg install -y python curl
 
@@ -28,16 +28,16 @@ touch "$HOME/.termux/termux.properties"
 grep -q '^allow-external-apps *= *true' "$HOME/.termux/termux.properties" || echo 'allow-external-apps=true' >> "$HOME/.termux/termux.properties"
 termux-reload-settings 2>/dev/null || true
 
-mkdir -p "$HOME/.kryptx/bin"
+mkdir -p "$HOME/.codeo/bin"
 case "$(uname -m)" in
   aarch64|arm64)
-    URL="https://github.com/$REPO/releases/latest/download/kryptx-termux-aarch64"
-    if curl -fL --retry 3 -o "$HOME/.kryptx/kryptx.new" "$URL"; then
-      chmod +x "$HOME/.kryptx/kryptx.new"
-      mv "$HOME/.kryptx/kryptx.new" "$HOME/.kryptx/kryptx"
-      echo "kryptx helper tool installed."
+    URL="https://github.com/$REPO/releases/latest/download/codeo-termux-aarch64"
+    if curl -fL --retry 3 -o "$HOME/.codeo/codeo.new" "$URL"; then
+      chmod +x "$HOME/.codeo/codeo.new"
+      mv "$HOME/.codeo/codeo.new" "$HOME/.codeo/codeo"
+      echo "codeo helper tool installed."
     else
-      rm -f "$HOME/.kryptx/kryptx.new"
+      rm -f "$HOME/.codeo/codeo.new"
       echo "(could not download the helper tool: the AI still works, only its built-in analysis commands are missing. Run this setup again later.)"
     fi
     ;;
@@ -47,4 +47,4 @@ esac
 mkdir -p "$SHARED"
 date > "$SHARED/ready"
 echo
-echo "Done. Back in Kryptx: Settings > Termux > Test."
+echo "Done. Back in Codeo: Settings > Termux > Test."

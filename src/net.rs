@@ -38,7 +38,7 @@ pub struct Release {
 
 // ==== network (needs ureq + serde_json) ====
 fn get(url: &str, key: Option<&str>) -> Result<String, String> {
-    let mut req = ureq::get(url).set("User-Agent", "kryptx-app").set("Accept", "application/json").timeout(std::time::Duration::from_secs(20));
+    let mut req = ureq::get(url).set("User-Agent", "codeo-app").set("Accept", "application/json").timeout(std::time::Duration::from_secs(20));
     if let Some(k) = key.filter(|k| !k.is_empty()) {
         req = req.set("Authorization", &format!("Bearer {k}"));
     }
@@ -70,7 +70,7 @@ pub fn download_to(url: &str, dest: &std::path::Path, progress: &dyn Fn(u64, u64
     let agent = ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(20)).timeout_read(std::time::Duration::from_secs(60)).redirects(6).build();
     let resp = agent
         .get(url)
-        .set("User-Agent", "kryptx-app")
+        .set("User-Agent", "codeo-app")
         .call()
         .map_err(|e| match e {
             ureq::Error::Status(c, _) => format!("HTTP {c}"),
@@ -107,7 +107,7 @@ pub fn download_to(url: &str, dest: &std::path::Path, progress: &dyn Fn(u64, u64
 /// Small text download (skills, notes): max 300 KB.
 pub fn fetch_text(url: &str) -> Result<String, String> {
     use std::io::Read;
-    let resp = ureq::get(url).set("User-Agent", "kryptx-app").timeout(std::time::Duration::from_secs(20)).call().map_err(|e| match e {
+    let resp = ureq::get(url).set("User-Agent", "codeo-app").timeout(std::time::Duration::from_secs(20)).call().map_err(|e| match e {
         ureq::Error::Status(c, _) => format!("HTTP {c}"),
         e => format!("network error: {e}"),
     })?;

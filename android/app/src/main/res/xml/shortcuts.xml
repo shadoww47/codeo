@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut android:shortcutId="new_chat" android:enabled="true" android:shortcutShortLabel="@string/sc_new_chat">
-        <intent android:action="com.kryptx.analyzer.NEW_CHAT" android:targetPackage="com.kryptx.analyzer" android:targetClass="com.kryptx.analyzer.MainActivity" />
+        <intent android:action="com.codeo.app.NEW_CHAT" android:targetPackage="com.codeo.app" android:targetClass="com.codeo.app.MainActivity" />
     </shortcut>
     <shortcut android:shortcutId="voice" android:enabled="true" android:shortcutShortLabel="@string/sc_voice">
-        <intent android:action="com.kryptx.analyzer.VOICE" android:targetPackage="com.kryptx.analyzer" android:targetClass="com.kryptx.analyzer.MainActivity" />
+        <intent android:action="com.codeo.app.VOICE" android:targetPackage="com.codeo.app" android:targetClass="com.codeo.app.MainActivity" />
     </shortcut>
     <shortcut android:shortcutId="code" android:enabled="true" android:shortcutShortLabel="@string/sc_code">
-        <intent android:action="com.kryptx.analyzer.OPEN_CODE" android:targetPackage="com.kryptx.analyzer" android:targetClass="com.kryptx.analyzer.MainActivity" />
+        <intent android:action="com.codeo.app.OPEN_CODE" android:targetPackage="com.codeo.app" android:targetClass="com.codeo.app.MainActivity" />
     </shortcut>
 </shortcuts>

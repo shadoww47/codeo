@@ -1,4 +1,4 @@
-//! Storage / execution access checks and workspace selection (private sandbox, falling back to Kryptx_out/work).
+//! Storage / execution access checks and workspace selection (private sandbox, falling back to Codeo_out/work).
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +13,7 @@ pub fn probe_dir(dir: &Path) -> bool {
     ok
 }
 
-/// Which folder the AI works in. `mode`: "auto" (private sandbox, else Kryptx_out/work), "private", "out".
+/// Which folder the AI works in. `mode`: "auto" (private sandbox, else Codeo_out/work), "private", "out".
 pub fn pick_workspace(mode: &str, private: &Path, fallback: &Path) -> PathBuf {
     match mode {
         "out" => fallback.to_path_buf(),
@@ -49,8 +49,8 @@ fn shell_ok() -> Result<(), String> {
 pub fn run_checks(private: &Path, out: &Path, work: &Path, all_files: bool, listing: Option<&Path>) -> Vec<Check> {
     let mut v = Vec::new();
     v.push(Check { name: "Private sandbox (write)", ok: probe_dir(private), detail: private.display().to_string() });
-    v.push(Check { name: "Kryptx_out (write)", ok: probe_dir(out), detail: out.display().to_string() });
-    v.push(Check { name: "Kryptx_out/work (scripts)", ok: probe_dir(work), detail: work.display().to_string() });
+    v.push(Check { name: "Codeo_out (write)", ok: probe_dir(out), detail: out.display().to_string() });
+    v.push(Check { name: "Codeo_out/work (scripts)", ok: probe_dir(work), detail: work.display().to_string() });
     v.push(Check { name: "All-files access", ok: all_files, detail: if all_files { "granted".into() } else { "missing: Settings > Permissions > Grant".into() } });
     if let Some(d) = listing {
         let r = std::fs::read_dir(d).map(|rd| rd.count());

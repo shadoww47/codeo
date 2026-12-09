@@ -1,0 +1,49 @@
+{
+  "_help": [
+    "Codeo models file. Keys starting with _ are ignored (comments).",
+    "Put your own keys here, save the file as codeo_models.json, then in Codeo open Settings > Models & keys > Import.",
+    "provider: nvidia | groq | openrouter | openai | apinex | ollama | lmstudio | llamacpp | custom",
+    "endpoint: only needed for provider 'custom' (a full /v1/chat/completions URL) or to override a preset.",
+    "key can be written three ways: the key itself, \"$ENV_NAME\" (read from an environment variable), or \"file:key.txt\" (read from a text file next to this JSON).",
+    "models: every model id you want to pick from in Settings."
+  ],
+  "profiles": [
+    {
+      "name": "NVIDIA",
+      "provider": "nvidia",
+      "key": "nvapi-PUT-YOUR-KEY-HERE",
+      "models": ["meta/llama-3.3-70b-instruct", "deepseek-ai/deepseek-r1", "nvidia/llama-3.1-nemotron-70b-instruct"]
+    },
+    {
+      "name": "Groq",
+      "provider": "groq",
+      "key": "gsk_PUT-YOUR-KEY-HERE",
+      "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
+    },
+    {
+      "name": "OpenRouter",
+      "provider": "openrouter",
+      "key": "$OPENROUTER_KEY",
+      "models": ["meta-llama/llama-3.3-70b-instruct", "anthropic/claude-3.5-sonnet", "google/gemini-2.0-flash-001"]
+    },
+    {
+      "name": "OpenAI",
+      "provider": "openai",
+      "key": "file:openai_key.txt",
+      "models": ["gpt-4o-mini", "gpt-4o"]
+    },
+    {
+      "name": "My own server",
+      "provider": "custom",
+      "endpoint": "https://example.com/v1/chat/completions",
+      "key": "PUT-YOUR-KEY-HERE",
+      "models": ["my-model-name"]
+    },
+    {
+      "name": "Local Ollama (no key)",
+      "provider": "ollama",
+      "key": "",
+      "models": ["llama3.2", "qwen2.5-coder"]
+    }
+  ]
+}

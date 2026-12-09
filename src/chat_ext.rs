@@ -4,21 +4,21 @@
 use crate::{ext, mcp, skills};
 use std::path::{Path, PathBuf};
 
-pub const INIT_PROMPT: &str = "Look around this project folder (list files, read the README, build files and main sources) and write a file named KRYPTX.md in the project root. \
+pub const INIT_PROMPT: &str = "Look around this project folder (list files, read the README, build files and main sources) and write a file named CODEO.md in the project root. \
 It is the project's memory that you will read at the start of every chat. Keep it under 60 lines: what the project is, how to build and test it, the main folders and files, \
-conventions to follow, and anything you must avoid. If KRYPTX.md already exists, read it first and improve it instead of replacing it. Then finish with a one-line summary.";
+conventions to follow, and anything you must avoid. If CODEO.md already exists, read it first and improve it instead of replacing it. Then finish with a one-line summary.";
 
 pub const HOOKS_EXAMPLE: &str = r#"{
   "hooks": {
-    "PreToolUse":  [ { "matcher": "sh", "command": "echo checking $KRYPTX_TOOL" } ],
+    "PreToolUse":  [ { "matcher": "sh", "command": "echo checking $CODEO_TOOL" } ],
     "PostToolUse": [ { "matcher": "write_file", "command": "echo file written" } ],
     "UserPromptSubmit": [ { "command": "date" } ],
     "Stop": [ { "command": "echo done" } ]
   }
 }
-// Save as ~/.kryptx/settings.json (all projects) or <project>/.kryptx/settings.json (needs /trust).
+// Save as ~/.codeo/settings.json (all projects) or <project>/.codeo/settings.json (needs /trust).
 // A PreToolUse hook that exits with code 2 blocks the tool; its output is shown to the agent.
-// Hooks get KRYPTX_EVENT, KRYPTX_TOOL and KRYPTX_INPUT_FILE (JSON of the action) in the environment.
+// Hooks get CODEO_EVENT, CODEO_TOOL and CODEO_INPUT_FILE (JSON of the action) in the environment.
 "#;
 
 fn red(s: &str) -> String {
@@ -146,7 +146,7 @@ pub fn mcp_cmd(home: &Path, project: &Path, arg: &str) -> String {
 
 pub fn hooks_cmd(home: &Path, project: &Path, arg: &str) -> String {
     if arg.trim() == "example" {
-        let p = project.join("kryptx_hooks.example.json");
+        let p = project.join("codeo_hooks.example.json");
         return match std::fs::write(&p, HOOKS_EXAMPLE) {
             Ok(_) => format!("wrote {}", p.display()),
             Err(e) => red(&e.to_string()),
@@ -177,13 +177,13 @@ pub fn hooks_cmd(home: &Path, project: &Path, arg: &str) -> String {
 
 pub fn memory_cmd(home: &Path, project: &Path) -> String {
     let mut out = String::new();
-    for (label, p) in [("user", home.join("KRYPTX.md")), ("project", project.join("KRYPTX.md"))] {
+    for (label, p) in [("user", home.join("CODEO.md")), ("project", project.join("CODEO.md"))] {
         match std::fs::read_to_string(&p) {
             Ok(t) if !t.trim().is_empty() => out += &format!("{label}: {} ({} lines)\n{}\n\n", p.display(), t.lines().count(), crate::util::short(t.lines().take(12).collect::<Vec<_>>().join("\n").as_str(), 1200)),
             _ => out += &format!("{label}: {} (none yet)\n", p.display()),
         }
     }
-    out + "\x1b[2mEdit these files in any editor, or ask the agent to write the project one (\"create a KRYPTX.md for this project\").\x1b[0m"
+    out + "\x1b[2mEdit these files in any editor, or ask the agent to write the project one (\"create a CODEO.md for this project\").\x1b[0m"
 }
 
 pub fn trust_cmd(home: &Path, project: &Path) -> String {

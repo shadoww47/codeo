@@ -131,7 +131,7 @@ impl App {
     fn header(&self) {
         let inner = cols().min(66) - 2;
         let rows = [
-            format!(" ✻ Kryptx v{VERSION}"),
+            format!(" ✻ Codeo v{VERSION}"),
             format!("   {} · {}", self.cfg.provider, crate::util::short(&self.cfg.model, 40)),
             format!("   {}", crate::util::short(&home_short(&self.dir), inner.saturating_sub(4))),
         ];
@@ -353,7 +353,7 @@ fn tool_title(tool: &str) -> &'static str {
         "download" => "download this",
         "unzip" => "unpack this archive",
         "export" => "copy this to the output folder",
-        "setup" => "change your Kryptx setup",
+        "setup" => "change your Codeo setup",
         "mcp" => "call this MCP tool",
         "plugin_tool" => "run this plugin tool",
         _ => "do this",
@@ -411,7 +411,7 @@ fn run_turn(app: &mut App, text: &str) {
             Some((tool, what, raw)) if !awaiting && last_raw.as_deref() != Some(raw.as_str()) => {
                 let always = if tool == "setup" { String::new() } else { format!("   {ORANGE}[a]{RST} yes, don't ask again for {tool}") };
                 w(&format!(
-                    "\r\x1b[2K{ORANGE}╭─{RST} \x1b[1mAllow Kryptx to {}?{RST}\r\n{ORANGE}│{RST}  {}\r\n{ORANGE}╰─{RST} {ORANGE}[y]{RST} yes{always}   {ORANGE}[n]{RST} no (Esc)\r\n",
+                    "\r\x1b[2K{ORANGE}╭─{RST} \x1b[1mAllow Codeo to {}?{RST}\r\n{ORANGE}│{RST}  {}\r\n{ORANGE}╰─{RST} {ORANGE}[y]{RST} yes{always}   {ORANGE}[n]{RST} no (Esc)\r\n",
                     tool_title(&tool),
                     crate::util::short(&what.replace('\n', " ⏎ "), cols().saturating_sub(6))
                 ));
@@ -614,7 +614,7 @@ fn settings_model(app: &mut App) {
                 }
             }
             2 => {
-                if let Some(k) = input_text("API key", "paste the key for the current provider (stored in your Kryptx settings)", "", true).filter(|k| !k.is_empty()) {
+                if let Some(k) = input_text("API key", "paste the key for the current provider (stored in your Codeo settings)", "", true).filter(|k| !k.is_empty()) {
                     app.cfg.api_key = k;
                     app.cfg.save();
                 }
@@ -642,7 +642,7 @@ fn settings_model(app: &mut App) {
                 }
             }
             4 => {
-                if let Some(f) = input_text("Import profiles", "path to your kryptx_models.json", "", false).filter(|f| !f.is_empty()) {
+                if let Some(f) = input_text("Import profiles", "path to your codeo_models.json", "", false).filter(|f| !f.is_empty()) {
                     let path = app.resolve(&f);
                     let msg = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| profiles::import_text(&t)) {
                         Ok(p) => format!("imported {} profiles.", p.len()),
@@ -652,7 +652,7 @@ fn settings_model(app: &mut App) {
                 }
             }
             _ => {
-                let p = app.dir.join("kryptx_models.example.json");
+                let p = app.dir.join("codeo_models.example.json");
                 let msg = match std::fs::write(&p, profiles::EXAMPLE) {
                     Ok(_) => format!("wrote {}\nEdit it, then use \"Import profiles file…\".", p.display()),
                     Err(e) => format!("\x1b[31m✗ {e}{RST}"),
@@ -719,7 +719,7 @@ fn settings_chats(app: &mut App) -> bool {
             false
         }
         Some(2) => {
-            let mut md = format!("# {}\n\n", if app.title.is_empty() { "Kryptx chat" } else { &app.title });
+            let mut md = format!("# {}\n\n", if app.title.is_empty() { "Codeo chat" } else { &app.title });
             for l in &app.lines {
                 if l.k == 0 {
                     md += &format!("\n**You:** {}\n\n", l.t);
@@ -727,7 +727,7 @@ fn settings_chats(app: &mut App) -> bool {
                     md += &format!("{}\n", l.t);
                 }
             }
-            let p = app.dir.join(format!("kryptx-chat-{}.md", app.id));
+            let p = app.dir.join(format!("codeo-chat-{}.md", app.id));
             show_text("Export", &match std::fs::write(&p, md) {
                 Ok(_) => format!("saved {}", p.display()),
                 Err(e) => format!("\x1b[31m✗ {e}{RST}"),
@@ -845,11 +845,11 @@ fn settings_memory(app: &mut App) -> Option<String> {
         let items = vec![
             "Show hooks".to_string(),
             "Write an example hooks file into this folder".to_string(),
-            "Show the memory files (KRYPTX.md)".to_string(),
-            "Let the agent write KRYPTX.md for this project".to_string(),
+            "Show the memory files (CODEO.md)".to_string(),
+            "Let the agent write CODEO.md for this project".to_string(),
             format!("Trust this project's hooks and MCP servers   [{}]", if trusted { "trusted" } else { "not trusted" }),
         ];
-        match pick("Hooks & memory", "KRYPTX.md is read by the agent at the start of every message.", &items, 0)? {
+        match pick("Hooks & memory", "CODEO.md is read by the agent at the start of every message.", &items, 0)? {
             0 => show_text("Hooks", &chat_ext::hooks_cmd(&home, &app.dir, "")),
             1 => show_text("Hooks", &chat_ext::hooks_cmd(&home, &app.dir, "example")),
             2 => show_text("Memory", &chat_ext::memory_cmd(&home, &app.dir)),
@@ -905,13 +905,13 @@ fn settings(app: &mut App) -> Option<String> {
             format!("Skills                {}", crate::skills::all(&home.join("skills")).len()),
             format!("Plugins               {}", ext::list_plugins(&home).len()),
             format!("MCP servers           {}", mcp::load_servers(&home, Some(&app.dir)).len()),
-            "Hooks & memory        hooks, KRYPTX.md, trust".to_string(),
+            "Hooks & memory        hooks, CODEO.md, trust".to_string(),
             "File tools            inspect, strings, ELF, secrets".to_string(),
             "Status                version, runtime, folders".to_string(),
             "Welcome screen        connect a provider again".to_string(),
             "Back to chat".to_string(),
         ];
-        let Some(i) = pick(&format!("Kryptx settings  v{VERSION}"), "Up/Down choose · Enter open · Esc back to chat   (you can also just ask the agent to install skills, plugins or MCP servers)", &items, last) else { break };
+        let Some(i) = pick(&format!("Codeo settings  v{VERSION}"), "Up/Down choose · Enter open · Esc back to chat   (you can also just ask the agent to install skills, plugins or MCP servers)", &items, last) else { break };
         last = i;
         match i {
             0 => settings_model(app),
@@ -989,12 +989,12 @@ fn colour_art(line: &str) -> String {
 fn welcome(app: &mut App) {
     let width = cols().saturating_sub(2).clamp(20, 64);
     let dots = "┈".repeat(width);
-    let mut head = format!("{ORANGE}\x1b[1mWelcome to Kryptx{RST} {DIM}v{VERSION}{RST}\r\n{DIM}{dots}{RST}\r\n");
+    let mut head = format!("{ORANGE}\x1b[1mWelcome to Codeo{RST} {DIM}v{VERSION}{RST}\r\n{DIM}{dots}{RST}\r\n");
     for l in core::welcome_art() {
         head += &format!("{}\r\n", colour_art(l));
     }
     head += &format!("{DIM}{dots}{RST}\r\n\r\n");
-    head += "Kryptx is an AI agent for your terminal that works in the folder you start it in.\r\nIt runs on your own API key or a model on this computer.\r\n\r\n\x1b[1mSelect how to connect:\x1b[0m\r\n\r\n";
+    head += "Codeo is an AI agent for your terminal that works in the folder you start it in.\r\nIt runs on your own API key or a model on this computer.\r\n\r\n\x1b[1mSelect how to connect:\x1b[0m\r\n\r\n";
     let header_rows = core::welcome_art().len() + 11;
     let ready = !needs_key(&app.cfg);
     let mut items: Vec<String> = Vec::new();
@@ -1009,7 +1009,7 @@ fn welcome(app: &mut App) {
             "OpenRouter · API key, many models",
             "OpenAI · API key",
             "Local model · Ollama, LM Studio or llama.cpp, no key",
-            "Import my profiles file · kryptx_models.json with several keys",
+            "Import my profiles file · codeo_models.json with several keys",
             "Skip for now · set it up later with Ctrl+K",
         ]
         .map(String::from),
@@ -1034,7 +1034,7 @@ fn welcome(app: &mut App) {
             pick("Which local server?", "Enter chooses · Esc back", &locals, 0).map(|j| ["ollama", "lmstudio", "llamacpp"][j])
         }
         5 => {
-            if let Some(f) = input_text("Import profiles", "path to your kryptx_models.json (Ctrl+K > Model & provider > Model profiles picks a model afterwards)", "", false).filter(|f| !f.is_empty()) {
+            if let Some(f) = input_text("Import profiles", "path to your codeo_models.json (Ctrl+K > Model & provider > Model profiles picks a model afterwards)", "", false).filter(|f| !f.is_empty()) {
                 let path = app.resolve(&f);
                 let msg = match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| profiles::import_text(&t)) {
                     Ok(p) => format!("imported {} profiles. Press Ctrl+K > Model & provider > Model profiles to choose a model.", p.len()),
@@ -1052,7 +1052,7 @@ fn welcome(app: &mut App) {
         app.cfg.endpoint = e.into();
         app.cfg.model = m.into();
         if !["ollama", "lmstudio", "llamacpp"].contains(&p) {
-            if let Some(k) = input_text(&format!("{p} API key"), "paste your key (stored in your Kryptx settings, shown as dots)", "", true).filter(|k| !k.is_empty()) {
+            if let Some(k) = input_text(&format!("{p} API key"), "paste your key (stored in your Codeo settings, shown as dots)", "", true).filter(|k| !k.is_empty()) {
                 app.cfg.api_key = k;
             }
         }
@@ -1082,7 +1082,7 @@ fn custom_command(app: &mut App, line: &str) -> bool {
 
 pub fn run(dir: Option<PathBuf>, resume: bool, first_file: Option<PathBuf>) -> Result<(), String> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err("kryptx needs an interactive terminal. For one question without a terminal use: kryptx ai \"your question\"".into());
+        return Err("codeo needs an interactive terminal. For one question without a terminal use: codeo ai \"your question\"".into());
     }
     #[cfg(windows)]
     let _ = colored::control::set_virtual_terminal(true);
@@ -1101,7 +1101,7 @@ pub fn run(dir: Option<PathBuf>, resume: bool, first_file: Option<PathBuf>) -> R
     reset_ask();
     let _raw = Raw::on()?;
     w("\x1b[2J\x1b[H");
-    let _ = crossterm::execute!(io::stdout(), terminal::SetTitle("Kryptx"));
+    let _ = crossterm::execute!(io::stdout(), terminal::SetTitle("Codeo"));
     if !app.cfg.welcomed || needs_key(&app.cfg) {
         welcome(&mut app);
         w("\x1b[2J\x1b[H");

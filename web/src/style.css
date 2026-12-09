@@ -1,3 +1,5 @@
+@font-face { font-family: "Inter"; src: url("./fonts/Inter-Regular.otf") format("opentype"); font-weight: 300 500; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("./fonts/Inter-SemiBold.otf") format("opentype"); font-weight: 600 800; font-display: swap; }
 @font-face { font-family: "Lora"; src: url("./fonts/Lora.ttf") format("truetype"); font-weight: 400 700; font-display: swap; }
 :root {
   --bg: #faf9f5;
@@ -11,8 +13,8 @@
   --ok: #3f9b6a;
   --bad: #d1453b;
   --code: #b4492a;
-  --serif: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --serif: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -127,9 +129,9 @@ main { flex: 1; min-height: 0; position: relative; }
 .chatrow { display: block; width: 100%; text-align: left; margin: 5px 0; border-radius: 12px; }
 
 /* preview */
-.preview { display: flex; flex-direction: column; height: 100%; }
+.preview { display: flex; flex-direction: column; height: 100%; min-height: 100vh; }
 .preview .bar { display: flex; gap: 10px; align-items: center; padding: 8px 18px; border-bottom: 1px solid var(--line); }
-.preview iframe { flex: 1; border: 0; background: #fff; width: 100%; }
+.preview iframe { flex: 1; border: 0; background: #fff; width: 100%; min-height: 80vh; }
 .preview .empty { margin-top: 16vh; }
 .preview.bare { padding-top: env(safe-area-inset-top); }
 

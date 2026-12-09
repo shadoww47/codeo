@@ -6,9 +6,9 @@ declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
     /** Android: methods exposed with @JavascriptInterface; every one takes and returns strings. */
-    KryptxAndroid?: Record<string, (...a: string[]) => string>;
+    CodeoAndroid?: Record<string, (...a: string[]) => string>;
     /** Android calls this with a JSON event. */
-    kryptxEvent?: (json: string) => void;
+    codeoEvent?: (json: string) => void;
   }
 }
 
@@ -43,9 +43,9 @@ async function tauri(): Promise<Bridge> {
 
 // ----------------------------------------------------------------------------- Android WebView
 function android(): Bridge {
-  const api = window.KryptxAndroid!;
+  const api = window.CodeoAndroid!;
   const listeners = new Set<Listener>();
-  window.kryptxEvent = (json: string) => {
+  window.codeoEvent = (json: string) => {
     try {
       const e = JSON.parse(json) as KxEvent;
       listeners.forEach((l) => l(e));
@@ -113,7 +113,7 @@ let cached: Promise<Bridge> | null = null;
 
 export function getBridge(): Promise<Bridge> {
   if (!cached) {
-    cached = window.__TAURI_INTERNALS__ ? tauri() : window.KryptxAndroid ? Promise.resolve(android()) : Promise.resolve(mock());
+    cached = window.__TAURI_INTERNALS__ ? tauri() : window.CodeoAndroid ? Promise.resolve(android()) : Promise.resolve(mock());
   }
   return cached;
 }

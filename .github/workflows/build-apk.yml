@@ -1,4 +1,4 @@
-name: Build Kryptx
+name: Build Codeo
 
 on:
   push:
@@ -36,7 +36,7 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.13"
 
       - name: Prepare signing key
         env:
@@ -44,47 +44,51 @@ jobs:
           KS_PASS: ${{ secrets.KRYPTX_KEYSTORE_PASSWORD }}
         run: |
           if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ]; then
-            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/kryptx-release.keystore"
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/codeo-release.keystore"
             echo "KRYPTX_KEYSTORE_PASSWORD=$KS_PASS" >> $GITHUB_ENV
             echo "Using the permanent signing key from repository secrets."
           else
             echo "::warning::No KRYPTX_KEYSTORE_B64 / KRYPTX_KEYSTORE_PASSWORD secrets: using a TEMPORARY key. Installed copies will refuse this APK as an update. Run tools/make-keystore.sh once and add the two secrets."
-            keytool -genkeypair -keystore "$RUNNER_TEMP/kryptx-release.keystore" \
+            keytool -genkeypair -keystore "$RUNNER_TEMP/codeo-release.keystore" \
               -alias kryptx -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass kryptx-release -keypass kryptx-release \
-              -dname "CN=Kryptx, OU=Kryptx, O=Kryptx, C=IN"
-            echo "KRYPTX_KEYSTORE_PASSWORD=kryptx-release" >> $GITHUB_ENV
+              -storepass codeo-release -keypass codeo-release \
+              -dname "CN=Codeo, OU=Codeo, O=Codeo, C=IN"
+            echo "KRYPTX_KEYSTORE_PASSWORD=codeo-release" >> $GITHUB_ENV
           fi
-          echo "KRYPTX_KEYSTORE=$RUNNER_TEMP/kryptx-release.keystore" >> $GITHUB_ENV
+          echo "CODEO_KEYSTORE=$RUNNER_TEMP/codeo-release.keystore" >> $GITHUB_ENV
 
       - name: Build the APK (Kotlin + Jetpack Compose; the AI engine runs in Termux)
         run: |
           REF="${GITHUB_REF_NAME}"
-          if [[ "$REF" == v* ]]; then export KRYPTX_VERSION_NAME="${REF#v}"; else export KRYPTX_VERSION_NAME="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"; fi
+          if [[ "$REF" == v* ]]; then export CODEO_VERSION_NAME="${REF#v}"; else export CODEO_VERSION_NAME="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"; fi
           # always higher than any APK published before (the Rust app's versionCode was far smaller)
-          export KRYPTX_VERSION_CODE=$((2000000 + GITHUB_RUN_NUMBER))
+          export CODEO_VERSION_CODE=$((2000000 + GITHUB_RUN_NUMBER))
+          export CODEO_CLERK_KEY="${{ secrets.CODEO_CLERK_KEY }}"
           # the app compares its own signing certificate with this value and warns on a mismatch
-          export KRYPTX_SIG_SHA256="$(keytool -list -v -keystore "$KRYPTX_KEYSTORE" -storepass "$KRYPTX_KEYSTORE_PASSWORD" -alias kryptx 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: *//' | tr -d ':' | tr -d '[:space:]')"
-          echo "Embedded signer fingerprint: ${KRYPTX_SIG_SHA256:-none}"
+          export CODEO_SIG_SHA256="$(keytool -list -v -keystore "$CODEO_KEYSTORE" -storepass "$KRYPTX_KEYSTORE_PASSWORD" -alias kryptx 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: *//' | tr -d ':' | tr -d '[:space:]')"
+          echo "Embedded signer fingerprint: ${CODEO_SIG_SHA256:-none}"
           gradle -p android assembleRelease --no-daemon
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk dist/kryptx.apk
+          cp android/app/build/outputs/apk/release/app-release.apk dist/codeo.apk
+          printf '{"code":%s,"name":"%s"}\n' "$CODEO_VERSION_CODE" "$CODEO_VERSION_NAME" > dist/version.json
 
       - name: Show the signer fingerprint
         run: |
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs dist/kryptx.apk | tee certs.txt
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs dist/codeo.apk | tee certs.txt
           { echo '### APK signer'; echo '```'; grep "SHA-256" certs.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: kryptx-apk
-          path: dist/kryptx.apk
+          name: codeo-apk
+          path: dist/codeo.apk
 
       - name: Publish GitHub release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/kryptx.apk
+          files: |
+            dist/codeo.apk
+            dist/version.json
           generate_release_notes: true
 
   # The helper tool the Termux setup command downloads (the AI's Lua/APK/DEX/ELF analysis). Does not block the APK.
@@ -98,21 +102,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-linux-android }
       - uses: Swatinem/rust-cache@v2
-      - name: Build kryptx for Termux (aarch64)
+      - name: Build codeo for Termux (aarch64)
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk-bundle}}"
           TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$TC/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$TC/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$TC/aarch64-linux-android24-clang"
-          cargo build --release --bin kryptx --target aarch64-linux-android
-          cp target/aarch64-linux-android/release/kryptx kryptx-termux-aarch64
+          cargo build --release --bin codeo --target aarch64-linux-android
+          cp target/aarch64-linux-android/release/codeo codeo-termux-aarch64
       - uses: actions/upload-artifact@v4
         with:
-          name: kryptx-termux-aarch64
-          path: kryptx-termux-aarch64
+          name: codeo-termux-aarch64
+          path: codeo-termux-aarch64
       - name: Attach to the GitHub release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: kryptx-termux-aarch64
+          files: codeo-termux-aarch64

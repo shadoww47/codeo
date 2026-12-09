@@ -5,7 +5,7 @@ use crate::config;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-const SKIP_TOP: &[&str] = &["sandbox", "kryptx_out", "kryptx_sandbox"];
+const SKIP_TOP: &[&str] = &["sandbox", "codeo_out", "codeo_sandbox"];
 
 fn collect(dir: &Path, base: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -41,7 +41,7 @@ pub fn sanitize_config(json: &str, keep_secrets: bool) -> String {
     }
 }
 
-/// Writes `kryptx_backup_<date>_<hhmm>.zip` into the output folder.
+/// Writes `codeo_backup_<date>_<hhmm>.zip` into the output folder.
 pub fn create(include_secrets: bool) -> Result<PathBuf, String> {
     let base = config::data_dir();
     let mut files = Vec::new();
@@ -50,7 +50,7 @@ pub fn create(include_secrets: bool) -> Result<PathBuf, String> {
         return Err("nothing to back up yet".into());
     }
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let name = format!("kryptx_backup_{}_{:02}{:02}.zip", crate::usage::today(), (secs / 3600) % 24, (secs / 60) % 60);
+    let name = format!("codeo_backup_{}_{:02}{:02}.zip", crate::usage::today(), (secs / 3600) % 24, (secs / 60) % 60);
     let path = config::export_dir().join(name);
     let f = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut zw = zip::ZipWriter::new(f);
@@ -58,7 +58,7 @@ pub fn create(include_secrets: bool) -> Result<PathBuf, String> {
     for rel in &files {
         let mut data = Vec::new();
         std::fs::File::open(base.join(rel)).and_then(|mut f| f.read_to_end(&mut data)).map_err(|e| e.to_string())?;
-        if rel.file_name().map(|n| n == "kryptx_config.json").unwrap_or(false) && rel.components().count() == 1 {
+        if rel.file_name().map(|n| n == "codeo_config.json").unwrap_or(false) && rel.components().count() == 1 {
             data = sanitize_config(&String::from_utf8_lossy(&data), include_secrets).into_bytes();
         }
         zw.start_file(rel.to_string_lossy().replace('\\', "/"), opts).map_err(|e| e.to_string())?;
@@ -68,13 +68,13 @@ pub fn create(include_secrets: bool) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Newest kryptx_backup_*.zip in the output folder.
+/// Newest codeo_backup_*.zip in the output folder.
 pub fn latest() -> Option<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(config::export_dir())
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("kryptx_backup_") && n.to_string_lossy().ends_with(".zip")).unwrap_or(false))
+        .filter(|p| p.file_name().map(|n| n.to_string_lossy().starts_with("codeo_backup_") && n.to_string_lossy().ends_with(".zip")).unwrap_or(false))
         .collect();
     v.sort();
     v.pop()

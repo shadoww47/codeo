@@ -119,7 +119,7 @@ pub fn stage(home: &Path, source: &str) -> Result<Staged, String> {
     let contents = ext::contents(&dest);
     if contents.is_empty() {
         let _ = fs::remove_dir_all(&dest);
-        return Err("this is not a Kryptx plugin: it has no skills/, commands/, tools/*.py, hooks.json or mcp.json".into());
+        return Err("this is not a Codeo plugin: it has no skills/, commands/, tools/*.py, hooks.json or mcp.json".into());
     }
     let manifest = ext::manifest_name(&dest);
     let slug = ext::plugin_slug(if manifest.is_empty() { source } else { &manifest });

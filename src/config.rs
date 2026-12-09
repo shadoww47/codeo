@@ -1,4 +1,4 @@
-//! Persistent JSON config (`kryptx_config.json`).
+//! Persistent JSON config (`codeo_config.json`).
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -107,7 +107,7 @@ impl Default for Config {
             update_expect: String::new(),
             auto_download: false,
             last_version: String::new(),
-            repo: "shadoww47/kryptx".into(),
+            repo: "shadoww47/codeo".into(),
             recent: vec![],
             current_chat: String::new(),
             prompts: vec![],
@@ -165,20 +165,29 @@ pub fn is_apk() -> bool {
 /// App-private writable directory.
 pub fn data_dir() -> PathBuf {
     let p = if is_apk() {
-        PathBuf::from("/data/data/com.kryptx.analyzer/files")
+        PathBuf::from("/data/data/com.codeo.app/files")
     } else {
-        // PC: per-user settings and chats (Windows: %APPDATA%\Kryptx, elsewhere ~/.kryptx); KRYPTX_HOME overrides
-        std::env::var_os("KRYPTX_HOME").map(PathBuf::from).unwrap_or_else(|| {
-            std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Kryptx")).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".kryptx"))).unwrap_or_else(|| PathBuf::from("."))
+        // PC: per-user settings and chats (Windows: %APPDATA%\Codeo, elsewhere ~/.codeo); CODEO_HOME overrides
+        std::env::var_os("CODEO_HOME").map(PathBuf::from).unwrap_or_else(|| {
+            std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Codeo")).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".codeo"))).unwrap_or_else(|| PathBuf::from("."))
         })
     };
+    // One-time move from the old (Kryptx) folder so settings and chats survive the rename.
+    if !p.exists() && !is_apk() && std::env::var_os("CODEO_HOME").is_none() {
+        let old = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Kryptx")).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".kryptx")));
+        if let Some(o) = old {
+            if o.is_dir() {
+                let _ = std::fs::rename(&o, &p);
+            }
+        }
+    }
     let _ = std::fs::create_dir_all(&p);
     p
 }
 
 static OUT_OVERRIDE: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
-/// `kryptx --out DIR ...` redirects every output file (the AI agent points this at its sandbox).
+/// `codeo --out DIR ...` redirects every output file (the AI agent points this at its sandbox).
 pub fn set_out_override(p: Option<PathBuf>) {
     *OUT_OVERRIDE.lock().unwrap() = p;
 }
@@ -195,20 +204,20 @@ pub fn export_dir() -> PathBuf {
         return p;
     }
     let p = if is_apk() {
-        PathBuf::from("/sdcard/Download/kryptx_out")
+        PathBuf::from("/sdcard/Download/codeo_out")
     } else {
-        // PC: next to where you run kryptx, like any command-line tool
-        std::env::current_dir().map(|d| d.join("kryptx_out")).unwrap_or_else(|_| data_dir().join("kryptx_out"))
+        // PC: next to where you run codeo, like any command-line tool
+        std::env::current_dir().map(|d| d.join("codeo_out")).unwrap_or_else(|_| data_dir().join("codeo_out"))
     };
     if std::fs::create_dir_all(&p).is_err() {
-        let q = data_dir().join("kryptx_out");
+        let q = data_dir().join("codeo_out");
         let _ = std::fs::create_dir_all(&q);
         return q;
     }
     p
 }
 
-/// Kryptx_out/work: where the AI runs scripts when the private sandbox is denied (or when chosen in Settings).
+/// Codeo_out/work: where the AI runs scripts when the private sandbox is denied (or when chosen in Settings).
 pub fn work_dir() -> PathBuf {
     let p = export_dir().join("work");
     let _ = std::fs::create_dir_all(&p);
@@ -228,7 +237,7 @@ pub fn sandbox_dir() -> PathBuf {
 
 impl Config {
     fn path() -> PathBuf {
-        data_dir().join("kryptx_config.json")
+        data_dir().join("codeo_config.json")
     }
     pub fn load() -> Self {
         let mut c: Self = std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -266,7 +275,7 @@ impl Config {
         fix("max tokens", self.max_tokens < 64, &mut || self.max_tokens = 4096);
         fix("max steps", self.max_steps < 4 || self.max_steps > 60, &mut || self.max_steps = self.max_steps.clamp(4, 60));
         if self.repo.trim().is_empty() || self.repo.trim() == "reyanshraw/kryptx" {
-            self.repo = "shadoww47/kryptx".into();
+            self.repo = "shadoww47/codeo".into();
             ch.push("update repo".into());
         }
         ch

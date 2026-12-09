@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Codeo
+Comment=AI terminal chat and reverse-engineering toolkit
+Exec=codeo
+Icon=codeo
+Terminal=true
+Categories=Development;Utility;ConsoleOnly;

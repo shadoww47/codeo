@@ -1,9 +1,9 @@
-//! Multi-provider "profiles" file (kryptx_models.json): several API keys and model lists in one JSON file.
+//! Multi-provider "profiles" file (codeo_models.json): several API keys and model lists in one JSON file.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-pub const EXAMPLE: &str = include_str!("../examples/kryptx_models.example.json");
+pub const EXAMPLE: &str = include_str!("../examples/codeo_models.example.json");
 const KNOWN: [&str; 8] = ["nvidia", "groq", "openrouter", "openai", "apinex", "ollama", "lmstudio", "llamacpp"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -99,10 +99,10 @@ pub fn import_text(text: &str) -> Result<Vec<Profile>, String> {
 
 /// Places a models file is looked for.
 pub fn candidates() -> Vec<PathBuf> {
-    let mut v = vec![crate::config::export_dir().join("kryptx_models.json"), crate::config::data_dir().join("kryptx_models.json")];
+    let mut v = vec![crate::config::export_dir().join("codeo_models.json"), crate::config::data_dir().join("codeo_models.json")];
     if crate::config::is_apk() {
-        v.push(PathBuf::from("/sdcard/Download/kryptx_models.json"));
-        v.push(PathBuf::from("/sdcard/Kryptx/inbox/kryptx_models.json"));
+        v.push(PathBuf::from("/sdcard/Download/codeo_models.json"));
+        v.push(PathBuf::from("/sdcard/Codeo/inbox/codeo_models.json"));
     }
     v.into_iter().filter(|p| p.is_file()).collect()
 }

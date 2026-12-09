@@ -17,7 +17,7 @@ pub fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             let name = e.file_name().to_string_lossy().into_owned();
             if p.is_dir() {
                 collect(&p, depth + 1, out);
-            } else if !name.starts_with("session") && !name.starts_with("kryptx_bundle_") {
+            } else if !name.starts_with("session") && !name.starts_with("codeo_bundle_") {
                 out.push(p);
             }
         }
@@ -26,7 +26,7 @@ pub fn collect(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 
 /// Public Download folder (or a local folder off-device).
 pub fn download_dir() -> PathBuf {
-    let p = if crate::config::is_apk() { PathBuf::from("/sdcard/Download/kryptx_out") } else { config::data_dir().join("download") };
+    let p = if crate::config::is_apk() { PathBuf::from("/sdcard/Download/codeo_out") } else { config::data_dir().join("download") };
     let _ = std::fs::create_dir_all(&p);
     p
 }
@@ -71,7 +71,7 @@ pub fn copy_to_download(files: &[PathBuf], base: &Path) -> Result<(usize, PathBu
     Ok((n, dest))
 }
 
-/// `kryptx bundle`: zip the output folder (and optionally the sandbox) into one archive.
+/// `codeo bundle`: zip the output folder (and optionally the sandbox) into one archive.
 pub fn run(include_sandbox: bool, copy_only: bool) -> Result<String, String> {
     let out = config::export_dir();
     let mut files = Vec::new();
@@ -92,7 +92,7 @@ pub fn run(include_sandbox: bool, copy_only: bool) -> Result<String, String> {
         let (n, dest) = copy_to_download(&files, &base)?;
         return Ok(format!("copied {n} file(s) to {}", dest.display()));
     }
-    let name = format!("kryptx_bundle_{}.zip", crate::usage::today());
+    let name = format!("codeo_bundle_{}.zip", crate::usage::today());
     let dest = download_dir().join(&name);
     let n = zip_files(&files, &base, &dest)?;
     let size = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);

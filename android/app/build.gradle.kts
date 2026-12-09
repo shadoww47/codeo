@@ -6,21 +6,23 @@ plugins {
 
 // CI passes these; local builds fall back to defaults.
 // versionCode must beat every APK ever published under this package (the old Rust app used a smaller number).
-val kxVersionName = System.getenv("KRYPTX_VERSION_NAME") ?: "2.0.0"
-val kxVersionCode = System.getenv("KRYPTX_VERSION_CODE")?.toIntOrNull() ?: 2_000_001
-val kxKeystore = System.getenv("KRYPTX_KEYSTORE")
+val kxVersionName = System.getenv("CODEO_VERSION_NAME") ?: "2.1.0"
+val kxVersionCode = System.getenv("CODEO_VERSION_CODE")?.toIntOrNull() ?: 2_001_000
+val kxKeystore = System.getenv("CODEO_KEYSTORE")
 
 android {
-    namespace = "com.kryptx.analyzer"
-    compileSdk = 34
+    namespace = "com.codeo.app"
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.kryptx.analyzer"
+        applicationId = "com.codeo.app"
+        // optional Clerk publishable key (pk_...), set by CI; can also be typed in Settings > Account
+        buildConfigField("String", "CLERK_KEY", "\"" + (System.getenv("CODEO_CLERK_KEY") ?: "") + "\"")
         minSdk = 24
         targetSdk = 34
         versionCode = kxVersionCode
         versionName = kxVersionName
-        buildConfigField("String", "EXPECTED_SIG", "\"${System.getenv("KRYPTX_SIG_SHA256") ?: ""}\"")
+        buildConfigField("String", "EXPECTED_SIG", "\"${System.getenv("CODEO_SIG_SHA256") ?: ""}\"")
     }
 
     signingConfigs {
@@ -46,7 +48,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -72,18 +73,20 @@ tasks.configureEach {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2025.10.01")
     implementation(composeBom)
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.8.3")
     implementation("androidx.activity:activity-compose:1.9.2")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.5")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.5")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("com.clerk:clerk-android-api:1.5.1")
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

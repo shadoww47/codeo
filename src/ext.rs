@@ -1,8 +1,8 @@
 //! Extensions for the terminal chat: plugins, custom slash commands and skill folders.
 //! Layout (Claude Code-like):
-//!   ~/.kryptx/skills/<name>/SKILL.md      <project>/.kryptx/skills/...      <plugin>/skills/...
-//!   ~/.kryptx/commands/<name>.md          <project>/.kryptx/commands/...    <plugin>/commands/...
-//!   ~/.kryptx/plugins/<plugin>/           plugin.json, skills/, commands/, hooks.json, tools/*.py, mcp.json
+//!   ~/.codeo/skills/<name>/SKILL.md      <project>/.codeo/skills/...      <plugin>/skills/...
+//!   ~/.codeo/commands/<name>.md          <project>/.codeo/commands/...    <plugin>/commands/...
+//!   ~/.codeo/plugins/<plugin>/           plugin.json, skills/, commands/, hooks.json, tools/*.py, mcp.json
 //! std-only so it can be unit tested.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ pub fn plugins_dir(home: &Path) -> PathBuf {
 }
 
 pub fn project_dir(project: &Path) -> PathBuf {
-    project.join(".kryptx")
+    project.join(".codeo")
 }
 
 /// Reads `"key": "value"` (first occurrence, string values only) from small JSON files such as plugin.json.
@@ -401,7 +401,7 @@ mod t {
         assert!(contents(&home).is_empty());
         let dirs = skill_dirs(&home, Some(Path::new("/proj")));
         assert_eq!(dirs.len(), 3);
-        assert!(dirs[1].ends_with("demo/skills") && dirs[2].ends_with(".kryptx/skills"));
+        assert!(dirs[1].ends_with("demo/skills") && dirs[2].ends_with(".codeo/skills"));
         let c2 = load_commands(&home, None);
         assert_eq!(c2.len(), 1);
         assert_eq!(c2[0].source, "plugin Demo Plugin");

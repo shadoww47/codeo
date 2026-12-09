@@ -1,4 +1,4 @@
-name: Build Kryptx for Windows
+name: Build Codeo for Windows
 
 on:
   push:
@@ -15,8 +15,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      - name: Build kryptx (terminal chat + tools; embedded Python, Lua 5.4 runner)
-        run: cargo build --release --features embedded-python --bin kryptx
+      - name: Build codeo (terminal chat + tools; embedded Python, Lua 5.4 runner)
+        run: cargo build --release --features embedded-python --bin codeo
 
       - name: Version
         id: v
@@ -30,11 +30,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.v.outputs.ver }}" "/DSourceDir=..\target\release" installer\kryptx.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.v.outputs.ver }}" "/DSourceDir=..\target\release" installer\codeo.iss
 
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path target\release\kryptx.exe, installer\kx.cmd, README.md -DestinationPath "dist\Kryptx-v${{ steps.v.outputs.ver }}-windows-portable.zip"
+        run: Compress-Archive -Path target\release\codeo.exe, installer\kx.cmd, README.md -DestinationPath "dist\Codeo-v${{ steps.v.outputs.ver }}-windows-portable.zip"
 
       - name: SHA-256 sums
         shell: pwsh
@@ -45,7 +45,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: kryptx-windows
+          name: codeo-windows
           path: dist/*
 
       - name: Attach to the GitHub release (tags only)

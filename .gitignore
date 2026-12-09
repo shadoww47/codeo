@@ -1,6 +1,6 @@
 /target
 *.keystore
-kryptx_config.json
+codeo_config.json
 /desktop/src-tauri/target
 /desktop/src-tauri/gen
 node_modules

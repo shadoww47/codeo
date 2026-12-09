@@ -1,7 +1,7 @@
 # Security
 
 ## Reporting a vulnerability
-Please report vulnerabilities privately through a GitHub Security Advisory on https://github.com/shadoww47/kryptx (Security tab, "Report a vulnerability"). Do not open a public issue for security problems. We aim to respond within a few days.
+Please report vulnerabilities privately through a GitHub Security Advisory on https://github.com/shadoww47/codeo (Security tab, "Report a vulnerability"). Do not open a public issue for security problems. We aim to respond within a few days.
 
 ## How Codeo protects you
 - **Keys and chats:** the API key is encrypted with the Android Keystore; chats and memory are stored encrypted.

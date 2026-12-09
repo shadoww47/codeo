@@ -1,2 +1,2 @@
 @echo off
-"%~dp0kryptx.exe" %*
+"%~dp0codeo.exe" %*

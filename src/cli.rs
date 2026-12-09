@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kryptx", version = "2.0.0", about = "Codeo - AI coding assistant for the terminal")]
+#[command(name = "codeo", version = "2.1.0", about = "Codeo - AI coding assistant for the terminal")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -71,7 +71,7 @@ pub enum Cmd {
     Mcp {
         action: String,
         a: Vec<String>,
-        /// extension home (default: the Kryptx data folder)
+        /// extension home (default: the Codeo data folder)
         #[arg(long)]
         home: Option<PathBuf>,
         /// project folder (its servers load only when trusted)
@@ -80,7 +80,7 @@ pub enum Cmd {
     },
     /// Extension setup used by the AI agent: skill-install|skill-remove|plugin-install|plugin-remove|mcp-add|mcp-remove|memory-add
     Ext {
-        /// options go before the action: `kryptx ext --home H --project P mcp-add name npx -y pkg`
+        /// options go before the action: `codeo ext --home H --project P mcp-add name npx -y pkg`
         #[arg(long)]
         home: Option<PathBuf>,
         #[arg(long)]
@@ -193,7 +193,7 @@ pub fn run(cli: Cli) -> Result<String, String> {
                     if first.trim().is_empty() {
                         return Err("usage: ext memory-add <text>".into());
                     }
-                    let f = project.unwrap_or_else(|| home.clone()).join("KRYPTX.md");
+                    let f = project.unwrap_or_else(|| home.clone()).join("CODEO.md");
                     let mut o = std::fs::OpenOptions::new().create(true).append(true).open(&f).map_err(|e| format!("{}: {e}", f.display()))?;
                     writeln!(o, "- {}", first.trim()).map_err(|e| e.to_string())?;
                     Ok(format!("added to {}", f.display()))
@@ -248,7 +248,7 @@ fn scan_any(data: &[u8]) -> Vec<crate::secrets::Hit> {
 }
 
 pub fn exec_args(args: &[String]) -> String {
-    let argv = std::iter::once("kryptx".to_string()).chain(args.iter().cloned());
+    let argv = std::iter::once("codeo".to_string()).chain(args.iter().cloned());
     match Cli::try_parse_from(argv) {
         Ok(c) => run(c).unwrap_or_else(|e| format!("! {e}")),
         Err(e) => format!("! {e}"),

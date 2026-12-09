@@ -1,4 +1,4 @@
-//! Kryptx v1.0 - Pure Rust Lua decrypt / deobfuscation lab.
+//! Codeo v1.0 - Pure Rust Lua decrypt / deobfuscation lab.
 
 pub mod access;
 pub mod ai_bridge;

@@ -12,19 +12,19 @@ type Sink = Arc<dyn Fn(String) + Send + Sync>;
 
 pub const SETUP_SCRIPT: &str = include_str!("../tools/termux-setup.sh");
 
-const NOT_INSTALLED: &str = "Termux is not installed. Install Termux (F-Droid or its GitHub releases, not the old Play Store version), then open Settings > Termux in Kryptx and follow the 3 steps.";
-const NOT_ALLOWED: &str = "Android would not hand the job to Termux. Open Settings > Termux in Kryptx: (1) run the setup command once in Termux, (2) give Kryptx the permission \"Run commands in Termux environment\" (Settings > Apps > Kryptx > Permissions > Additional permissions), then tap Test.";
+const NOT_INSTALLED: &str = "Termux is not installed. Install Termux (F-Droid or its GitHub releases, not the old Play Store version), then open Settings > Termux in Codeo and follow the 3 steps.";
+const NOT_ALLOWED: &str = "Android would not hand the job to Termux. Open Settings > Termux in Codeo: (1) run the setup command once in Termux, (2) give Codeo the permission \"Run commands in Termux environment\" (Settings > Apps > Codeo > Permissions > Additional permissions), then tap Test.";
 
 /// Folder shared with Termux (public storage, so both apps can use it).
 pub fn run_dir() -> PathBuf {
     crate::config::export_dir().join(".run")
 }
 
-/// The one line the user pastes into Termux (installs python, allows Kryptx, downloads the helper tool).
+/// The one line the user pastes into Termux (installs python, allows Codeo, downloads the helper tool).
 pub fn setup_command(repo: &str) -> String {
     let ok = !repo.is_empty() && repo.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'));
-    let repo = if ok { repo } else { "shadoww47/kryptx" };
-    format!("KRYPTX_REPO={repo} curl -fsSL https://raw.githubusercontent.com/{repo}/main/tools/termux-setup.sh | bash")
+    let repo = if ok { repo } else { "shadoww47/codeo" };
+    format!("CODEO_REPO={repo} curl -fsSL https://raw.githubusercontent.com/{repo}/main/tools/termux-setup.sh | bash")
 }
 
 pub fn ready() -> bool {
@@ -116,11 +116,11 @@ pub fn build_script(run: &Path, engine: &Path, args: &[String]) -> String {
     s += "rm -f -- \"$0\"\n";
     s += &format!("cd {} || exit 1\n", sq(&r));
     s += &format!("rm -f {0}/done {0}/cancel {0}/log.err\n: > {0}/log\n", sq(&r));
-    s += "export PYTHONUNBUFFERED=1 KRYPTX_USAGE=1\n";
-    s += &format!("export KRYPTX_CANCEL_FILE={}/cancel\n", sq(&r));
-    s += "export KRYPTX_BIN=\"$HOME/.kryptx/kryptx\"\n";
-    s += "export PATH=\"$HOME/.kryptx/bin:$PATH\"\n";
-    s += &format!("if ! command -v python3 >/dev/null 2>&1; then echo 'python3 is not installed in Termux: run the Kryptx setup command (Settings > Termux)' > {}/log.err; echo 127 > {}/done; exit 0; fi\n", sq(&r), sq(&r));
+    s += "export PYTHONUNBUFFERED=1 CODEO_USAGE=1\n";
+    s += &format!("export CODEO_CANCEL_FILE={}/cancel\n", sq(&r));
+    s += "export CODEO_BIN=\"$HOME/.codeo/codeo\"\n";
+    s += "export PATH=\"$HOME/.codeo/bin:$PATH\"\n";
+    s += &format!("if ! command -v python3 >/dev/null 2>&1; then echo 'python3 is not installed in Termux: run the Codeo setup command (Settings > Termux)' > {}/log.err; echo 127 > {}/done; exit 0; fi\n", sq(&r), sq(&r));
     s += &format!("python3 -u {} {} > {}/log 2> {}/log.err\n", sq(&engine.display().to_string()), a.join(" "), sq(&r), sq(&r));
     s += &format!("echo $? > {}/done\n", sq(&r));
     s
@@ -178,7 +178,7 @@ pub fn run(args: &[String], sink: Sink) -> Result<(), String> {
         return Err(NOT_INSTALLED.into());
     }
     let run = run_dir();
-    std::fs::create_dir_all(&run).map_err(|e| format!("cannot create {}: {e} (Kryptx needs All files access)", run.display()))?;
+    std::fs::create_dir_all(&run).map_err(|e| format!("cannot create {}: {e} (Codeo needs All files access)", run.display()))?;
     let m = localize(args, &crate::config::data_dir(), &run, &crate::config::work_dir());
     let engine = run.join("ai_engine.py");
     std::fs::write(&engine, crate::ai_bridge::ENGINE).map_err(|e| format!("cannot write {}: {e}", engine.display()))?;
@@ -242,14 +242,14 @@ pub fn ping() -> Result<String, String> {
     std::fs::create_dir_all(&run).map_err(|e| format!("cannot create {}: {e}", run.display()))?;
     let out = run.join("ping");
     let _ = std::fs::remove_file(&out);
-    let cmd = format!("{{ echo kryptx-ok; python3 --version; ls -l \"$HOME/.kryptx/kryptx\"; }} > {} 2>&1", sq(&out.display().to_string()));
+    let cmd = format!("{{ echo codeo-ok; python3 --version; ls -l \"$HOME/.codeo/codeo\"; }} > {} 2>&1", sq(&out.display().to_string()));
     if !crate::devsh::termux_run_bg(&cmd) {
         return Err(NOT_ALLOWED.into());
     }
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(20) {
         if let Ok(t) = std::fs::read_to_string(&out) {
-            if t.contains("kryptx-ok") {
+            if t.contains("codeo-ok") {
                 std::thread::sleep(Duration::from_millis(600));
                 return Ok(std::fs::read_to_string(&out).unwrap_or(t));
             }
@@ -272,8 +272,8 @@ mod t {
 
     #[test]
     fn setup_command_uses_repo_or_default() {
-        assert!(setup_command("me/kryptx").starts_with("KRYPTX_REPO=me/kryptx curl"));
-        assert!(setup_command("a b; rm -rf /").contains("shadoww47/kryptx"));
+        assert!(setup_command("me/codeo").starts_with("CODEO_REPO=me/codeo curl"));
+        assert!(setup_command("a b; rm -rf /").contains("shadoww47/codeo"));
     }
 
     #[test]

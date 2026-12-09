@@ -1,7 +1,7 @@
 //! MCP (Model Context Protocol) servers over stdio: config files, a small JSON-RPC client, and what the
-//! AI agent needs (`kryptx mcp tools` lists the tools, `kryptx mcp call` runs one).
+//! AI agent needs (`codeo mcp tools` lists the tools, `codeo mcp call` runs one).
 //! Config: `{"mcpServers": {"name": {"command": "npx", "args": ["-y", "pkg"], "env": {"KEY": "v"}}}}`
-//! in ~/.kryptx/mcp.json, a plugin's mcp.json, or (after /trust) <project>/.kryptx/mcp.json and <project>/.mcp.json.
+//! in ~/.codeo/mcp.json, a plugin's mcp.json, or (after /trust) <project>/.codeo/mcp.json and <project>/.mcp.json.
 
 use crate::ext;
 use serde_json::{json, Value};
@@ -164,7 +164,7 @@ impl Conn {
 
     fn open(s: &Server) -> Result<Conn, String> {
         let mut c = Conn::start(s)?;
-        c.request("initialize", json!({ "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "kryptx", "version": env!("CARGO_PKG_VERSION") } }), 30)?;
+        c.request("initialize", json!({ "protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": { "name": "codeo", "version": env!("CARGO_PKG_VERSION") } }), 30)?;
         c.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))?;
         Ok(c)
     }

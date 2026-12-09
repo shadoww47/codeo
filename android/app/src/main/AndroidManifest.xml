@@ -20,15 +20,18 @@
     </queries>
 
     <application
+        android:name=".CodeoApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="Codeo"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Kryptx"
+        android:theme="@style/Theme.Codeo"
         android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false"
         android:requestLegacyExternalStorage="true">
+
+        <receiver android:name=".InstallReceiver" android:exported="false" />
 
         <activity
             android:name=".MainActivity"

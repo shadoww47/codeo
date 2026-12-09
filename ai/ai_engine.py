@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Kryptx AI Engine v1.0 - zero-dependency (standard library only).
+"""Codeo AI Engine v1.0 - zero-dependency (standard library only).
 
 Usage
   ai_engine.py "prompt"                       one-shot answer
   ai_engine.py --stream "prompt"              live SSE streaming
   ai_engine.py --chat                         interactive chat
   ai_engine.py -f script.lua "explain this"   attach file context (.lua/.smali/report.json ...)
-  ai_engine.py --agent -f x.lua "decrypt it"  agent: tools + scripts in the sandbox folder (Kryptx default)
+  ai_engine.py --agent -f x.lua "decrypt it"  agent: tools + scripts in the sandbox folder (Codeo default)
 
 Agent safety: every file operation is confined to the sandbox directory
-(KRYPTX_SANDBOX, default ./kryptx_sandbox); scripts run with a timeout and
+(CODEO_SANDBOX, default ./codeo_sandbox); scripts run with a timeout and
 capped output; package installs need --allow-install.
 """
 import argparse
@@ -31,16 +31,16 @@ import urllib.request
 from dataclasses import dataclass, field
 
 try:
-    import kryptx_native  # provided by the Rust host inside the embedded interpreter
+    import codeo_native  # provided by the Rust host inside the embedded interpreter
 except ImportError:
-    kryptx_native = None
+    codeo_native = None
 
 
 _TIMEOUT = [120]
 
 
 def _native(req, stream):
-    r = json.loads(kryptx_native.http_post(json.dumps(dict(req, stream=stream, timeout=_TIMEOUT[0]))))
+    r = json.loads(codeo_native.http_post(json.dumps(dict(req, stream=stream, timeout=_TIMEOUT[0]))))
     if "error" in r:
         raise RuntimeError(r["error"])
     return r["lines"]
@@ -48,11 +48,11 @@ def _native(req, stream):
 
 def _cancelled():
     """True when the app's Stop button was pressed (embedded interpreter only)."""
-    cf = os.environ.get("KRYPTX_CANCEL_FILE")  # set when the engine runs inside Termux: the app drops this file
+    cf = os.environ.get("CODEO_CANCEL_FILE")  # set when the engine runs inside Termux: the app drops this file
     if cf and os.path.exists(cf):
         return True
     try:
-        return bool(kryptx_native and kryptx_native.cancelled(""))
+        return bool(codeo_native and codeo_native.cancelled(""))
     except Exception:
         return False
 
@@ -63,15 +63,15 @@ PRESETS = {
     "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "meta-llama/llama-3.3-70b-instruct", "OPENROUTER_API_KEY"),
     "openai": ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini", "OPENAI_API_KEY"),
     "apinex": ("https://apinex.bond/v1/chat/completions", "gpt-4o-mini", "APINEX_API_KEY"),
-    "custom": ("http://127.0.0.1:11434/v1/chat/completions", "llama3", "KRYPTX_API_KEY"),
+    "custom": ("http://127.0.0.1:11434/v1/chat/completions", "llama3", "CODEO_API_KEY"),
     # local / offline models running on the phone (Termux) or your LAN - no key needed
-    "ollama": ("http://127.0.0.1:11434/v1/chat/completions", "llama3.2", "KRYPTX_API_KEY"),
-    "lmstudio": ("http://127.0.0.1:1234/v1/chat/completions", "local-model", "KRYPTX_API_KEY"),
-    "llamacpp": ("http://127.0.0.1:8080/v1/chat/completions", "local", "KRYPTX_API_KEY"),
+    "ollama": ("http://127.0.0.1:11434/v1/chat/completions", "llama3.2", "CODEO_API_KEY"),
+    "lmstudio": ("http://127.0.0.1:1234/v1/chat/completions", "local-model", "CODEO_API_KEY"),
+    "llamacpp": ("http://127.0.0.1:8080/v1/chat/completions", "local", "CODEO_API_KEY"),
 }
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp")
 MAX_IMAGE = 4 * 1024 * 1024
-SYSTEM = ("You are Kryptx AI, an expert in Lua reverse engineering, deobfuscation, encryption/decryption schemes "
+SYSTEM = ("You are Codeo AI, an expert in Lua reverse engineering, deobfuscation, encryption/decryption schemes "
           "(XOR, RC4, Base64, custom VMs), Android APK analysis and Termux scripting. Be concise and concrete; "
           "show code in fenced blocks. Only help with software the user owns or is authorised to analyse.")
 MAX_FILE_CHARS = 60000
@@ -96,23 +96,23 @@ class Config:
         ep, model, env = PRESETS.get(self.provider, PRESETS["custom"])
         self.endpoint = self.endpoint or ep
         self.model = self.model or model
-        self.api_key = self.api_key or os.environ.get(env, "") or os.environ.get("KRYPTX_API_KEY", "")
+        self.api_key = self.api_key or os.environ.get(env, "") or os.environ.get("CODEO_API_KEY", "")
         return self
 
 
 # --------------------------------------------------------------- transport
 def _headers(cfg):
-    h = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "kryptx-ai/1.0"}
+    h = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "codeo-ai/1.0"}
     if cfg.api_key:
         h["Authorization"] = "Bearer " + cfg.api_key
     return h
 
 
 def _post(cfg, payload, stream):
-    """Yield raw response lines. Uses the Rust-provided `kryptx_native` HTTP
+    """Yield raw response lines. Uses the Rust-provided `codeo_native` HTTP
     bridge when running inside the embedded RustPython (no `ssl` there)."""
     body = json.dumps(payload).encode()
-    if kryptx_native:
+    if codeo_native:
         for line in _native({"url": cfg.endpoint, "method": "POST", "headers": _headers(cfg), "body": body.decode()}, stream):
             yield line
         return
@@ -182,7 +182,7 @@ def _parse_reply(lines):
 
 def _chat_once(cfg, model, msgs):
     _TIMEOUT[0] = cfg.timeout
-    if kryptx_native:
+    if codeo_native:
         lines = list(_post(cfg, _payload(cfg, msgs, True, model), True))
     else:
         lines = list(_post(cfg, _payload(cfg, msgs, False, model), False))
@@ -303,9 +303,9 @@ def file_context(paths):
 def _http(url, method="GET", headers=None, body=None, timeout=30, limit=2000000):
     if not re.match(r"^https?://", url):
         raise ValueError("only http(s) URLs are allowed")
-    h = {"User-Agent": "Mozilla/5.0 kryptx-ai/1.0"}
+    h = {"User-Agent": "Mozilla/5.0 codeo-ai/1.0"}
     h.update(headers or {})
-    if kryptx_native:
+    if codeo_native:
         return "".join(_native({"url": url, "method": method, "headers": h, "body": body or ""}, False))[:limit]
     req = urllib.request.Request(url, data=body.encode() if body else None, headers=h, method=method)
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -318,8 +318,8 @@ def _strip(s):
 
 
 def web_search(query, n=6):
-    """DuckDuckGo HTML search (no API key). Override with KRYPTX_SEARCH_URL."""
-    base = os.environ.get("KRYPTX_SEARCH_URL", "https://html.duckduckgo.com/html/")
+    """DuckDuckGo HTML search (no API key). Override with CODEO_SEARCH_URL."""
+    base = os.environ.get("CODEO_SEARCH_URL", "https://html.duckduckgo.com/html/")
     page = _http(base, "POST", {"Content-Type": "application/x-www-form-urlencoded"}, urllib.parse.urlencode({"q": query}))
     out = []
     for m in re.finditer(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>(.*?)(?=class="result__a"|\Z)', page, re.S):
@@ -333,7 +333,7 @@ def web_search(query, n=6):
 
 
 # Lua harness: hooks load/loadstring to dump every decoded layer; removes io/os/debug/require.
-HOOK_LUA = """-- kryptx_hook.lua  usage: lua kryptx_hook.lua target.lua
+HOOK_LUA = """-- codeo_hook.lua  usage: lua codeo_hook.lua target.lua
 local target = arg[1]
 local n = 0
 local real_load = loadstring or load
@@ -360,7 +360,7 @@ local src = io.open(target, "rb"):read("*a")
 local fn, err = real_load(src, "=target")
 if not fn then print("[hook] cannot load target: " .. tostring(err)); os.exit(1) end
 if _setfenv then _setfenv(fn, env) end
-if sethook then sethook(function() error("kryptx: instruction limit") end, "", 20000000) end
+if sethook then sethook(function() error("codeo: instruction limit") end, "", 20000000) end
 local ok, e = pcall(fn)
 print("[hook] finished: " .. tostring(ok) .. " " .. tostring(e) .. " ; layers dumped: " .. n)
 """
@@ -404,10 +404,10 @@ def run_talk(cfg, prompt, files, session):
 # --------------------------------------------------------------- agent sandbox
 AGENT_SYSTEM = SYSTEM + """
 
-You are Kryptx, a terminal reverse-engineering agent (like Claude Code) working in a private sandbox folder.
+You are Codeo, a terminal reverse-engineering agent (like Claude Code) working in a private sandbox folder.
 Specialities: Lua (source/bytecode, MoonSec, IronBrew, Prometheus, Luraph loaders), APK/DEX/smali, native ELF .so, any binary.
 Each turn reply with EXACTLY ONE JSON object and nothing else:
-{"action":"kryptx","args":["inspect","file.bin"]}   built-in Rust engines, ALWAYS try first:
+{"action":"codeo","args":["inspect","file.bin"]}   built-in Rust engines, ALWAYS try first:
      inspect <f>   auto-detects Lua/APK/DEX/ELF/other and reports
      deobf <f>     peel loadstring layers + decrypt + deobfuscate Lua, auto-runs the hooked Lua runner when code is still loaded at runtime -> <f>.deobf.lua
      beautify <f> / minify <f>   pretty-print or minify Lua      dex <f> [--filter text]   list classes of a .dex or APK      patch <f> --offset N --bytes "90 90"   hex-patch bytes
@@ -428,7 +428,7 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"sh","cmd":"ls -la; python3 x.py","secs":30}  run a shell command inside the sandbox folder (like Termux; needs YOLO mode). Tools you download into bin/ are on PATH
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL, monkey -p com.termux 1 (open an app)
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
-{"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/kryptx_out). Files you create or change are also exported automatically at the end
+{"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/codeo_out). Files you create or change are also exported automatically at the end
 {"action":"skill","name":"lua-obfuscators"}               load an expert skill (a playbook) listed under "Skills" and follow it; do this first when a skill matches the task
 {"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
 {"action":"note","text":"one fact worth remembering"}      save a finding (key, algorithm, TODO) to the user's notes for this chat; notes are shown to you at the start of every later turn
@@ -459,7 +459,7 @@ Rules: read before you edit, make small focused changes, run the tests or the pr
 write big outputs to files and never print huge data. Always finish with a final answer."""
 
 
-KRYPTX_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex", "secrets", "manifest", "lstrings", "full", "clean", "html"}
+CODEO_SUBCMDS = {"decrypt", "deobf", "inspect", "encrypt", "strings", "hex", "elf", "apk", "run", "search", "report", "bundle", "beautify", "minify", "patch", "dex", "secrets", "manifest", "lstrings", "full", "clean", "html"}
 
 
 class Sandbox:
@@ -519,7 +519,7 @@ class Sandbox:
         self.base = self._snapshot()
 
     def _export_target(self):
-        return self.export_dir or os.path.join(os.getcwd(), "kryptx_out")
+        return self.export_dir or os.path.join(os.getcwd(), "codeo_out")
 
     def export(self, rels):
         dst = self._export_target()
@@ -564,10 +564,10 @@ class Sandbox:
         pk = self.path("pkgs")
         os.makedirs(pk, exist_ok=True)
         tmp = os.path.join(pk, "_" + whl["filename"])
-        r = kryptx_native.fetch_file(json.dumps({"url": whl["url"], "path": tmp, "limit": 30000000}))
+        r = codeo_native.fetch_file(json.dumps({"url": whl["url"], "path": tmp, "limit": 30000000}))
         if not r.startswith("ok"):
             return ["%s: %s" % (pkg, r)]
-        u = kryptx_native.unzip(json.dumps({"zip": tmp, "dest": pk}))
+        u = codeo_native.unzip(json.dumps({"zip": tmp, "dest": pk}))
         try:
             os.remove(tmp)
         except OSError:
@@ -604,9 +604,9 @@ class Sandbox:
             os.chdir(cwd)
 
     def _kx(self, args):
-        exe = os.environ.get("KRYPTX_BIN", "kryptx")
+        exe = os.environ.get("CODEO_BIN", "codeo")
         if os.path.isabs(exe) and not os.path.exists(exe):
-            return "the kryptx helper tool is not installed in Termux (the user can run the Kryptx setup command again: Settings > Termux). Do the analysis with run_python scripts meanwhile."
+            return "the codeo helper tool is not installed in Termux (the user can run the Codeo setup command again: Settings > Termux). Do the analysis with run_python scripts meanwhile."
         return self._run([exe] + args)
 
     _CONFINE_BAD = ("sudo ", " su ", "doas ", "mkfs", "shutdown", "reboot", "| sh", "|sh", "| bash", "|bash", "format c:", "del /s", "rd /s", "rmdir /s")
@@ -761,8 +761,8 @@ class Sandbox:
                 why = self._outside(cmd)
                 if why:
                     return why
-            if kryptx_native is not None and hasattr(kryptx_native, "sh"):
-                return kryptx_native.sh(json.dumps({"cmd": cmd, "cwd": self.root, "secs": secs}))[:8000]
+            if codeo_native is not None and hasattr(codeo_native, "sh"):
+                return codeo_native.sh(json.dumps({"cmd": cmd, "cwd": self.root, "secs": secs}))[:8000]
             if subprocess is None:
                 return "error: no shell available in this build"
             old = self.timeout
@@ -772,16 +772,16 @@ class Sandbox:
             finally:
                 self.timeout = old
         if k == "unzip":
-            if kryptx_native is None:
+            if codeo_native is None:
                 return self._run(["unzip", "-o", self.path(a["name"]), "-d", self.path(str(a.get("dest", "out")))])
-            return kryptx_native.unzip(json.dumps({"zip": self.path(a["name"]), "dest": self.path(str(a.get("dest", "out")))}))
+            return codeo_native.unzip(json.dumps({"zip": self.path(a["name"]), "dest": self.path(str(a.get("dest", "out")))}))
         if k == "export":
             names = a.get("names") or [a.get("name")]
             res = self.export([str(n) for n in names if n])
             return "exported to %s:\n%s" % (self._export_target(), "\n".join(res)) if res else "nothing to export"
-        if k == "download" and kryptx_native is not None and hasattr(kryptx_native, "fetch_file"):
+        if k == "download" and codeo_native is not None and hasattr(codeo_native, "fetch_file"):
             name = str(a.get("name") or os.path.basename(urllib.parse.urlparse(str(a.get("url", ""))).path) or "download.bin")
-            r = kryptx_native.fetch_file(json.dumps({"url": str(a.get("url", "")), "path": self.path(name), "limit": 50000000}))
+            r = codeo_native.fetch_file(json.dumps({"url": str(a.get("url", "")), "path": self.path(name), "limit": 50000000}))
             if r.startswith("ok"):
                 self.downloaded.add(name)
                 return "downloaded %s (%s bytes). Use sh / run_python / unzip on it." % (name, r[3:])
@@ -797,23 +797,23 @@ class Sandbox:
             args = ["--out", self.root, "run", self.path(a["name"]), "--secs", str(min(int(a.get("secs", 10)), 60))]
             if subprocess is None:  # embedded: the Rust host has real Lua inside
                 os.chdir(self.root)
-                return kryptx_native.kryptx(args)[:4000]
+                return codeo_native.codeo(args)[:4000]
             return self._kx(args)
         if k == "run_python":
             if subprocess is None:
                 return self._inproc(a["name"])
             return self._run([sys.executable or "python3", self.path(a["name"])])
-        if k == "kryptx":
+        if k == "codeo":
             args = [str(x) for x in a.get("args", [])]
-            if not args or args[0] not in KRYPTX_SUBCMDS:
-                return "denied: subcommand must be one of %s" % sorted(KRYPTX_SUBCMDS)
+            if not args or args[0] not in CODEO_SUBCMDS:
+                return "denied: subcommand must be one of %s" % sorted(CODEO_SUBCMDS)
             for x in args[1:]:  # keep file args inside the sandbox
                 if not x.startswith("-") and os.path.sep in x:
                     self.path(x)
             args = ["--out", self.root] + args
             if subprocess is None:  # embedded: call the Rust engines directly
                 os.chdir(self.root)
-                return kryptx_native.kryptx(args)[:4000]
+                return codeo_native.codeo(args)[:4000]
             return self._kx(args)
         if k == "install":
             pkg = str(a.get("package", ""))
@@ -825,7 +825,7 @@ class Sandbox:
             if not ok:
                 return "denied: install needs approval (run with --allow-install)"
             if subprocess is None or not sys.executable:
-                if kryptx_native is None or not hasattr(kryptx_native, "fetch_file"):
+                if codeo_native is None or not hasattr(codeo_native, "fetch_file"):
                     return "install unavailable in this build"
                 return "\n".join(self._pypi_install(pkg))[:3000] + "\n(import it from a run_python script; native packages are not supported)"
             return self._run([sys.executable or "python3", "-m", "pip", "install", "--target", os.path.join(self.root, "pkgs"), pkg])
@@ -849,7 +849,7 @@ SESSION_KEEP = 40
 
 def _brief(act):
     k = act.get("action")
-    if k == "kryptx":
+    if k == "codeo":
         return " ".join(str(x) for x in act.get("args", []))
     for key in ("name", "query", "url", "package", "pattern"):
         if act.get(key):
@@ -1031,7 +1031,7 @@ MEMORY_CAP = 8000
 
 
 class Ext:
-    """KRYPTX.md memory, hooks, plugin Python tools and MCP servers (terminal chat; --home enables it)."""
+    """CODEO.md memory, hooks, plugin Python tools and MCP servers (terminal chat; --home enables it)."""
 
     def __init__(self, home, project, trust=False, kx=None):
         self.home, self.project, self.trust, self.kx = home, project, trust, kx
@@ -1048,7 +1048,7 @@ class Ext:
 
     def memory(self):
         parts = []
-        for label, p in (("user", os.path.join(self.home, "KRYPTX.md")), ("project", os.path.join(self.project, "KRYPTX.md"))):
+        for label, p in (("user", os.path.join(self.home, "CODEO.md")), ("project", os.path.join(self.project, "CODEO.md"))):
             try:
                 with open(p, encoding="utf-8") as f:
                     t = f.read().strip()
@@ -1072,7 +1072,7 @@ class Ext:
         for d in self._plugin_dirs():
             fs += [os.path.join(d, "hooks.json"), os.path.join(d, "hooks", "hooks.json")]
         if self.trust:
-            fs.append(os.path.join(self.project, ".kryptx", "settings.json"))
+            fs.append(os.path.join(self.project, ".codeo", "settings.json"))
         return fs
 
     def _load_hooks(self):
@@ -1114,7 +1114,7 @@ class Ext:
             for m, cmd, base in self.hooks[event]:
                 if m and not re.search(m, tool or ""):
                     continue
-                env = dict(os.environ, KRYPTX_EVENT=event, KRYPTX_TOOL=tool or "", KRYPTX_INPUT_FILE=inp, KRYPTX_PROJECT=self.project, KRYPTX_PLUGIN_DIR=base)
+                env = dict(os.environ, CODEO_EVENT=event, CODEO_TOOL=tool or "", CODEO_INPUT_FILE=inp, CODEO_PROJECT=self.project, CODEO_PLUGIN_DIR=base)
                 try:
                     r = subprocess.run(cmd, shell=True, cwd=self.project, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
                     txt = r.stdout.decode("utf-8", "replace").strip()[:2000]
@@ -1196,11 +1196,11 @@ class Ext:
     def system_text(self):
         s = ("\nSetup (when the user asks you to install or remove a skill, plugin or MCP server, or to remember something, do it yourself; the user is asked to approve): "
              "{\"action\":\"setup\",\"what\":\"skill-install|skill-remove|plugin-install|plugin-remove|mcp-add|mcp-remove|memory-add\",\"args\":[...]}  "
-             "args: skill-install [url or path], plugin-install [user/repo or url or path], mcp-add [name, command, arg1, arg2...] (e.g. npx -y @modelcontextprotocol/server-filesystem .), *-remove [name], memory-add [one line to remember in the project's KRYPTX.md]. "
+             "args: skill-install [url or path], plugin-install [user/repo or url or path], mcp-add [name, command, arg1, arg2...] (e.g. npx -y @modelcontextprotocol/server-filesystem .), *-remove [name], memory-add [one line to remember in the project's CODEO.md]. "
              "New skills, plugins and MCP servers are active from the next message.\n")
         mem = self.memory()
         if mem:
-            s += "\nProject memory (instructions and facts the user keeps in KRYPTX.md; follow them):\n" + mem
+            s += "\nProject memory (instructions and facts the user keeps in CODEO.md; follow them):\n" + mem
         if self.tools:
             s += "\nPlugin tools (call with {\"action\":\"plugin_tool\",\"name\":\"<name>\",\"args\":{...}}):\n" + "\n".join("- %s: %s" % (k, v[0]) for k, v in sorted(self.tools.items()))
         m = self.mcp_tools()
@@ -1303,7 +1303,7 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             log.write("! stopped\n")
             break
         # usage mark for the app (estimated tokens: ~4 chars each)
-        if kryptx_native or os.environ.get("KRYPTX_USAGE"):
+        if codeo_native or os.environ.get("CODEO_USAGE"):
             tin = sum(len(_text_of(m.get("content", ""))) for m in msgs) // 4
             log.write("\x05%d %d\x03\n" % (tin, (len(reply) + len(reasoning)) // 4))
         if cfg.thinking and reasoning.strip():
@@ -1411,9 +1411,9 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
 
 # --------------------------------------------------------------- CLI
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="kryptx-ai", description="Kryptx AI Engine")  # prog: embedded Python has no sys.argv[0]
+    ap = argparse.ArgumentParser(prog="codeo-ai", description="Codeo AI Engine")  # prog: embedded Python has no sys.argv[0]
     ap.add_argument("prompt", nargs="*")
-    ap.add_argument("-p", "--provider", default=os.environ.get("KRYPTX_PROVIDER", "nvidia"), choices=sorted(PRESETS))
+    ap.add_argument("-p", "--provider", default=os.environ.get("CODEO_PROVIDER", "nvidia"), choices=sorted(PRESETS))
     ap.add_argument("-m", "--model", default="")
     ap.add_argument("-e", "--endpoint", default="")
     ap.add_argument("-k", "--key", default="")
@@ -1423,7 +1423,7 @@ def main(argv=None):
     ap.add_argument("--talk", action="store_true", help="one streamed reply without tools (app chat mode); history in --session")
     ap.add_argument("--role", default="", choices=["", "code"], help="agent role: code = general coding agent")
     ap.add_argument("--agent", action="store_true")
-    ap.add_argument("--sandbox", default=os.environ.get("KRYPTX_SANDBOX", "kryptx_sandbox"))
+    ap.add_argument("--sandbox", default=os.environ.get("CODEO_SANDBOX", "codeo_sandbox"))
     ap.add_argument("--allow-install", action="store_true")
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--timeout", type=int, default=120)
@@ -1438,7 +1438,7 @@ def main(argv=None):
     ap.add_argument("--skills", default="", help="JSON file with the enabled skills")
     ap.add_argument("--plan", default="", help="plan mode: folder for the approve/reject flag files")
     ap.add_argument("--audit", default="", help="append a JSON line per tool call to this file")
-    ap.add_argument("--fallback-dir", default="", help="workspace to use when --sandbox is not writable (Kryptx_out/work)")
+    ap.add_argument("--fallback-dir", default="", help="workspace to use when --sandbox is not writable (Codeo_out/work)")
     ap.add_argument("--ask", default="", help="terminal chat: ask the user before running commands, writing files or installing (folder for request/answer files)")
     ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
     ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
@@ -1448,7 +1448,7 @@ def main(argv=None):
     cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
     cfg.fallback, cfg.thinking, cfg.yolo = a.fallback, a.thinking, a.yolo
     if not cfg.api_key and a.provider not in ("custom", "ollama", "lmstudio", "llamacpp"):
-        sys.exit("No API key: pass -k, set %s, or save it in Kryptx → AI tab." % PRESETS[a.provider][2])
+        sys.exit("No API key: pass -k, set %s, or save it in Codeo → AI tab." % PRESETS[a.provider][2])
     prompt = " ".join(a.prompt)
     ctx = file_context(a.file) if a.file else ""
     if a.role == "code":
@@ -1462,10 +1462,10 @@ def main(argv=None):
             if not prompt:
                 sys.exit("agent needs a task")
             sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
-            ext = Ext(os.path.abspath(a.home), sb.root, a.trust, (lambda args: kryptx_native.kryptx(args)[:12000]) if subprocess is None else sb._kx) if a.home else None
+            ext = Ext(os.path.abspath(a.home), sb.root, a.trust, (lambda args: codeo_native.codeo(args)[:12000]) if subprocess is None else sb._kx) if a.home else None
             run_agent(cfg, prompt, sb, a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, ext=ext, ask_dir=a.ask or None)
         elif a.chat:
-            print("Kryptx AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
+            print("Codeo AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
             if ctx:
                 cfg.history.append({"role": "user", "content": "Context:\n" + ctx})
                 cfg.history.append({"role": "assistant", "content": "Context received."})

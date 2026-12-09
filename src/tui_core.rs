@@ -1,7 +1,7 @@
 //! Pure logic of the terminal chat (no I/O, std only, unit-tested): list helpers for the settings screen,
 //! single-line editor with history, and ANSI styling of the agent's output lines.
 
-/// Welcome scene: `*` stars, `░` clouds, `█`/`▄`/`▀` the Kryptx logo block. Plain text, 60 columns wide;
+/// Welcome scene: `*` stars, `░` clouds, `█`/`▄`/`▀` the Codeo logo block. Plain text, 60 columns wide;
 /// the chat colours it per character.
 pub fn welcome_art() -> Vec<&'static str> {
     vec![

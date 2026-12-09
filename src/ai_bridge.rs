@@ -99,7 +99,7 @@ fn engine_args(cfg: &Config, prompt: &str, files: &[PathBuf], session: &Path, pr
     a.extend(["--notes".into(), notes_path(session).display().to_string(), "--audit".into(), config::audit_path().display().to_string()]);
     a.extend(["--skills".into(), skills_file(cfg, proj).display().to_string()]);
     if let (Some(p), false) = (proj, config::is_apk()) {
-        // terminal chat: KRYPTX.md memory, hooks, plugin tools, MCP servers
+        // terminal chat: CODEO.md memory, hooks, plugin tools, MCP servers
         a.extend(["--home".into(), config::data_dir().display().to_string()]);
         if crate::ext::is_trusted(&config::data_dir(), p) {
             a.push("--trust".into());
@@ -170,9 +170,9 @@ where
         let script = config::data_dir().join("ai_engine.py");
         std::fs::write(&script, ENGINE).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(py);
-        cmd.arg("-u").arg(&script).args(&args).env("KRYPTX_SANDBOX", proj.map(|d| d.to_path_buf()).unwrap_or_else(config::sandbox_dir)).env("KRYPTX_USAGE", "1").stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.arg("-u").arg(&script).args(&args).env("CODEO_SANDBOX", proj.map(|d| d.to_path_buf()).unwrap_or_else(config::sandbox_dir)).env("CODEO_USAGE", "1").stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Ok(exe) = std::env::current_exe() {
-            cmd.env("KRYPTX_BIN", exe);
+            cmd.env("CODEO_BIN", exe);
         }
         crate::python_rt::CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
         let child = Arc::new(std::sync::Mutex::new(cmd.spawn().map_err(|e| e.to_string())?));

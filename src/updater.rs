@@ -1,11 +1,11 @@
 //! In-app updater helpers (pure, unit-tested): file names, digest parsing, stale-APK detection.
 //! Download lives in `net`.
 
-/// Local file name for a release tag, e.g. `v1.8.1` -> `Kryptx-v1.8.1.apk`.
+/// Local file name for a release tag, e.g. `v1.8.1` -> `Codeo-v1.8.1.apk`.
 pub fn apk_name(tag: &str) -> String {
     let t: String = tag.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')).collect();
     let t = if t.starts_with('v') { t } else { format!("v{t}") };
-    format!("Kryptx-{t}.apk")
+    format!("Codeo-{t}.apk")
 }
 
 /// GitHub asset digest `sha256:abcd...` -> lowercase hex.
@@ -18,9 +18,9 @@ fn ver(s: &str) -> Vec<u32> {
     s.trim_start_matches(['v', 'V']).split(['.', '-']).map_while(|p| p.parse::<u32>().ok()).collect()
 }
 
-/// True when `file` is a Kryptx update APK for `current` or an older version (safe to delete).
+/// True when `file` is a Codeo update APK for `current` or an older version (safe to delete).
 pub fn is_stale(file: &str, current: &str) -> bool {
-    let Some(rest) = file.strip_prefix("Kryptx-").and_then(|r| r.strip_suffix(".apk")) else { return false };
+    let Some(rest) = file.strip_prefix("Codeo-").and_then(|r| r.strip_suffix(".apk")) else { return false };
     let (a, b) = (ver(rest), ver(current));
     !a.is_empty() && a <= b
 }
@@ -50,9 +50,9 @@ mod t {
     use super::*;
     #[test]
     fn names() {
-        assert_eq!(apk_name("v1.8.1"), "Kryptx-v1.8.1.apk");
-        assert_eq!(apk_name("1.8.1"), "Kryptx-v1.8.1.apk");
-        assert_eq!(apk_name("v1/../x"), "Kryptx-v1..x.apk");
+        assert_eq!(apk_name("v1.8.1"), "Codeo-v1.8.1.apk");
+        assert_eq!(apk_name("1.8.1"), "Codeo-v1.8.1.apk");
+        assert_eq!(apk_name("v1/../x"), "Codeo-v1..x.apk");
     }
     #[test]
     fn digest() {
@@ -63,11 +63,11 @@ mod t {
     }
     #[test]
     fn stale() {
-        assert!(is_stale("Kryptx-v1.8.0.apk", "1.8.0"));
-        assert!(is_stale("Kryptx-v1.7.9.apk", "1.8.0"));
-        assert!(!is_stale("Kryptx-v1.9.0.apk", "1.8.0"));
+        assert!(is_stale("Codeo-v1.8.0.apk", "1.8.0"));
+        assert!(is_stale("Codeo-v1.7.9.apk", "1.8.0"));
+        assert!(!is_stale("Codeo-v1.9.0.apk", "1.8.0"));
         assert!(!is_stale("other.apk", "1.8.0"));
-        assert!(!is_stale("Kryptx-v1.10.0.apk", "1.9.0"));
+        assert!(!is_stale("Codeo-v1.10.0.apk", "1.9.0"));
     }
     #[test]
     fn apk_check() {
