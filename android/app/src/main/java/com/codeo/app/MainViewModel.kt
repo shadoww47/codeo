@@ -637,7 +637,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (settings.driveAuto && settings.driveConnected && settings.drivePass.isNotEmpty() && !settings.privacy && !incognito) {
                     viewModelScope.launch(Dispatchers.IO) { DriveSync.backup(getApplication(), settings) }
                 }
-                if (settings.notify && !foreground) Notifier.done(getApplication<Application>(), title.ifBlank { "Codeo" }, err ?: answer.ifBlank { "Your task is done." }, err == null)
+                if (settings.notify && !foreground) Notifier.done(getApplication<Application>(), title.ifBlank { "Codeo" }, err ?: answer.ifBlank { "Your task is done." }, err == null, paused = err == null && answer.contains("step limit reached"))
             }
         }
     }

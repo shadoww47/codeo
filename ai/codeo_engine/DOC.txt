@@ -1,0 +1,12 @@
+Codeo AI Engine v1.0 - zero-dependency (standard library only).
+
+Usage
+  ai_engine.py "prompt"                       one-shot answer
+  ai_engine.py --stream "prompt"              live SSE streaming
+  ai_engine.py --chat                         interactive chat
+  ai_engine.py -f script.lua "explain this"   attach file context (.lua/.smali/report.json ...)
+  ai_engine.py --agent -f x.lua "decrypt it"  agent: tools + scripts in the sandbox folder (Codeo default)
+
+Agent safety: every file operation is confined to the sandbox directory
+(CODEO_SANDBOX, default ./codeo_sandbox); scripts run with a timeout and
+capped output; package installs need --allow-install.

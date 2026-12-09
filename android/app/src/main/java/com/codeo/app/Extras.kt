@@ -240,7 +240,7 @@ object Notifier {
     private const val CH = "codeo_answers"
 
     /** A quiet, Claude-style notification: the chat title on top, the start of the answer below, tap to return. */
-    fun done(ctx: Context, title: String, text: String, ok: Boolean = true) {
+    fun done(ctx: Context, title: String, text: String, ok: Boolean = true, paused: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
@@ -251,18 +251,24 @@ object Notifier {
             Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val body = text.replace(Regex("[`*#>_]"), "").replace(Regex("\\s+"), " ").trim()
+        val body = if (paused) "Paused at the step limit. Tap Continue to carry on where it stopped." else text.replace(Regex("[`*#>_]"), "").replace(Regex("\\s+"), " ").trim()
+        val cont = PendingIntent.getActivity(
+            ctx, 1,
+            Intent(ctx, MainActivity::class.java).setAction("com.codeo.app.CONTINUE").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val b = androidx.core.app.NotificationCompat.Builder(ctx, CH)
             .setSmallIcon(R.drawable.ic_stat_codeo)
             .setColor(Accents.color.toArgb())
-            .setContentTitle(title.ifBlank { "Codeo" }.take(60))
-            .setContentText(if (ok) body.take(120) else "Stopped: " + body.take(110))
+            .setContentTitle(if (paused) "Codeo needs you" else title.ifBlank { "Codeo" }.take(60))
+            .setContentText(if (ok || paused) body.take(120) else "Stopped: " + body.take(110))
             .setSubText("Codeo")
             .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body.take(700)))
             .setCategory(androidx.core.app.NotificationCompat.CATEGORY_MESSAGE)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
             .setContentIntent(open)
+        if (paused) b.addAction(0, "Continue", cont)
         nm.notify(7, b.build())
     }
 }

@@ -290,6 +290,7 @@ fun CodeoApp(vm: MainViewModel) {
             "com.codeo.app.NEW_CHAT" -> { vm.newChat(); go(Screen.CHAT) }
             "com.codeo.app.OPEN_CODE" -> go(Screen.CODE)
             "com.codeo.app.COMPARE" -> go(Screen.COMPARE)
+            "com.codeo.app.CONTINUE" -> if (!vm.running) vm.send("Continue where you left off.")
             "com.codeo.app.VOICE" -> { vm.newChat(); go(Screen.CHAT); vm.wantVoice = true }
         }
         vm.shortcut = null
@@ -833,6 +834,7 @@ fun AnswerActions(vm: MainViewModel) {
         }
         act(Ic.REFRESH) { vm.retry() }
         act(Ic.EDIT) { vm.editLast() }
+        if (answer.contains("step limit reached")) Pill("Continue", icon = Ic.PLAY) { vm.send("Continue where you left off.") }
         if (hasAnswer) { Spacer(Modifier.weight(1f)); Bloom(14.sp) }
     }
 }

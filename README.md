@@ -62,7 +62,7 @@ Codeo works with any OpenAI-compatible endpoint: NVIDIA NIM, Groq, OpenRouter, O
 - Home-screen widget, Quick Settings tile and launcher shortcuts (New chat, Voice, Code).
 
 ### Code mode
-A coding agent that reads, writes and runs code in a project folder, with step-by-step output, plans, diffs and permission prompts. It uses the Python agent in `ai/ai_engine.py` and, on Android, Termux.
+A coding agent that reads, writes and runs code in a project folder, with step-by-step output, plans, diffs and permission prompts. It uses the Python agent and, on Android, Termux. The agent source is a set of modules in `ai/codeo_engine/`; run `python3 tools/bundle_engine.py` to rebuild the single file `ai/ai_engine.py` that ships in the app (CI checks it is up to date). Tools: read (line ranges), write, exact-text `edit_file`, search, find, project map, shell, Python, web, plans, notes and skills. It trims old context to save tokens, stops repeating failing steps, and checks its work before finishing.
 
 ### Security and analysis tools (Rust)
 `inspect`, `strings`, `hex`, `search`, `secrets`, `elf`, `html`, `bundle`, `chat`, `mcp`, `ext`, `ai`. All analysis is static; Codeo never executes the files it inspects.
