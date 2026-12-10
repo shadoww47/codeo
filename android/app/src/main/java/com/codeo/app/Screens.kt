@@ -14,6 +14,7 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -98,7 +99,7 @@ fun CodeBlock(code: String, lang: String) {
     var live by remember { mutableStateOf(false) }
     val isHtml = lang.lowercase() in listOf("html", "htm", "svg") || code.trimStart().startsWith("<!doctype html", ignoreCase = true)
     if (live) HtmlPreview(code) { live = false }
-    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(9.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Column {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(lang.ifEmpty { "code" }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -109,7 +110,7 @@ fun CodeBlock(code: String, lang: String) {
                 }) { Text(if (copied) "Copied" else "Copy", fontSize = 12.sp) }
             }
             SelectionContainer {
-                Text(text, fontFamily = MonoFont, fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp))
+                Text(text, fontFamily = MonoFont, fontSize = 12.5.sp, lineHeight = 19.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(12.dp))
             }
         }
     }
@@ -118,7 +119,7 @@ fun CodeBlock(code: String, lang: String) {
 @Composable
 fun SheetDialog(onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.background, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.background, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
             Column(Modifier.padding(18.dp)) { content() }
         }
     }
@@ -126,7 +127,7 @@ fun SheetDialog(onDismiss: () -> Unit, content: @Composable androidx.compose.fou
 
 @Composable
 private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = modifier.fillMaxWidth().padding(vertical = 5.dp)) {
         Column(Modifier.padding(16.dp)) { content() }
     }
 }
@@ -137,7 +138,7 @@ fun Pill(label: String, modifier: Modifier = Modifier, on: Boolean = false, icon
     val bg by androidx.compose.animation.animateColorAsState(if (on) Accent else MaterialTheme.colorScheme.surfaceVariant, androidx.compose.animation.core.tween(200), label = "pill")
     val fg = if (on) Color.White else MaterialTheme.colorScheme.onSurface
     Row(
-        modifier.clip(RoundedCornerShape(50)).background(bg).clickable { Feel.tap(view); onClick() }.padding(horizontal = 13.dp, vertical = 8.dp),
+        modifier.clip(RoundedCornerShape(50)).background(bg).then(if (on) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))).clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != Ic.NONE) { Icon(icon, fg, 15.dp); Spacer(Modifier.width(6.dp)) }

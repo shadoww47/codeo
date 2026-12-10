@@ -7,7 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "codeo", version = "2.1.0", about = "Codeo - AI coding assistant for the terminal")]
+#[command(name = "codeo", version = env!("CARGO_PKG_VERSION"), about = "Codeo - AI coding assistant for the terminal")]
 pub struct Cli {
     /// write output files here instead of the default output folder
     #[arg(long, global = true)]
@@ -89,6 +89,8 @@ pub enum Cmd {
         #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
         a: Vec<String>,
     },
+    /// Fast engine tools (search, find, diff, command checks...). Reads a JSON request on stdin, prints a JSON answer.
+    Core { op: String },
     /// Ask the AI agent one question and print the answer (no interactive terminal needed)
     Ai {
         prompt: Vec<String>,
@@ -111,6 +113,12 @@ fn write_out(file: &Path, suffix: &str, data: &[u8]) -> Result<PathBuf, String> 
 pub fn run(cli: Cli) -> Result<String, String> {
     config::set_out_override(cli.out.clone());
     match cli.cmd {
+        Cmd::Core { op } => {
+            use std::io::Read;
+            let mut input = String::new();
+            std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
+            Ok(crate::engine_core::dispatch(&op, &input))
+        }
         Cmd::Inspect { file } => {
             let data = util::read_file(&file)?;
             let kind = binfo::sniff(&data);

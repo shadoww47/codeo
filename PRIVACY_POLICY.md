@@ -2,7 +2,7 @@
 
 Last updated: December 2026
 
-Codeo (formerly Kryptx) is built so that your data stays with you. There are no analytics and no telemetry. Accounts are optional: Codeo works fully without one.
+Codeo (formerly Kryptx) is built so that your data stays with you. There are no analytics and no telemetry. There are no accounts and no sign-in.
 
 ## What stays on your device
 - Chats, memory, custom instructions, projects and settings are stored in the app's private storage. Chats and memory are encrypted.
@@ -22,7 +22,6 @@ Only what you choose to send, and only to these places:
 | Dictation or voice mode | Audio | Android's speech recognition service, under Google's or your device maker's policy |
 | Read aloud | Text | Android's on-device or system text-to-speech engine |
 | Update check | A request for the latest release | GitHub |
-| You sign in (optional) | Your sign-in details and device information | Clerk (clerk.com), and the provider you pick: Discord, GitHub or Google |
 | Google Drive backup is on (optional) | An encrypted copy of your chats and settings; the passphrase never leaves your phone | Your own Google Drive, in a hidden app folder |
 
 Each of those services has its own privacy policy, which applies to the data they receive. Codeo does not run any server of its own.

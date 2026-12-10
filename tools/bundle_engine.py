@@ -15,7 +15,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "ai", "codeo_engine")
 OUT = os.path.join(ROOT, "ai", "ai_engine.py")
-ORDER = ["core", "web", "prompts", "talk", "sandbox", "session", "ext", "agent", "cli"]
+ORDER = ["core", "web", "prompts", "talk", "gitops", "sandbox", "session", "ext", "agent", "cli"]
 
 
 def read(name):

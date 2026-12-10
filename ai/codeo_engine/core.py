@@ -35,6 +35,36 @@ def _native(req, stream):
     return r["lines"]
 
 
+_CORE_STATE = {"ok": None, "exe": None}
+
+
+def core_call(op, payload, timeout=20):
+    """Ask the Rust helper (`codeo core <op>`, JSON in and out). Returns None when the helper is missing,
+    too old or fails, so every caller keeps a working Python path."""
+    st = _CORE_STATE
+    if subprocess is None or st["ok"] is False or os.environ.get("CODEO_NO_CORE"):
+        return None
+    try:
+        if st["exe"] is None:
+            exe = os.environ.get("CODEO_BIN", "codeo")
+            if not os.path.isabs(exe):
+                exe = shutil.which(exe) or ""
+            st["exe"] = exe if exe and os.path.exists(exe) else ""
+        if not st["exe"]:
+            st["ok"] = False
+            return None
+        p = subprocess.run([st["exe"], "core", op], input=json.dumps(payload).encode("utf-8"), capture_output=True, timeout=timeout)
+        if p.returncode != 0:
+            if st["ok"] is None:
+                st["ok"] = False  # an older binary without the core command
+            return None
+        r = json.loads(p.stdout.decode("utf-8", "replace"))
+        st["ok"] = True
+        return r if isinstance(r, dict) else None
+    except Exception:
+        return None
+
+
 def _cancelled():
     """True when the app's Stop button was pressed (embedded interpreter only)."""
     cf = os.environ.get("CODEO_CANCEL_FILE")  # set when the engine runs inside Termux: the app drops this file

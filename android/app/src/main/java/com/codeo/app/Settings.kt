@@ -101,6 +101,15 @@ class Settings(context: Context) {
     var welcomed: Boolean
         get() = p.getBoolean("welcomed", false)
         set(v) = p.edit().putBoolean("welcomed", v).apply()
+    var dictLang: String
+        get() = p.getString("dictLang", "") ?: ""
+        set(v) = p.edit().putString("dictLang", v).apply()
+    var voiceLang: String
+        get() = p.getString("voiceLang", "") ?: ""
+        set(v) = p.edit().putString("voiceLang", v).apply()
+    var voiceSetupDone: Boolean
+        get() = p.getBoolean("voiceSetupDone", false)
+        set(v) = p.edit().putBoolean("voiceSetupDone", v).apply()
     var maxSteps: Int
         get() = p.getInt("maxSteps", 20)
         set(v) = p.edit().putInt("maxSteps", v.coerceIn(4, 60)).apply()
@@ -143,7 +152,7 @@ class Settings(context: Context) {
         get() = p.getString("customInstructions", "") ?: ""
         set(v) = p.edit().putString("customInstructions", v).apply()
     var serifAnswers: Boolean
-        get() = p.getBoolean("serifAnswers", false)
+        get() = p.getBoolean("serifAnswers", true)
         set(v) = p.edit().putBoolean("serifAnswers", v).apply()
     var style: String
         get() = p.getString("style", "Normal") ?: "Normal"
@@ -157,15 +166,6 @@ class Settings(context: Context) {
     var lastSeenCode: Long
         get() = p.getLong("lastSeenCode", 0L)
         set(v) = p.edit().putLong("lastSeenCode", v).apply()
-    var clerkKey: String
-        get() = p.getString("clerkKey", "") ?: ""
-        set(v) = p.edit().putString("clerkKey", v.trim()).apply()
-    var loginSkipped: Boolean
-        get() = p.getBoolean("loginSkipped", false)
-        set(v) = p.edit().putBoolean("loginSkipped", v).apply()
-    var welcomeShown: Boolean
-        get() = p.getBoolean("welcomeShown", false)
-        set(v) = p.edit().putBoolean("welcomeShown", v).apply()
     var driveAuto: Boolean
         get() = p.getBoolean("driveAuto", false)
         set(v) = p.edit().putBoolean("driveAuto", v).apply()
@@ -204,9 +204,14 @@ class Settings(context: Context) {
     var research: Boolean
         get() = p.getBoolean("research", false)
         set(v) = p.edit().putBoolean("research", v).apply()
+    /** Stored encrypted with the Android Keystore (an older plain value is encrypted when first read). */
     var githubToken: String
-        get() = p.getString("githubToken", "") ?: ""
-        set(v) = p.edit().putString("githubToken", v.trim()).apply()
+        get() {
+            val raw = p.getString("githubToken", "") ?: ""
+            if (raw.isNotEmpty() && !Crypto.isEncrypted(raw)) p.edit().putString("githubToken", Crypto.enc(raw)).apply()
+            return Crypto.dec(raw).trim()
+        }
+        set(v) = p.edit().putString("githubToken", v.trim().let { if (it.isEmpty()) "" else Crypto.enc(it) }).apply()
     var pinnedChats: Set<String>
         get() = list("pinC")
         set(v) = putList("pinC", v)

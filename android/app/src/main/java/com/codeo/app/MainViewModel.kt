@@ -58,6 +58,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Set by the widget, the quick tile or a shortcut intent. */
     var shortcut by mutableStateOf<String?>(null)
     var wantVoice by mutableStateOf(false)
+    var showVoiceSetup by mutableStateOf(false)
 
     /** Ids of file edits that were undone. */
     val undone = mutableStateListOf<String>()

@@ -48,6 +48,36 @@ def _native(req, stream):
     return r["lines"]
 
 
+_CORE_STATE = {"ok": None, "exe": None}
+
+
+def core_call(op, payload, timeout=20):
+    """Ask the Rust helper (`codeo core <op>`, JSON in and out). Returns None when the helper is missing,
+    too old or fails, so every caller keeps a working Python path."""
+    st = _CORE_STATE
+    if subprocess is None or st["ok"] is False or os.environ.get("CODEO_NO_CORE"):
+        return None
+    try:
+        if st["exe"] is None:
+            exe = os.environ.get("CODEO_BIN", "codeo")
+            if not os.path.isabs(exe):
+                exe = shutil.which(exe) or ""
+            st["exe"] = exe if exe and os.path.exists(exe) else ""
+        if not st["exe"]:
+            st["ok"] = False
+            return None
+        p = subprocess.run([st["exe"], "core", op], input=json.dumps(payload).encode("utf-8"), capture_output=True, timeout=timeout)
+        if p.returncode != 0:
+            if st["ok"] is None:
+                st["ok"] = False  # an older binary without the core command
+            return None
+        r = json.loads(p.stdout.decode("utf-8", "replace"))
+        st["ok"] = True
+        return r if isinstance(r, dict) else None
+    except Exception:
+        return None
+
+
 def _cancelled():
     """True when the app's Stop button was pressed (embedded interpreter only)."""
     cf = os.environ.get("CODEO_CANCEL_FILE")  # set when the engine runs inside Termux: the app drops this file
@@ -426,6 +456,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"plan","steps":["read the code","fix the bug","run the tests"],"done":[1]}   for any task with 3 or more steps, send a plan FIRST (max 8 short steps); send it again with "done" step numbers as you finish steps
 {"action":"run_python","name":"x.py"}                    run a Python script you wrote (inside the sandbox)
 {"action":"sh","cmd":"cargo test; ls -la","secs":60}   run a shell command inside the project folder (build, test, git, compilers). Tools you download into bin/ are on PATH
+{"action":"git","args":["status","-sb"]}                 git: clone <url> [dir], status, diff, add, commit -m "..", branch, checkout/switch, pull, push, log. No force pushes or hard resets. Private GitHub repos work when the user has added a token
+{"action":"pr","title":"...","body":"...","base":"main"}   open a GitHub pull request for the current pushed branch (push it first). Make a branch, commit, push, then open the PR
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL
 {"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/)
 {"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
@@ -436,7 +468,7 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"note","text":"one fact worth remembering"}      save a finding (decision, TODO) to the user's notes for this chat
 {"action":"final","answer":"short summary for the user, name any files you changed"}
 Format the final answer in Markdown (short headings, bullets, fenced code blocks).
-Rules: start with project_map in an unfamiliar project, read before you edit, use edit_file for small changes (write_file only for new files or full rewrites), run the tests or the program to check your work, install missing tools instead of giving up, after 2 failures of the same kind change the approach instead of repeating it,
+Rules: start with project_map in an unfamiliar project, read before you edit, use edit_file for small changes (write_file only for new files or full rewrites), run the tests or the program to check your work, install missing tools instead of giving up, for git work: create a branch, commit small, push, then open a pull request - never push to main unless asked; after 2 failures of the same kind change the approach instead of repeating it,
 write big outputs to files and never print huge data. Always finish with a final answer."""
 
 
@@ -468,6 +500,111 @@ def run_talk(cfg, prompt, files, session):
                 json.dump(cfg.history[-60:], f)
         except OSError:
             pass
+
+
+# ==================== gitops
+GIT_OK = ("clone", "init", "status", "diff", "log", "show", "add", "commit", "branch", "checkout", "switch", "pull", "push", "fetch",
+          "remote", "stash", "merge", "restore", "tag", "rev-parse", "config", "mv", "rm")
+GIT_READONLY = ("status", "diff", "log", "show", "rev-parse")
+GIT_BAD_FLAGS = ("--force", "-f", "--force-with-lease", "--mirror", "--no-verify", "--delete", "-D", "--hard")
+NO_TOKEN = "no GitHub token is set. Ask the user to add one in Codeo (Settings > Connectors > GitHub); it stays encrypted on the phone."
+
+
+def git_is_readonly(a):
+    args = a.get("args") or []
+    return bool(args) and str(args[0]) in GIT_READONLY
+
+
+def _askpass():
+    """A tiny helper script that hands git the token from the environment, and only for github.com."""
+    p = os.path.join(tempfile.gettempdir(), "codeo_askpass.sh")
+    body = "#!/bin/sh\ncase \"$1\" in\n  *github.com*) case \"$1\" in Username*) echo x-access-token;; *) echo \"$CODEO_GIT_TOKEN\";; esac;;\n  *) exit 1;;\nesac\n"
+    try:
+        cur = open(p).read() if os.path.exists(p) else ""
+        if cur != body:
+            with open(p, "w") as f:
+                f.write(body)
+        os.chmod(p, stat.S_IRWXU)
+    except OSError:
+        pass
+    return p
+
+
+def redact(text, token):
+    if token:
+        text = text.replace(token, "***")
+    return re.sub(r"(https://)[^/@\s]+@", r"\1***@", text)
+
+
+def run_git(cwd, args, token="", timeout=120):
+    if subprocess is None:
+        return "error: git is not available in this environment"
+    args = [str(x) for x in args]
+    if not args or args[0] not in GIT_OK:
+        return "error: git %s is not allowed here. Allowed: %s" % (args[0] if args else "", ", ".join(GIT_OK))
+    for x in args[1:]:
+        if x in GIT_BAD_FLAGS or (x.startswith("+") and ":" in x):
+            return "denied: %s is blocked (no force pushes, hard resets or deleting branches). Ask the user to do it themselves." % x
+    if args[0] == "config" and not (len(args) > 1 and args[1] in ("--get", "user.name", "user.email", "--list", "-l")):
+        return "denied: git config is limited to reading and user.name / user.email"
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_EDITOR"] = "true"
+    if token:
+        env["CODEO_GIT_TOKEN"] = token
+        env["GIT_ASKPASS"] = _askpass()
+    pre = ["git", "-c", "credential.helper="]
+    if args[0] == "commit":
+        pre += ["-c", "user.name=" + (os.environ.get("CODEO_GIT_NAME") or "Codeo"), "-c", "user.email=" + (os.environ.get("CODEO_GIT_EMAIL") or "codeo@users.noreply.github.com")]
+    try:
+        p = subprocess.run(pre + args, cwd=cwd, env=env, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "error: git %s timed out after %ds" % (args[0], timeout)
+    except FileNotFoundError:
+        return "error: git is not installed (in Termux: pkg install git)"
+    out = (p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")).strip()
+    out = redact(out, token)
+    if p.returncode != 0:
+        hint = ""
+        if "Authentication failed" in out or "could not read Username" in out or "403" in out:
+            hint = "\n(hint: the GitHub token is missing, expired, or lacks access to this repository. Contents read/write is needed to push.)" if token else "\n(hint: " + NO_TOKEN + ")"
+        return ("error (exit %d): " % p.returncode) + out[:3000] + hint
+    return (out[:6000] or "(done)")
+
+
+def repo_slug(cwd, token=""):
+    url = run_git(cwd, ["remote", "get-url", "origin"], token)
+    m = re.search(r"github\.com[:/]+([^/\s]+)/([^/\s]+?)(?:\.git)?\s*$", url)
+    return "%s/%s" % (m.group(1), m.group(2)) if m else ""
+
+
+def open_pr(cwd, a, token):
+    if not token:
+        return "error: " + NO_TOKEN
+    repo = str(a.get("repo") or "") or repo_slug(cwd, token)
+    if not repo:
+        return "error: could not tell which GitHub repository this is. Pass \"repo\":\"owner/name\"."
+    head = str(a.get("head") or "") or run_git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"], token).strip()
+    base = str(a.get("base") or "main")
+    title = str(a.get("title") or "").strip()
+    if not title or head.startswith("error"):
+        return "error: a pull request needs a title and a pushed branch (push first)"
+    body = json.dumps({"title": title, "body": str(a.get("body") or ""), "head": head, "base": base, "draft": bool(a.get("draft"))}).encode("utf-8")
+    req = urllib.request.Request("https://api.github.com/repos/%s/pulls" % repo, data=body, method="POST", headers={
+        "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "User-Agent": "codeo", "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+        return "opened pull request #%s: %s" % (d.get("number"), d.get("html_url"))
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8", "replace"))
+            detail = "; ".join(str(x.get("message") or x.get("code")) for x in msg.get("errors", [])) or msg.get("message", "")
+        except Exception:
+            detail = ""
+        return redact("error: GitHub answered %d %s" % (e.code, detail), token)
+    except Exception as e:
+        return redact("error: %s" % e, token)
 
 
 # ==================== sandbox
@@ -714,7 +851,11 @@ class Sandbox:
             if old == new:
                 self.last_diff = None
                 return
-            d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+            fast = core_call("diff", {"old": old, "new": new, "name": name, "context": 2})
+            if fast and fast.get("ok") and isinstance(fast.get("out"), str):
+                d = fast["out"].splitlines()[2:]
+            else:
+                d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
             adds = sum(1 for x in d if x.startswith("+"))
             dels = sum(1 for x in d if x.startswith("-"))
             lines = d[:80]
@@ -739,6 +880,9 @@ class Sandbox:
             self._diff(a["name"], old, new)
             return "wrote %s (%d chars)" % (a["name"], len(new))
         if k == "read_file":
+            fast = core_call("read_file", {"path": self.path(a["name"]), "name": a["name"], "start": int(a.get("start") or 0), "end": int(a.get("end") or 0)})
+            if fast and fast.get("ok"):
+                return fast["out"]
             with open(self.path(a["name"]), "rb") as f:
                 raw = f.read(2000000)
             text = raw.decode("utf-8", "replace")
@@ -756,6 +900,16 @@ class Sandbox:
             with open(target, "r", encoding="utf-8") as f0:
                 old_text = f0.read()
             find, repl = str(a.get("old", "")), str(a.get("new", ""))
+            fast = core_call("edit_text", {"text": old_text, "old": find, "new": repl, "all": bool(a.get("all")), "name": a["name"]})
+            if fast and fast.get("ok") and isinstance(fast.get("text"), str):
+                self._backup(a["name"], target, old_text)
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write(fast["text"])
+                self._diff(a["name"], old_text, fast["text"])
+                n = int(fast.get("count", 1))
+                return "edited %s (%d replacement%s)" % (a["name"], n, "s" if n != 1 else "")
+            if fast and fast.get("ok") is False and str(fast.get("error", "")).startswith("error:"):
+                return fast["error"]
             if not find:
                 return "error: edit_file needs a non-empty old text (copy it exactly from the file)"
             n = old_text.count(find)
@@ -772,6 +926,9 @@ class Sandbox:
         if k == "find":
             import fnmatch
             pat = str(a.get("pattern", "*"))
+            fast = core_call("find", {"root": self.root, "pattern": pat})
+            if fast and fast.get("ok"):
+                return fast["out"]
             hits = []
             for dp, dn, fn in os.walk(self.root):
                 dn[:] = [d for d in dn if d not in self._SKIP_DIRS]
@@ -784,6 +941,10 @@ class Sandbox:
             hits.sort()
             return "\n".join(hits[:200]) + ("\n... %d more" % (len(hits) - 200) if len(hits) > 200 else "") if hits else "no files match"
         if k == "search":
+            if str(a.get("path", ".")) in (".", ""):
+                fast = core_call("search", {"root": self.root, "pattern": str(a.get("pattern", "")), "glob": "" if str(a.get("glob", "*")) == "*" else str(a.get("glob")), "ignore_case": True, "max": 80})
+                if fast and fast.get("ok"):
+                    return fast["out"]
             try:
                 pat = re.compile(str(a.get("pattern", "")), re.I)
             except re.error as e:
@@ -815,6 +976,9 @@ class Sandbox:
                                 return "\n".join(out) + "\n... (stopped at 80 matches)"
             return "\n".join(out) if out else "no matches in %d files" % scanned
         if k == "project_map":
+            fast = core_call("project_map", {"root": self.root})
+            if fast and fast.get("ok"):
+                return fast["out"]
             counts, lines = {}, []
             for dp, dn, fn in os.walk(self.root):
                 dn[:] = sorted(d for d in dn if d not in self._SKIP_DIRS)
@@ -846,6 +1010,12 @@ class Sandbox:
             if len(txt) < 200 and "<" in page[:500]:
                 txt += "\n(hint: this page is mostly JavaScript, so its content is not available through fetch_url. Do not keep fetching its scripts; use another source or answer with what you have.)"
             return txt
+        if k in ("git", "pr"):
+            cwd = self.path(str(a.get("dir", "."))) if a.get("dir") else self.root
+            tok = os.environ.get("CODEO_GIT_TOKEN", "")
+            if k == "pr":
+                return open_pr(cwd, a, tok)
+            return run_git(cwd, a.get("args") or [], tok)
         if k == "sh":
             if not self.allow_shell:
                 return "denied: shell commands need YOLO mode (turn it on with /yolo)"
@@ -853,6 +1023,9 @@ class Sandbox:
             if not cmd:
                 return "error: empty cmd"
             secs = max(1, min(int(a.get("secs", 30)), 300))
+            fast = core_call("check_command", {"cmd": cmd})
+            if fast and fast.get("ok") and fast.get("blocked"):
+                return fast["out"]
             low = " %s " % re.sub(r"[\n;&|]", " ", cmd.lower())
             for bad in (" rm -rf /", " rm -fr /", " mkfs", " dd if=", " reboot ", " su ", " pm uninstall", " pm clear", "/data/data", " chmod -r 777 /", " chown -r ", ":(){", " > /dev/sd", " mv / ", " git push --force", " git push -f", " git reset --hard origin", " format "):
                 if bad in low:
@@ -1021,7 +1194,7 @@ def _load_skills(path):
         return []
 
 
-ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool")
+ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr")
 
 
 def _describe(act):
@@ -1035,6 +1208,10 @@ def _describe(act):
         return "%s (replace %d chars with %d)" % (act.get("name"), len(str(act.get("old", ""))), len(str(act.get("new", ""))))
     if k in ("run_python", "unzip", "export"):
         return str(act.get("name") or act.get("names") or "")
+    if k == "git":
+        return "git " + " ".join(str(x) for x in act.get("args", []))[:250]
+    if k == "pr":
+        return "open a pull request: %s" % str(act.get("title", ""))[:120]
     if k == "install":
         return "pip package " + str(act.get("package", ""))
     if k == "download":
@@ -1059,7 +1236,7 @@ def _always(ask_dir):
 def _ask(ask_dir, act):
     """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
     k = act.get("action")
-    if k not in ASK_TOOLS:
+    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)):
         return True
     if k in _always(ask_dir) and k != "setup":
         return True
@@ -1146,6 +1323,9 @@ def trim_context(msgs, budget=48000):
     total = sum(len(_text_of(m.get("content", ""))) for m in msgs)
     if total <= budget or len(msgs) <= KEEP_RECENT + 2:
         return msgs
+    fast = core_call("trim_context", {"messages": msgs, "budget": budget, "keep_recent": KEEP_RECENT, "old_result": OLD_RESULT_CHARS, "old_action": OLD_ACTION_CHARS})
+    if fast and fast.get("ok") and isinstance(fast.get("messages"), list) and len(fast["messages"]) == len(msgs):
+        return fast["messages"]
     out = []
     cut = len(msgs) - KEEP_RECENT
     for i, m in enumerate(msgs):
@@ -1555,6 +1735,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             sandbox.last_diff = None
         _print_result(log, result)
         msgs.append({"role": "user", "content": "Result:\n" + result})
+        if session:
+            _save_session(session, msgs)  # saved every step, so a crash or a killed app loses at most one step
     else:
         answer = "(stopped: step limit reached - ask me to continue)"
     try:

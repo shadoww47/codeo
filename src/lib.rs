@@ -8,6 +8,7 @@ pub mod bundle;
 pub mod chats;
 pub mod cli;
 pub mod config;
+pub mod engine_core;
 pub mod devsh;
 pub mod ext;
 pub mod diff;

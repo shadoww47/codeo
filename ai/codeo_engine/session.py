@@ -23,7 +23,8 @@ try:
 except ImportError:
     codeo_native = None
 # --- end header ---
-from codeo_engine.core import _cancelled
+from codeo_engine.core import _cancelled, core_call
+from codeo_engine.gitops import git_is_readonly
 
 
 def extract_json(text):
@@ -114,7 +115,7 @@ def _load_skills(path):
         return []
 
 
-ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool")
+ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr")
 
 
 def _describe(act):
@@ -128,6 +129,10 @@ def _describe(act):
         return "%s (replace %d chars with %d)" % (act.get("name"), len(str(act.get("old", ""))), len(str(act.get("new", ""))))
     if k in ("run_python", "unzip", "export"):
         return str(act.get("name") or act.get("names") or "")
+    if k == "git":
+        return "git " + " ".join(str(x) for x in act.get("args", []))[:250]
+    if k == "pr":
+        return "open a pull request: %s" % str(act.get("title", ""))[:120]
     if k == "install":
         return "pip package " + str(act.get("package", ""))
     if k == "download":
@@ -152,7 +157,7 @@ def _always(ask_dir):
 def _ask(ask_dir, act):
     """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
     k = act.get("action")
-    if k not in ASK_TOOLS:
+    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)):
         return True
     if k in _always(ask_dir) and k != "setup":
         return True
@@ -239,6 +244,9 @@ def trim_context(msgs, budget=48000):
     total = sum(len(_text_of(m.get("content", ""))) for m in msgs)
     if total <= budget or len(msgs) <= KEEP_RECENT + 2:
         return msgs
+    fast = core_call("trim_context", {"messages": msgs, "budget": budget, "keep_recent": KEEP_RECENT, "old_result": OLD_RESULT_CHARS, "old_action": OLD_ACTION_CHARS})
+    if fast and fast.get("ok") and isinstance(fast.get("messages"), list) and len(fast["messages"]) == len(msgs):
+        return fast["messages"]
     out = []
     cut = len(msgs) - KEEP_RECENT
     for i, m in enumerate(msgs):

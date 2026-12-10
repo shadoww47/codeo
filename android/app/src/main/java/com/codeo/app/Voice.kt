@@ -1,6 +1,12 @@
 package com.codeo.app
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +49,7 @@ fun VoiceMode(vm: MainViewModel, dictation: Dictation, close: () -> Unit) {
         if (phase == 0) {
             if (round > 0) kotlinx.coroutines.delay(350)
             heard = ""
+            dictation.language = vm.settings.voiceLang
             dictation.start(
                 onPartialText = { p -> heard = p },
                 onFinalText = { f ->
@@ -106,6 +113,67 @@ fun VoiceMode(vm: MainViewModel, dictation: Dictation, close: () -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) { Icon(Ic.CLOSE, MaterialTheme.colorScheme.background, 28.dp) }
             }
+        }
+    }
+}
+
+
+object VoiceLangs {
+    val all = listOf(
+        "" to "Auto (phone language)", "en-GB" to "English (United Kingdom)", "en-US" to "English (United States)", "en-IN" to "English (India)",
+        "hi-IN" to "Hindi", "es-ES" to "Spanish", "fr-FR" to "French", "de-DE" to "German", "pt-BR" to "Portuguese (Brazil)",
+        "ja-JP" to "Japanese", "ko-KR" to "Korean", "zh-CN" to "Chinese (Mandarin)", "ar-SA" to "Arabic", "ru-RU" to "Russian",
+    )
+    fun nameOf(tag: String) = all.firstOrNull { it.first == tag }?.second ?: tag
+}
+
+/** First-use sheet (also reachable from Settings): pick the languages for dictation and for voice mode. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun VoiceSetupSheet(vm: MainViewModel) {
+    var dict by remember { mutableStateOf(vm.settings.dictLang) }
+    var voice by remember { mutableStateOf(vm.settings.voiceLang) }
+    val close = { vm.showVoiceSetup = false }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = { close() }, containerColor = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Text("Talk to Codeo with your voice.", fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 32.sp, modifier = Modifier.padding(bottom = 18.dp))
+            listOf(Ic.GLOBE to "Choose a language to speak in", Ic.TIMER to "Speak as long as you need", Ic.BOLT to "Chat more quickly and naturally").forEach { (ic, t) ->
+                Row(Modifier.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(ic, MaterialTheme.colorScheme.onSurfaceVariant, 26.dp)
+                    Text(t, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            @Composable
+            fun Picker(label: String, value: String, set: (String) -> Unit) {
+                var open by remember { mutableStateOf(false) }
+                Box(Modifier.padding(bottom = 10.dp)) {
+                    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.fillMaxWidth().clickable { open = true }) {
+                        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(VoiceLangs.nameOf(value), fontSize = 17.sp)
+                            }
+                            Icon(Ic.CHEV_DOWN, MaterialTheme.colorScheme.onSurfaceVariant, 22.dp)
+                        }
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                        VoiceLangs.all.forEach { (tag, name) -> androidx.compose.material3.DropdownMenuItem(text = { Text(name) }, onClick = { set(tag); open = false }) }
+                    }
+                }
+            }
+            Picker("Dictation language", dict) { dict = it }
+            Picker("Voice mode language", voice) { voice = it }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground).clickable {
+                    vm.settings.dictLang = dict
+                    vm.settings.voiceLang = voice
+                    vm.settings.voiceSetupDone = true
+                    close()
+                }.padding(vertical = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("Continue", color = MaterialTheme.colorScheme.background, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }

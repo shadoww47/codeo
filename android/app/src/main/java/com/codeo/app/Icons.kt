@@ -24,7 +24,7 @@ import kotlin.math.sin
 /** Line icons drawn in code (no emoji, no font symbols), on a 24 x 24 grid. */
 enum class Ic {
     MENU, CLOSE, PLUS, SEND, STOP, MIC, VOICE, GHOST, CHAT, FOLDER, CODE, FILE, CUBES, STAR, STAR_OUTLINE, SEARCH,
-    CHEV_DOWN, CHEV_UP, CHEV_RIGHT, BACK, UP, CHECK, WARN, SHIELD, CONTRAST, PERSON, PHONE, TERMINAL, INFO, SPARK, GLOBE, DOT, CIRCLE, FONT, VIBRATE, FILTER, CAMERA, IMAGE, LOCK, ARCHIVE, PIN, COPY, REFRESH, SHARE, EDIT, PUZZLE, PLAY, LIKE, DISLIKE, NONE,
+    CHEV_DOWN, CHEV_UP, CHEV_RIGHT, BACK, UP, CHECK, WARN, SHIELD, CONTRAST, PERSON, PHONE, TERMINAL, INFO, SPARK, GLOBE, DOT, CIRCLE, FONT, VIBRATE, FILTER, CAMERA, IMAGE, LOCK, ARCHIVE, PIN, COPY, REFRESH, SHARE, EDIT, PUZZLE, PLAY, LIKE, DISLIKE, JAR, GEAR, LINK, BOLT, TIMER, DOTS, NONE,
 }
 
 @Composable
@@ -136,6 +136,19 @@ private fun DrawScope.draw(ic: Ic, s: Float, c: Color) {
         Ic.PLAY -> poly(8f, 5f, 19f, 12f, 8f, 19f, close = true)
         Ic.LIKE -> { rr(3.5f, 11f, 7.5f, 20f, 1.5f); poly(7.5f, 11f, 11.5f, 4f, 14f, 4f, 14f, 9f, 19.5f, 9f, 18.5f, 19.5f, 7.5f, 19.5f) }
         Ic.DISLIKE -> { rr(3.5f, 4f, 7.5f, 13f, 1.5f); poly(7.5f, 13f, 11.5f, 20f, 14f, 20f, 14f, 15f, 19.5f, 15f, 18.5f, 4.5f, 7.5f, 4.5f) }
+        Ic.JAR -> { line(7f, 4f, 17f, 4f); line(6f, 8f, 18f, 8f); poly(5f, 11f, 19f, 11f, 17.5f, 20f, 6.5f, 20f, close = true) }
+        Ic.GEAR -> {
+            drawCircle(c, 3f * s, p(12f, 12f), style = st)
+            drawCircle(c, 7f * s, p(12f, 12f), style = st)
+            for (i in 0 until 8) {
+                val a = i * PI / 4
+                line((12 + 7f * cos(a)).toFloat(), (12 + 7f * sin(a)).toFloat(), (12 + 9.6f * cos(a)).toFloat(), (12 + 9.6f * sin(a)).toFloat())
+            }
+        }
+        Ic.LINK -> { rr(3f, 9f, 13f, 15f, 3f); rr(11f, 9f, 21f, 15f, 3f) }
+        Ic.BOLT -> poly(13f, 3f, 5f, 13.5f, 11f, 13.5f, 10f, 21f, 19f, 9.5f, 13f, 9.5f, close = true)
+        Ic.TIMER -> { drawCircle(c, 7.5f * s, p(12f, 13.5f), style = st); line(10f, 3.5f, 14f, 3.5f); line(12f, 13.5f, 14.8f, 10.8f) }
+        Ic.DOTS -> { dot(5f, 12f, 1.6f); dot(12f, 12f, 1.6f); dot(19f, 12f, 1.6f) }
         Ic.NONE -> {}
     }
 }

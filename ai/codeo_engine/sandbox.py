@@ -23,6 +23,8 @@ try:
 except ImportError:
     codeo_native = None
 # --- end header ---
+from codeo_engine.core import core_call
+from codeo_engine.gitops import open_pr, run_git
 from codeo_engine.prompts import CODEO_SUBCMDS
 from codeo_engine.web import _http, _strip, web_search
 
@@ -270,7 +272,11 @@ class Sandbox:
             if old == new:
                 self.last_diff = None
                 return
-            d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+            fast = core_call("diff", {"old": old, "new": new, "name": name, "context": 2})
+            if fast and fast.get("ok") and isinstance(fast.get("out"), str):
+                d = fast["out"].splitlines()[2:]
+            else:
+                d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
             adds = sum(1 for x in d if x.startswith("+"))
             dels = sum(1 for x in d if x.startswith("-"))
             lines = d[:80]
@@ -295,6 +301,9 @@ class Sandbox:
             self._diff(a["name"], old, new)
             return "wrote %s (%d chars)" % (a["name"], len(new))
         if k == "read_file":
+            fast = core_call("read_file", {"path": self.path(a["name"]), "name": a["name"], "start": int(a.get("start") or 0), "end": int(a.get("end") or 0)})
+            if fast and fast.get("ok"):
+                return fast["out"]
             with open(self.path(a["name"]), "rb") as f:
                 raw = f.read(2000000)
             text = raw.decode("utf-8", "replace")
@@ -312,6 +321,16 @@ class Sandbox:
             with open(target, "r", encoding="utf-8") as f0:
                 old_text = f0.read()
             find, repl = str(a.get("old", "")), str(a.get("new", ""))
+            fast = core_call("edit_text", {"text": old_text, "old": find, "new": repl, "all": bool(a.get("all")), "name": a["name"]})
+            if fast and fast.get("ok") and isinstance(fast.get("text"), str):
+                self._backup(a["name"], target, old_text)
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write(fast["text"])
+                self._diff(a["name"], old_text, fast["text"])
+                n = int(fast.get("count", 1))
+                return "edited %s (%d replacement%s)" % (a["name"], n, "s" if n != 1 else "")
+            if fast and fast.get("ok") is False and str(fast.get("error", "")).startswith("error:"):
+                return fast["error"]
             if not find:
                 return "error: edit_file needs a non-empty old text (copy it exactly from the file)"
             n = old_text.count(find)
@@ -328,6 +347,9 @@ class Sandbox:
         if k == "find":
             import fnmatch
             pat = str(a.get("pattern", "*"))
+            fast = core_call("find", {"root": self.root, "pattern": pat})
+            if fast and fast.get("ok"):
+                return fast["out"]
             hits = []
             for dp, dn, fn in os.walk(self.root):
                 dn[:] = [d for d in dn if d not in self._SKIP_DIRS]
@@ -340,6 +362,10 @@ class Sandbox:
             hits.sort()
             return "\n".join(hits[:200]) + ("\n... %d more" % (len(hits) - 200) if len(hits) > 200 else "") if hits else "no files match"
         if k == "search":
+            if str(a.get("path", ".")) in (".", ""):
+                fast = core_call("search", {"root": self.root, "pattern": str(a.get("pattern", "")), "glob": "" if str(a.get("glob", "*")) == "*" else str(a.get("glob")), "ignore_case": True, "max": 80})
+                if fast and fast.get("ok"):
+                    return fast["out"]
             try:
                 pat = re.compile(str(a.get("pattern", "")), re.I)
             except re.error as e:
@@ -371,6 +397,9 @@ class Sandbox:
                                 return "\n".join(out) + "\n... (stopped at 80 matches)"
             return "\n".join(out) if out else "no matches in %d files" % scanned
         if k == "project_map":
+            fast = core_call("project_map", {"root": self.root})
+            if fast and fast.get("ok"):
+                return fast["out"]
             counts, lines = {}, []
             for dp, dn, fn in os.walk(self.root):
                 dn[:] = sorted(d for d in dn if d not in self._SKIP_DIRS)
@@ -402,6 +431,12 @@ class Sandbox:
             if len(txt) < 200 and "<" in page[:500]:
                 txt += "\n(hint: this page is mostly JavaScript, so its content is not available through fetch_url. Do not keep fetching its scripts; use another source or answer with what you have.)"
             return txt
+        if k in ("git", "pr"):
+            cwd = self.path(str(a.get("dir", "."))) if a.get("dir") else self.root
+            tok = os.environ.get("CODEO_GIT_TOKEN", "")
+            if k == "pr":
+                return open_pr(cwd, a, tok)
+            return run_git(cwd, a.get("args") or [], tok)
         if k == "sh":
             if not self.allow_shell:
                 return "denied: shell commands need YOLO mode (turn it on with /yolo)"
@@ -409,6 +444,9 @@ class Sandbox:
             if not cmd:
                 return "error: empty cmd"
             secs = max(1, min(int(a.get("secs", 30)), 300))
+            fast = core_call("check_command", {"cmd": cmd})
+            if fast and fast.get("ok") and fast.get("blocked"):
+                return fast["out"]
             low = " %s " % re.sub(r"[\n;&|]", " ", cmd.lower())
             for bad in (" rm -rf /", " rm -fr /", " mkfs", " dd if=", " reboot ", " su ", " pm uninstall", " pm clear", "/data/data", " chmod -r 777 /", " chown -r ", ":(){", " > /dev/sd", " mv / ", " git push --force", " git push -f", " git reset --hard origin", " format "):
                 if bad in low:

@@ -36,104 +36,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.clerk.api.Clerk
 import com.google.android.gms.auth.api.identity.Identity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Name of the signed-in person, or null when signed out (or sign-in is not set up). */
-@Composable
-fun accountName(): String? {
-    val ctx = LocalContext.current
-    if (!Account.enabled(ctx)) return null
-    val user by Clerk.userFlow.collectAsState(initial = null)
-    return user?.let { it.firstName?.takeIf { n -> n.isNotBlank() } ?: "you" }
-}
-
-/** Pop-ups shown over the app: ask to sign in once (with Skip), then a welcome with the Drive backup offer. */
-@Composable
-fun AccountPopups(vm: MainViewModel, openAccount: () -> Unit) {
-    val ctx = LocalContext.current
-    if (!Account.enabled(ctx)) return
-    val s = vm.settings
-    val user by Clerk.userFlow.collectAsState(initial = null)
-    var ask by remember { mutableStateOf(!s.loginSkipped) }
-    var welcome by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    if (user == null && ask) AlertDialog(
-        onDismissRequest = { ask = false; s.loginSkipped = true },
-        title = { Text("Sign in to Codeo") },
-        text = { Text("Sign in with Discord, GitHub, Google or email to keep the same account on every phone and back up your chats to your Google Drive. You can skip this and use Codeo without an account.") },
-        confirmButton = {
-            TextButton(onClick = {
-                scope.launch {
-                    Clerk.auth.startHostedAuth()
-                }
-                ask = false
-            }) { Text("Sign in") }
-        },
-        dismissButton = { TextButton(onClick = { ask = false; s.loginSkipped = true }) { Text("Skip") } },
-    )
-    if (user != null && (welcome || !s.welcomeShown)) AlertDialog(
-        onDismissRequest = { welcome = false; s.welcomeShown = true },
-        title = { Text("Welcome, " + (user?.firstName?.takeIf { it.isNotBlank() } ?: "there")) },
-        text = { Text("You are signed in. Turn on Google Drive backup to keep your chats safe and bring them to another phone.") },
-        confirmButton = { TextButton(onClick = { welcome = false; s.welcomeShown = true; openAccount() }) { Text("Set up backup") } },
-        dismissButton = { TextButton(onClick = { welcome = false; s.welcomeShown = true }) { Text("Not now") } },
-    )
-}
-
-/** Settings > Account: sign-in, signed-in devices, and Google Drive backup. */
+/** Settings > Google Drive backup: connect, passphrase, automatic or manual backup, restore. */
 @Composable
 fun AccountPage(vm: MainViewModel) {
     val ctx = LocalContext.current
     val s = vm.settings
     val scope = rememberCoroutineScope()
-    SectionTitle("Account")
-    if (!Account.enabled(ctx)) {
-        AcCard {
-            var k by remember { mutableStateOf(s.clerkKey) }
-            Text("Sign-in is not set up yet. Create a free app at clerk.com, turn on Discord, GitHub, Google and email, then paste its publishable key here (it starts with pk_). Restart Codeo afterwards. The guide is SETUP_ACCOUNTS.md in the repository.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(value = k, onValueChange = { k = it; s.clerkKey = it }, label = { Text("Clerk publishable key") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        }
-    } else {
-        val user by Clerk.userFlow.collectAsState(initial = null)
-        var sessions by remember { mutableStateOf(runCatching { Clerk.client.sessions }.getOrDefault(emptyList())) }
-        AcCard {
-            if (user == null) {
-                Text("You are not signed in.", fontWeight = FontWeight.Medium)
-                Text("Sign in to use the same account on every phone.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-                Button(onClick = { scope.launch { Clerk.auth.startHostedAuth(); sessions = runCatching { Clerk.client.sessions }.getOrDefault(emptyList()) } }, modifier = Modifier.padding(top = 10.dp)) { Text("Sign in") }
-            } else {
-                Text("Signed in as " + (user?.firstName?.takeIf { it.isNotBlank() } ?: "you"), fontWeight = FontWeight.Medium)
-                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { scope.launch { Clerk.auth.signOut(); sessions = emptyList() } }) { Text("Sign out") }
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            sessions.forEach { runCatching { Clerk.auth.revokeSession(it) } }
-                            sessions = runCatching { Clerk.client.sessions }.getOrDefault(emptyList())
-                        }
-                    }) { Text("Sign out everywhere") }
-                }
-            }
-        }
-        if (user != null) {
-            SectionTitle("Signed-in devices")
-            AcCard {
-                if (sessions.isEmpty()) Text("No other sessions found.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                sessions.forEachIndexed { i, se ->
-                    val here = Clerk.session?.id == se.id
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text((if (here) "This phone" else "Device ${i + 1}") + "  (" + se.id.takeLast(5) + ")", modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-                        TextButton(onClick = { scope.launch { runCatching { Clerk.auth.revokeSession(se) }; sessions = runCatching { Clerk.client.sessions }.getOrDefault(emptyList()) } }) { Text("Sign out") }
-                    }
-                }
-                TextButton(onClick = { sessions = runCatching { Clerk.client.sessions }.getOrDefault(emptyList()) }) { Text("Refresh") }
-            }
-        }
-    }
-
     SectionTitle("Google Drive backup")
     AcCard {
         var connected by remember { mutableStateOf(s.driveConnected) }

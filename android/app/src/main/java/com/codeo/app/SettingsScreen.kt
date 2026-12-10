@@ -142,7 +142,7 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
                 SettingRow(Ic.REFRESH, "Update available", "Codeo ${upd.name} is ready to install") { page = "update" }
             }
             SettingGroup {
-                SettingRow(Ic.PERSON, "Account", if (accountName() != null) "Signed in as " + accountName() else "Sign in and Google Drive backup") { page = "account" }
+                SettingRow(Ic.ARCHIVE, "Google Drive backup", "Encrypted backup of your chats, restore on a new phone") { page = "account" }
             }
             Text("AI", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 4.dp))
             SettingGroup {
@@ -376,10 +376,10 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
         Card {
             var gh by remember { mutableStateOf(s.githubToken) }
             Text("GitHub", fontWeight = FontWeight.SemiBold)
-            Text("Paste a repository link in chat and Codeo reads its README. A personal access token (read-only) also lets it read private repositories. It stays on this device.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Text("Paste a repository link in chat and Codeo reads its README. In Code mode the agent can clone, commit, push and open pull requests. Use a fine-grained token limited to the repositories you choose, with Contents and Pull requests set to read and write. The token is encrypted on this phone, is never saved in backups, and is only sent to github.com.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             OutlinedTextField(
                 value = gh, onValueChange = { gh = it; s.githubToken = it },
-                label = { Text("Personal access token (optional)") }, singleLine = true,
+                label = { Text(if (gh.isEmpty()) "Personal access token (optional)" else "Personal access token (saved, hidden)") }, singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )

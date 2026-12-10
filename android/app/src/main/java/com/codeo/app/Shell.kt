@@ -9,11 +9,18 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +99,21 @@ fun greeting(name: String): String {
     val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
     val g = when { h < 5 -> "Good evening"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }
     return if (name.isBlank()) g else "$g, $name"
+}
+
+/** One short, friendly line for the time of day, shown on the empty chat. */
+fun tagline(): String {
+    val c = java.util.Calendar.getInstance()
+    val h = c.get(java.util.Calendar.HOUR_OF_DAY)
+    val weekend = c.get(java.util.Calendar.DAY_OF_WEEK).let { it == java.util.Calendar.SATURDAY || it == java.util.Calendar.SUNDAY }
+    return when {
+        h < 5 -> "It's a late-night jam session."
+        h < 9 -> "A fresh start. What are we building?"
+        h < 12 -> if (weekend) "A slow weekend morning. What shall we try?" else "Good time to get something done."
+        h < 17 -> "Afternoon focus. What is on your mind?"
+        h < 21 -> "Winding down, or one more idea?"
+        else -> "Quiet hours are good for big ideas."
+    }
 }
 
 fun dateText(ms: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(ms))
@@ -189,16 +212,10 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
                 Spacer(Modifier.weight(1f))
                 Box(Modifier.padding(end = 18.dp).size(40.dp).clip(CircleShape).clickable { go(Screen.SEARCH) }, contentAlignment = Alignment.Center) { Icon(Ic.SEARCH, MaterialTheme.colorScheme.onBackground, 24.dp) }
             }
-            NavRow(Ic.CHAT, "Chats", screen == Screen.CHAT) { go(Screen.CHAT) }
-            NavRow(Ic.FOLDER, "Projects", screen == Screen.PROJECTS) { go(Screen.PROJECTS) }
-            NavRow(Ic.CODE, "Code", screen == Screen.CODE) { go(Screen.CODE) }
-            NavRow(Ic.FILE, "Files", screen == Screen.FILES) { go(Screen.FILES) }
-            NavRow(Ic.CUBES, "Artifacts", screen == Screen.GALLERY) { go(Screen.GALLERY) }
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
             if (projects.isNotEmpty()) {
                 MenuHeader("Projects")
                 projects.forEach { p ->
-                    LongRow(Ic.FOLDER, p.name, p.path == vm.project && screen == Screen.CODE, { vm.selectProject(p.path); go(Screen.CODE) }, { go(Screen.PROJECTS) })
+                    LongRow(Ic.JAR, p.name, p.path == vm.project && screen == Screen.CODE, { vm.selectProject(p.path); go(Screen.CODE) }, { go(Screen.PROJECTS) })
                 }
                 Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
             }
@@ -215,19 +232,22 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             MenuHeader("Recents")
             val others = recents.filter { it.id !in pins && vm.folderOf(it.id).isEmpty() }
             if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
-            others.take(30).forEach { c -> LongRow(Ic.CHAT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
-            Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
+            others.take(8).forEach { c -> LongRow(Ic.CHAT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(9.dp)).clickable { go(Screen.SEARCH) }.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("View all", color = Muted, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Icon(Ic.CHEV_RIGHT, Muted, 20.dp)
+            }
         }
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             val view = LocalView.current
             Box {
                 Box(
-                    Modifier.size(58.dp).clip(CircleShape).background(Accents.color).clickable { Feel.tap(view); profile = true },
+                    Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).semantics { contentDescription = "Settings and more"; role = androidx.compose.ui.semantics.Role.Button }.clickable { Feel.tap(view); profile = true },
                     contentAlignment = Alignment.Center,
-                ) {
-                    val ch = vm.ui.userName.firstOrNull()
-                    if (ch != null) Text(ch.uppercase(), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold) else Icon(Ic.PERSON, Color.White, 28.dp)
-                }
+                ) { Icon(Ic.GEAR, MaterialTheme.colorScheme.onBackground, 26.dp) }
                 DropdownMenu(expanded = profile, onDismissRequest = { profile = false }) {
                     listOf(
                         Triple(Screen.SETTINGS, Ic.PERSON, "Settings"),
@@ -251,10 +271,10 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
                 }
             }
             Spacer(Modifier.weight(1f))
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground).clickable { Feel.tap(view); newChat() }.padding(horizontal = 26.dp, vertical = 17.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) { Icon(Ic.PLUS, MaterialTheme.colorScheme.background, 22.dp); Spacer(Modifier.width(10.dp)); Text("New chat", color = MaterialTheme.colorScheme.background, fontSize = 18.sp, fontWeight = FontWeight.Medium) }
+            Box(
+                Modifier.size(58.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onBackground).semantics { contentDescription = "New chat"; role = androidx.compose.ui.semantics.Role.Button }.clickable { Feel.tap(view); newChat() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ic.EDIT, MaterialTheme.colorScheme.background, 26.dp) }
         }
     }
 }
@@ -427,8 +447,12 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openKnowledge: (Stri
                 color = Muted, modifier = Modifier.padding(top = 20.dp),
             )
             LazyColumn(Modifier.fillMaxSize()) {
-                items(list, key = { it.path }) { p ->
+                items(list.sortedByDescending { it.pinned }, key = { it.path }) { p ->
                     val view = LocalView.current
+                    val ordered = list.sortedByDescending { it.pinned }
+                    Column(Modifier.staggerIn(ordered.indexOf(p))) {
+                    if (p.pinned && p == ordered.first()) Text("Pinned", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+                    if (!p.pinned && ordered.first().pinned && p == ordered.first { !it.pinned }) Text("Projects", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, top = 14.dp))
                     Column(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
                             .combinedClickable(onClick = { Feel.tap(view); page = p.path }, onLongClick = { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); menuFor = p })
@@ -440,6 +464,7 @@ fun ProjectsScreen(vm: MainViewModel, openCode: () -> Unit, openKnowledge: (Stri
                             if (p.path == vm.project) Text("  - selected", color = Muted, fontSize = 13.sp)
                         }
                         Text(dateText(p.modified), color = Muted, fontSize = 15.sp)
+                    }
                     }
                 }
                 item { Spacer(Modifier.height(90.dp)) }
@@ -466,7 +491,7 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
     var query by remember { mutableStateOf("") }
     val all = remember(vm.version) {
         val out = ArrayList<File>()
-        vm.projects(false).forEach { p -> File(p.path).walkTopDown().maxDepth(4).onEnter { it.name != "node_modules" && it.name != ".git" && it.name != "target" }.filter { it.isFile && it.extension.lowercase() in webExt + docExt + codeExt }.take(200).forEach { out.add(it) } }
+        vm.projects(false).forEach { p -> File(p.path).walkTopDown().maxDepth(4).onEnter { it.name != "node_modules" && it.name != ".git" && it.name != "target" }.filter { it.isFile && it.extension.lowercase() in setOf("html", "htm") }.take(200).forEach { out.add(it) } }
         out.sortedByDescending { it.lastModified() }.take(300)
     }
     val shown = all.filter {
@@ -475,13 +500,13 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
     }
     var searching by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    val labels = listOf("all" to "All", "web" to "Web", "code" to "Code", "docs" to "Docs")
+    val labels = listOf("all" to "HTML pages")
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(labels.first { it.first == filter }.second, color = Muted, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
-                Box {
-                    RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.FILTER) { menu = true }
+                if (labels.size > 1) Box {
+                    RoundBtn("filter", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.FILTER) { menu = true }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         labels.forEach { (id, l) ->
                             val on = filter == id
@@ -496,7 +521,7 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
                 }
             }
             if (searching) OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search files") }, leadingIcon = { Icon(Ic.SEARCH, Muted, 20.dp) }, shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp))
-            if (shown.isEmpty()) Text("Files Codeo and you create in your projects show up here, newest first.", color = Muted, modifier = Modifier.padding(top = 16.dp))
+            if (shown.isEmpty()) Text("Web pages Codeo and you make in your projects show up here as live previews, newest first. Ask for a page in Code mode to create one.", color = Muted, modifier = Modifier.padding(top = 16.dp))
             LazyColumn(Modifier.fillMaxSize()) {
                 items(shown, key = { it.path }) { f ->
                     val e = f.extension.lowercase()
@@ -504,14 +529,15 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
                     val snippet = remember(f.path) { runCatching { if (f.length() < 200_000) f.readText().take(220) else "" }.getOrDefault("") }
                     Surface(
                         shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(16.dp)).clickable {
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).staggerIn(shown.indexOf(f)).clip(RoundedCornerShape(16.dp)).clickable {
                             Feel.tap(view)
                             if (e == "html" || e == "htm") { vm.openSite("file://${f.path}"); openSite() } else { vm.editTarget = f; openEditor() }
                         },
                     ) {
                         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.width(128.dp).height(92.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
-                                if (snippet.isBlank()) Icon(if (e in webExt) Ic.GLOBE else if (e in docExt) Ic.FILE else Ic.CODE, Muted, 30.dp)
+                                if (e == "html" || e == "htm") HtmlThumb(f)
+                                else if (snippet.isBlank()) Icon(if (e in webExt) Ic.GLOBE else if (e in docExt) Ic.FILE else Ic.CODE, Muted, 30.dp)
                                 else Text(snippet, fontSize = 6.sp, lineHeight = 8.sp, fontFamily = MonoFont, color = Muted, overflow = TextOverflow.Clip, modifier = Modifier.padding(8.dp))
                             }
                             Spacer(Modifier.width(14.dp))
@@ -545,8 +571,8 @@ fun SettingRow(icon: Ic, title: String, value: String? = null, trailing: (@Compo
     ) {
         Box(Modifier.width(40.dp)) { Icon(icon, MaterialTheme.colorScheme.onSurface, 24.dp) }
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 18.sp)
-            if (value != null) Text(value, fontSize = 16.sp, color = Muted)
+            Text(title, fontSize = 16.sp)
+            if (value != null) Text(value, fontSize = 14.sp, color = Muted)
         }
         trailing?.invoke()
     }
@@ -554,15 +580,15 @@ fun SettingRow(icon: Ic, title: String, value: String? = null, trailing: (@Compo
 
 @Composable
 fun SettingGroup(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+    Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column { content() }
     }
 }
 
 @Composable
 private fun Tile(label: String, selected: Boolean, light: Boolean?, onClick: () -> Unit) {
-    val bgOuter = when (light) { true -> Color(0xFFF5F2EA); false -> Color(0xFF1B1B1A); null -> Color(0xFF1B1B1A) }
-    val card = when (light) { true -> Color.White; false -> Color(0xFF2B2B29); null -> Color(0xFF2B2B29) }
+    val bgOuter = when (light) { true -> Color(0xFFF6F3EC); false -> Color(0xFF1C1B19); null -> Color(0xFF1C1B19) }
+    val card = when (light) { true -> Color.White; false -> Color(0xFF262522); null -> Color(0xFF262522) }
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick)) {
         Box(
             Modifier.size(width = 98.dp, height = 66.dp).clip(RoundedCornerShape(10.dp)).background(bgOuter)
@@ -605,6 +631,7 @@ fun AppSettingsGroup(vm: MainViewModel) {
     )
     SectionTitle("App")
     SettingGroup {
+        SettingRow(Ic.VOICE, "Voice and dictation language", if (vm.settings.voiceLang.isBlank()) "Auto" else VoiceLangs.nameOf(vm.settings.voiceLang)) { vm.showVoiceSetup = true }
         SettingRow(Ic.PERSON, "Your name", vm.ui.userName.ifEmpty { "Not set" }) { n = vm.ui.userName; nameDialog = true }
         Box {
             SettingRow(Ic.PHONE, "Default tab", when (vm.ui.defaultTab) { "code" -> "Code"; "last" -> "Last used"; else -> "Chat" }) { tabMenu = true }
@@ -624,9 +651,9 @@ fun AppSettingsGroup(vm: MainViewModel) {
     }
     SettingGroup {
         Box {
-            SettingRow(Ic.FONT, "Font style", when (vm.ui.fontStyle) { "mono" -> "Mono"; else -> "Default" }) { fontMenu = true }
+            SettingRow(Ic.FONT, "Font style", when (vm.ui.fontStyle) { "mono" -> "Mono"; "sans" -> "Sans only"; else -> "Editorial (serif headings)" }) { fontMenu = true }
             DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false }) {
-                listOf("default" to "Default", "mono" to "Mono").forEach { (id, l) ->
+                listOf("default" to "Editorial (serif headings)", "sans" to "Sans only", "mono" to "Mono").forEach { (id, l) ->
                     DropdownMenuItem(text = { Text(l) }, onClick = { vm.setSecurity { fontStyle = id }; Look.style = id; fontMenu = false })
                 }
             }
@@ -750,52 +777,210 @@ fun BackBtn(label: String, onClick: () -> Unit) {
 
 // ---------------------------------------------------------------------------------------------- add to chat sheet
 
+@Composable
+private fun SheetRow(ic: Ic, title: String, value: String? = null, enabled: Boolean = true, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+    val view = LocalView.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)
+            .clickable(enabled = enabled) { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(ic, if (enabled) MaterialTheme.colorScheme.onBackground else Muted, 24.dp)
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(title, fontSize = 17.sp, color = if (enabled) MaterialTheme.colorScheme.onBackground else Muted)
+            if (value != null) Text(value, color = Muted, fontSize = 14.sp)
+        }
+        if (trailing != null) trailing() else if (enabled) Icon(Ic.CHEV_RIGHT, Muted, 20.dp)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SheetFrame(title: String, dismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundBtn("close", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.CLOSE) { dismiss() }
+                Text(title, fontWeight = FontWeight.Medium, fontSize = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(44.dp))
+            }
+            content()
+        }
+    }
+}
+
+/** The + menu: a small rounded popup above the message box. */
 @Composable
 fun AddSheet(vm: MainViewModel, dismiss: () -> Unit, pickFile: () -> Unit, pickImage: () -> Unit, takePhoto: () -> Unit, openScreen: (Screen) -> Unit) {
     val view = LocalView.current
-    val tile = MaterialTheme.colorScheme.surface
-    val circle = MaterialTheme.colorScheme.surfaceVariant
-    ModalBottomSheet(onDismissRequest = dismiss, containerColor = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 44, icon = Ic.CLOSE) { dismiss() }
-                Text("Add to chat", fontWeight = FontWeight.Medium, fontSize = 20.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(44.dp))
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                listOf(Triple(Ic.CAMERA, "Camera", takePhoto), Triple(Ic.IMAGE, "Photos", pickImage), Triple(Ic.FILE, "Files", pickFile)).forEach { (ic, l, act) ->
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(tile).clickable { Feel.tap(view); dismiss(); act() }.padding(vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(Modifier.size(66.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) { Icon(ic, MaterialTheme.colorScheme.onBackground, 30.dp) }
-                        Text(l, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp))
+    var more by remember { mutableStateOf(false) }
+    var connectors by remember { mutableStateOf(false) }
+    if (more) {
+        SheetFrame("More", dismiss) {
+            SheetRow(Ic.GLOBE, "Web search", trailing = { Switch(checked = vm.webSearch, onCheckedChange = { vm.toggleWebSearch() }) }) { vm.toggleWebSearch() }
+            SheetRow(Ic.SEARCH, "Research", "Several searches, reads sources", trailing = { Switch(checked = vm.research, onCheckedChange = { vm.toggleResearch() }) }) { vm.toggleResearch() }
+            SheetRow(Ic.PUZZLE, "Skills", "Playbooks Codeo can use") { dismiss(); SettingsNav.page = "skills"; openScreen(Screen.SETTINGS) }
+            SheetRow(Ic.SPARK, "Prompt library", "Ready-made prompts") { dismiss(); openScreen(Screen.PROMPTS) }
+            SheetRow(Ic.ARCHIVE, "Zip and export", "Zip a project or save this chat") { dismiss(); openScreen(Screen.EXPORT) }
+            SheetRow(Ic.CUBES, "Model", vm.ui.model.substringAfterLast('/')) { dismiss(); vm.showModels = true }
+        }
+        return
+    }
+    if (connectors) {
+        SheetFrame("Connectors", dismiss) {
+            SheetRow(Ic.GLOBE, "Web search", "Look things up while answering", trailing = { Switch(checked = vm.webSearch, onCheckedChange = { vm.toggleWebSearch() }) }) { vm.toggleWebSearch() }
+            SheetRow(Ic.PUZZLE, "Search settings", "Search server and sources") { dismiss(); SettingsNav.page = "web"; openScreen(Screen.SETTINGS) }
+            SheetRow(Ic.ARCHIVE, "Google Drive", "Encrypted chat backup") { dismiss(); SettingsNav.page = "account"; openScreen(Screen.SETTINGS) }
+            SheetRow(Ic.LINK, "GitHub", "Token for private repos, push and pull requests") { dismiss(); SettingsNav.page = "conn"; openScreen(Screen.SETTINGS) }
+        }
+        return
+    }
+    val lift = with(androidx.compose.ui.platform.LocalDensity.current) { 96.dp.roundToPx() }
+    val inset = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.roundToPx() }
+    androidx.compose.ui.window.Popup(
+        alignment = Alignment.BottomStart,
+        offset = androidx.compose.ui.unit.IntOffset(inset, -lift),
+        onDismissRequest = dismiss,
+        properties = androidx.compose.ui.window.PopupProperties(focusable = true),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 10.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline), modifier = Modifier.width(250.dp),
+        ) {
+            Column(Modifier.padding(vertical = 8.dp)) {
+                @Composable
+                fun Item(ic: Ic, label: String, act: () -> Unit) {
+                    Row(Modifier.fillMaxWidth().clickable { Feel.tap(view); act() }.padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(ic, MaterialTheme.colorScheme.onBackground, 24.dp)
+                        Text(label, fontSize = 17.sp, modifier = Modifier.padding(start = 16.dp))
                     }
                 }
+                Item(Ic.CAMERA, "Camera") { dismiss(); takePhoto() }
+                Item(Ic.IMAGE, "Photos") { dismiss(); pickImage() }
+                Item(Ic.FILE, "Files") { dismiss(); pickFile() }
+                Item(Ic.JAR, "Project") { dismiss(); vm.showProjects = true }
+                Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp).height(1.dp).background(MaterialTheme.colorScheme.outline))
+                Item(Ic.PUZZLE, "Connectors") { connectors = true }
+                Item(Ic.DOTS, "More") { more = true }
             }
-            @Composable
-            fun AddRow(ic: Ic, title: String, value: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(22.dp)).background(tile)
-                        .clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------------------------------------- bottom tabs and sheet
+
+/** The slightly lifted surface behind the main screens (the rounded sheet). */
+@Composable
+fun sheetColor(): Color = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.background, MaterialTheme.colorScheme.onBackground, 0.04f)
+
+/** Four main places, always one tap away. The active one sits in a rounded pill. */
+@Composable
+fun BottomTabs(screen: Screen, go: (Screen) -> Unit) {
+    val view = LocalView.current
+    val keyboard = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+    if (keyboard) return
+    val tabs = listOf(
+        Triple(Ic.CHAT, "Chats", listOf(Screen.CHAT)),
+        Triple(Ic.JAR, "Projects", listOf(Screen.PROJECTS)),
+        Triple(Ic.CODE, "Code", listOf(Screen.CODE, Screen.FILES, Screen.TERMINAL, Screen.BUILD, Screen.SITE)),
+        Triple(Ic.CUBES, "Artifacts", listOf(Screen.GALLERY)),
+    )
+    val active = tabs.indexOfFirst { screen in it.third }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        val slot = maxWidth / tabs.size
+        val pillW = 92.dp
+        val x by androidx.compose.animation.core.animateDpAsState(
+            if (active >= 0) slot * active + (slot - pillW) / 2 else 0.dp,
+            androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow), label = "pill",
+        )
+        if (active >= 0) Box(Modifier.offset(x = x).width(pillW).height(56.dp).clip(RoundedCornerShape(50)).background(Accents.color.copy(alpha = 0.12f)))
+        Row(Modifier.fillMaxWidth()) {
+            tabs.forEachIndexed { i, (ic, label, group) ->
+                val on = i == active
+                val tint by androidx.compose.animation.animateColorAsState(if (on) Accents.color else Muted, androidx.compose.animation.core.tween(200), label = "tint")
+                Box(
+                    Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(50))
+                        .semantics { contentDescription = label; role = androidx.compose.ui.semantics.Role.Tab }
+                        .clickable { Feel.tap(view); if (!on) go(group.first()) },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.size(56.dp).clip(CircleShape).background(circle), contentAlignment = Alignment.Center) { Icon(ic, MaterialTheme.colorScheme.onBackground, 26.dp) }
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                        Text(title, fontSize = 19.sp)
-                        if (value != null) Text(value, color = Muted, fontSize = 17.sp)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(ic, tint, 22.dp)
+                        Text(label, fontSize = 11.sp, color = tint, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, modifier = Modifier.padding(top = 2.dp))
                     }
-                    if (trailing != null) trailing() else Icon(Ic.CHEV_RIGHT, Muted, 22.dp)
                 }
             }
-            AddRow(Ic.FOLDER, "Add to project", vm.project.substringAfterLast('/').ifEmpty { "None" }) { dismiss(); vm.showProjects = true }
-            AddRow(Ic.GLOBE, "Web search", trailing = { Switch(checked = vm.webSearch, onCheckedChange = { vm.toggleWebSearch() }) }) { vm.toggleWebSearch() }
-            AddRow(Ic.SEARCH, "Research", "Several searches, reads sources", trailing = { Switch(checked = vm.research, onCheckedChange = { vm.toggleResearch() }) }) { vm.toggleResearch() }
-            AddRow(Ic.PUZZLE, "Skills", "Playbooks Codeo can use") { dismiss(); SettingsNav.page = "skills"; openScreen(Screen.SETTINGS) }
-            AddRow(Ic.SPARK, "Prompt library", "Ready-made prompts") { dismiss(); openScreen(Screen.PROMPTS) }
-            AddRow(Ic.ARCHIVE, "Zip and export", "Zip a project or save this chat") { dismiss(); openScreen(Screen.EXPORT) }
-            AddRow(Ic.CUBES, "Model", vm.ui.model.substringAfterLast('/')) { dismiss(); vm.showModels = true }
+        }
+    }
+}
+
+
+/** A tiny, non-interactive live preview of a local HTML page (scripts off, so it is safe and cheap). */
+@Composable
+fun HtmlThumb(f: File) {
+    androidx.compose.ui.viewinterop.AndroidView(
+        modifier = Modifier.fillMaxSize(),
+        factory = { c ->
+            android.webkit.WebView(c).apply {
+                settings.javaScriptEnabled = false
+                settings.allowFileAccess = true
+                settings.loadWithOverviewMode = true
+                settings.useWideViewPort = true
+                setBackgroundColor(android.graphics.Color.WHITE)
+                setInitialScale(28)
+                isVerticalScrollBarEnabled = false
+                isHorizontalScrollBarEnabled = false
+                setOnTouchListener { _, _ -> true }
+                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                loadUrl("file://" + f.path)
+            }
+        },
+        onRelease = { it.destroy() },
+    )
+}
+
+/** Slash commands: type "/" in the message box. Each one only fills the box with a ready-made request. */
+private data class Slash(val name: String, val hint: String, val text: String)
+
+private val SLASH = listOf(
+    Slash("skill", "Use one of your skills", ""),
+    Slash("clone", "Clone a GitHub repository", "Clone this GitHub repository into the project and tell me what is in it: "),
+    Slash("commit", "Commit the changes", "Commit my changes with a clear message."),
+    Slash("push", "Branch, commit and push", "Create a new branch, commit my changes and push it to GitHub."),
+    Slash("pr", "Open a pull request", "Push the current branch and open a pull request that explains the change."),
+    Slash("zip", "Zip the project", "Zip the project folder (leave out build and node_modules folders) and export the zip."),
+    Slash("unzip", "Unpack an attached archive", "Unzip the attached archive into the project and show me what was inside."),
+    Slash("plan", "Plan first, then wait", "Make a short plan first and wait for my OK before changing anything: "),
+)
+
+@Composable
+fun SlashMenu(text: String, pick: (String) -> Unit) {
+    if (!text.startsWith("/") || text.contains('\n')) return
+    val ctx = LocalContext.current
+    val q = text.drop(1)
+    val word = q.substringBefore(' ').lowercase()
+    val skillMode = word == "skill" && q.contains(' ')
+    val rows: List<Triple<String, String, String>> = if (skillMode) {
+        val arg = q.substringAfter(' ').trim().lowercase()
+        val store = remember { SkillStore(ctx) }
+        remember(arg) { store.all().filter { store.enabled(it.name) && (arg.isEmpty() || it.name.lowercase().contains(arg)) } }
+            .take(6).map { Triple("/skill ${it.name}", it.description.take(70), "Use the \"${it.name}\" skill: ") }
+    } else {
+        SLASH.filter { it.name.startsWith(word) }.take(8).map { s -> Triple("/" + s.name, s.hint, if (s.name == "skill") "/skill " else s.text) }
+    }
+    if (rows.isEmpty() || (q.contains(' ') && !skillMode)) return
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        Column(Modifier.padding(vertical = 6.dp)) {
+            rows.forEach { (name, hint, fill) ->
+                Row(Modifier.fillMaxWidth().clickable { pick(fill) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, fontFamily = MonoFont, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Accents.color)
+                    Spacer(Modifier.width(12.dp))
+                    Text(hint, fontSize = 13.sp, color = Muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

@@ -50,6 +50,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -97,7 +100,8 @@ fun Bloom(size: TextUnit, thinking: Boolean = false, seconds: Int = 10) {
     val turn by t.animateFloat(0f, 360f, infiniteRepeatable(tween(maxOf(seconds, 4) * 1000, easing = LinearEasing)), label = "turn")
     val dp = with(androidx.compose.ui.platform.LocalDensity.current) { size.toDp() }
     val accent = Orange
-    Canvas(Modifier.size(dp * 1.1f).rotate(if (on) turn else 0f)) {
+    val breathe by t.animateFloat(0.9f, 1.07f, infiniteRepeatable(tween(1300, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "breathe")
+    Canvas(Modifier.size(dp * 1.1f).graphicsLayer { val k = if (on) breathe else 1f; scaleX = k; scaleY = k }.rotate(if (on) turn else 0f)) {
         val w = this.size.width
         val c = androidx.compose.ui.geometry.Offset(w / 2, w / 2)
         for (i in 0 until 8) {
@@ -133,13 +137,13 @@ fun TypingDots() {
 
 /** New messages fade and slide in once; older ones just appear. */
 @Composable
-fun FadeIn(animate: Boolean, content: @Composable () -> Unit) {
+fun FadeIn(animate: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     if (!animate) {
-        content()
+        Box(modifier.animateContentSize(androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))) { content() }
         return
     }
     val state = remember { MutableTransitionState(false).apply { targetState = true } }
-    AnimatedVisibility(visibleState = state, enter = fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 6 }) { content() }
+    AnimatedVisibility(visibleState = state, modifier = modifier.animateContentSize(androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)), enter = fadeIn(tween(260)) + slideInVertically(androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = androidx.compose.animation.core.Spring.StiffnessLow)) { it / 5 }) { content() }
 }
 
 // ---------------------------------------------------------------------------------------------- read aloud
@@ -162,7 +166,7 @@ class Speaker(private val ctx: Context) {
         tts = TextToSpeech(ctx.applicationContext) { st ->
             ready = st == TextToSpeech.SUCCESS
             if (ready) {
-                tts?.language = Locale.getDefault()
+                tts?.language = Settings(ctx).voiceLang.let { if (it.isBlank()) Locale.getDefault() else Locale.forLanguageTag(it) }
                 tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) { speaking = true }
                     override fun onDone(utteranceId: String?) { finished(utteranceId) }

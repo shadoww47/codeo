@@ -66,7 +66,6 @@ jobs:
           if [[ "$REF" == v* ]]; then export CODEO_VERSION_NAME="${REF#v}"; else export CODEO_VERSION_NAME="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')"; fi
           # always higher than any APK published before (the Rust app's versionCode was far smaller)
           export CODEO_VERSION_CODE=$((2000000 + GITHUB_RUN_NUMBER))
-          export CODEO_CLERK_KEY="${{ secrets.CODEO_CLERK_KEY }}"
           # the app compares its own signing certificate with this value and warns on a mismatch
           export CODEO_SIG_SHA256="$(keytool -list -v -keystore "$CODEO_KEYSTORE" -storepass "$KRYPTX_KEYSTORE_PASSWORD" -alias kryptx 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: *//' | tr -d ':' | tr -d '[:space:]')"
           echo "Embedded signer fingerprint: ${CODEO_SIG_SHA256:-none}"
@@ -123,3 +122,19 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: codeo-termux-aarch64
+
+  # Engine checks: the Rust core's unit tests, then the Python engine against the real Rust binary. Does not block the APK.
+  engine-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Engine bundle is up to date
+        run: python3 tools/bundle_engine.py --check
+      - name: Rust core unit tests
+        run: cargo test --lib engine_core
+      - name: Build the helper and run the engine checks against it
+        run: |
+          cargo build --release --bin codeo
+          CODEO_BIN="$PWD/target/release/codeo" python3 tools/test_engine.py

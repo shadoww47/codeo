@@ -231,6 +231,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
             sandbox.last_diff = None
         _print_result(log, result)
         msgs.append({"role": "user", "content": "Result:\n" + result})
+        if session:
+            _save_session(session, msgs)  # saved every step, so a crash or a killed app loses at most one step
     else:
         answer = "(stopped: step limit reached - ask me to continue)"
     try:

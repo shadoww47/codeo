@@ -127,6 +127,7 @@ class Engine(private val ctx: Context) {
             append("cd $r || exit 1\n")
             append("rm -f $r/done $r/cancel $r/log.err\n: > $r/log\n")
             append("export PYTHONUNBUFFERED=1 CODEO_USAGE=1\n")
+            Settings(ctx).githubToken.takeIf { it.isNotEmpty() }?.let { append("export CODEO_GIT_TOKEN=${q(it)}\n") }
             append("export CODEO_CANCEL_FILE=$r/cancel\n")
             append("export CODEO_BIN=\"\$HOME/.codeo/codeo\"\n")
             append("export PATH=\"\$HOME/.codeo/bin:\$PATH\"\n")

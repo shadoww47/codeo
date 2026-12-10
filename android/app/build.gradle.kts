@@ -6,8 +6,8 @@ plugins {
 
 // CI passes these; local builds fall back to defaults.
 // versionCode must beat every APK ever published under this package (the old Rust app used a smaller number).
-val kxVersionName = System.getenv("CODEO_VERSION_NAME") ?: "2.1.0"
-val kxVersionCode = System.getenv("CODEO_VERSION_CODE")?.toIntOrNull() ?: 2_001_000
+val kxVersionName = System.getenv("CODEO_VERSION_NAME") ?: "2.2.0"
+val kxVersionCode = System.getenv("CODEO_VERSION_CODE")?.toIntOrNull() ?: 2_002_000
 val kxKeystore = System.getenv("CODEO_KEYSTORE")
 
 android {
@@ -16,8 +16,6 @@ android {
 
     defaultConfig {
         applicationId = "com.codeo.app"
-        // optional Clerk publishable key (pk_...), set by CI; can also be typed in Settings > Account
-        buildConfigField("String", "CLERK_KEY", "\"" + (System.getenv("CODEO_CLERK_KEY") ?: "") + "\"")
         minSdk = 24
         targetSdk = 34
         versionCode = kxVersionCode
@@ -86,7 +84,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.webkit:webkit:1.11.0")
-    implementation("com.clerk:clerk-android-api:1.5.1")
     implementation("com.google.android.gms:play-services-auth:21.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -116,6 +116,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"plan","steps":["read the code","fix the bug","run the tests"],"done":[1]}   for any task with 3 or more steps, send a plan FIRST (max 8 short steps); send it again with "done" step numbers as you finish steps
 {"action":"run_python","name":"x.py"}                    run a Python script you wrote (inside the sandbox)
 {"action":"sh","cmd":"cargo test; ls -la","secs":60}   run a shell command inside the project folder (build, test, git, compilers). Tools you download into bin/ are on PATH
+{"action":"git","args":["status","-sb"]}                 git: clone <url> [dir], status, diff, add, commit -m "..", branch, checkout/switch, pull, push, log. No force pushes or hard resets. Private GitHub repos work when the user has added a token
+{"action":"pr","title":"...","body":"...","base":"main"}   open a GitHub pull request for the current pushed branch (push it first). Make a branch, commit, push, then open the PR
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL
 {"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/)
 {"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
@@ -126,7 +128,7 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"note","text":"one fact worth remembering"}      save a finding (decision, TODO) to the user's notes for this chat
 {"action":"final","answer":"short summary for the user, name any files you changed"}
 Format the final answer in Markdown (short headings, bullets, fenced code blocks).
-Rules: start with project_map in an unfamiliar project, read before you edit, use edit_file for small changes (write_file only for new files or full rewrites), run the tests or the program to check your work, install missing tools instead of giving up, after 2 failures of the same kind change the approach instead of repeating it,
+Rules: start with project_map in an unfamiliar project, read before you edit, use edit_file for small changes (write_file only for new files or full rewrites), run the tests or the program to check your work, install missing tools instead of giving up, for git work: create a branch, commit small, push, then open a pull request - never push to main unless asked; after 2 failures of the same kind change the approach instead of repeating it,
 write big outputs to files and never print huge data. Always finish with a final answer."""
 
 

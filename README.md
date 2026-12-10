@@ -49,9 +49,8 @@ Codeo works with any OpenAI-compatible endpoint: NVIDIA NIM, Groq, OpenRouter, O
 - Pinned chats, folders, full-text chat search and a chat title menu (rename, pin, delete).
 - Prompt library, skills (reusable playbooks) and a Zip and export screen for projects and chats.
 
-### Account and backup
-- Optional sign-in with Discord, GitHub, Google or email (Clerk), a list of signed-in devices and sign-out everywhere.
-- Encrypted backup to the hidden app folder of your Google Drive, with restore on another phone. See [SETUP_ACCOUNTS.md](SETUP_ACCOUNTS.md).
+### Backup
+- No accounts or sign-in. Encrypted backup to the hidden app folder of your Google Drive, with restore on another phone. See [SETUP_ACCOUNTS.md](SETUP_ACCOUNTS.md).
 - Backup and restore to a file, and updates installed from inside the app.
 
 ### Personalisation
@@ -90,7 +89,7 @@ Run `codeo` inside any project folder. That folder becomes the project, and the 
 
 ## Privacy
 
-- Accounts are optional. No analytics, no telemetry.
+- No accounts. No analytics, no telemetry.
 - Your API key is encrypted with the Android Keystore. Chats and memory are stored encrypted on the device.
 - Messages go only to the provider endpoint you configured. Web search sends the query to the search provider in use, and pasted links are fetched through `r.jina.ai`.
 
@@ -110,7 +109,7 @@ Requirements: Rust (stable), Node 20+, JDK 17, Android SDK 34, Gradle 8.9.
 ## Releasing
 
 ```
-git tag -f v2.1.0 && git push -f origin v2.1.0
+git tag -f v2.2.0 && git push -f origin v2.2.0
 ```
 
 The tag triggers CI to build the signed APK and the Windows installer and attach them to a GitHub Release. Installed apps compare the release tag with their own version.
@@ -133,3 +132,10 @@ Issues and pull requests are welcome. Keep changes focused, build locally first,
 ## License
 
 MIT. Inter typeface under the SIL Open Font License; DejaVu Sans Mono under its Bitstream Vera licence.
+
+## Engine core (Rust) and Git
+
+- `src/engine_core/` is a dependency-free Rust module reached as `codeo core <op>` (JSON on stdin, JSON on stdout). The Python engine uses it for `search`, `find`, `project_map`, `read_file`, `edit_file`, diffs, command checks and context trimming, and falls back to its own Python code when the helper is missing or older. Update the helper by running the Termux setup command again.
+- Test it: `cargo test --lib engine_core`, then `CODEO_BIN=target/release/codeo python3 tools/test_engine.py` (CI runs both in the `engine-tests` job).
+- Git tools for the agent: `git` (clone, status, diff, add, commit, branch, checkout, pull, push, ...; no force pushes or hard resets) and `pr` (opens a GitHub pull request). The token is set in Settings > Connectors > GitHub, is encrypted on the phone, is passed to the engine only as `CODEO_GIT_TOKEN` and is only ever offered to github.com.
+- Type `/` in the message box for slash commands (`/skill name`, `/clone`, `/commit`, `/push`, `/pr`, `/zip`, `/unzip`, `/plan`).
