@@ -17,6 +17,11 @@ jobs:
       - name: Check engine bundle is up to date
         run: python3 tools/bundle_engine.py --check
 
+      - name: Remove files from older versions that were left in the repository
+        run: |
+          rm -rf android/app/src/main/java/com/kryptx
+          rm -f android/app/src/main/java/com/codeo/app/CodeoApp.kt
+
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
 
