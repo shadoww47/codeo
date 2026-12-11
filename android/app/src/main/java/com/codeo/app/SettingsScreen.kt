@@ -117,7 +117,7 @@ private val Green = Color(0xFF3F9B6A)
 // ---------------------------------------------------------------------------------------------- settings
 
 @Composable
-fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, open: (Screen) -> Unit, back: () -> Unit) {
     val ctx = LocalContext.current
     val s = vm.settings
     val ui = vm.ui
@@ -143,6 +143,13 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
             }
             SettingGroup {
                 SettingRow(Ic.ARCHIVE, "Google Drive backup", "Encrypted backup of your chats, restore on a new phone") { page = "account" }
+            }
+            Text("Tools", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 4.dp))
+            SettingGroup {
+                SettingRow(Ic.TERMINAL, "Engine status", "Check and repair the Termux engine") { open(Screen.ENGINE) }
+                SettingRow(Ic.CUBES, "Compare models", "Ask two models the same question") { open(Screen.COMPARE) }
+                SettingRow(Ic.PHONE, "Local model", "Run a model on this phone") { open(Screen.LOCAL) }
+                SettingRow(Ic.GLOBE, "Preview", "Open and test web pages") { open(Screen.PREVIEW) }
             }
             Text("AI", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 4.dp))
             SettingGroup {
@@ -218,6 +225,24 @@ fun SettingsScreen(vm: MainViewModel, back: () -> Unit) {
                 label = { Text(if (ui.apiKeySet) "API key (saved, hidden)" else "API key (not set)") },
                 visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
+            var testing by remember { mutableStateOf(false) }
+            var result by remember { mutableStateOf("") }
+            val testScope = androidx.compose.runtime.rememberCoroutineScope()
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+                Pill(if (testing) "Testing..." else "Test connection", icon = Ic.BOLT) {
+                    if (testing) return@Pill
+                    testing = true
+                    result = ""
+                    testScope.launch {
+                        val err = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            DirectChat.stream(s.endpoint, s.apiKey, s.model, "Reply with the single word OK.", listOf("user" to "ping"), emptyList(), { }, { })
+                        }
+                        result = if (err == null) "Connected. The model answered." else err.take(220) + (if (Regex("401|403").containsMatchIn(err)) KeyKit.mismatch(s.endpoint, s.apiKey) else "")
+                        testing = false
+                    }
+                }
+                if (result.isNotEmpty()) Text(result, fontSize = 13.sp, color = if (result.startsWith("Connected")) Color(0xFF3F9B6A) else Red, modifier = Modifier.padding(start = 10.dp).weight(1f))
+            }
             TextButton(onClick = { vm.showModels = true }) { Text("Browse and switch models...") }
         }
 

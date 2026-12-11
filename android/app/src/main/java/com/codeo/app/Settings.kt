@@ -107,6 +107,10 @@ class Settings(context: Context) {
     var voiceLang: String
         get() = p.getString("voiceLang", "") ?: ""
         set(v) = p.edit().putString("voiceLang", v).apply()
+    /** Reply speech speed: 0.6 to 1.6. */
+    var voiceRate: Float
+        get() = p.getFloat("voiceRate", 1.0f)
+        set(v) = p.edit().putFloat("voiceRate", v.coerceIn(0.6f, 1.6f)).apply()
     var voiceSetupDone: Boolean
         get() = p.getBoolean("voiceSetupDone", false)
         set(v) = p.edit().putBoolean("voiceSetupDone", v).apply()

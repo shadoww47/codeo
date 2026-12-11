@@ -138,7 +138,7 @@ fun Pill(label: String, modifier: Modifier = Modifier, on: Boolean = false, icon
     val bg by androidx.compose.animation.animateColorAsState(if (on) Accent else MaterialTheme.colorScheme.surfaceVariant, androidx.compose.animation.core.tween(200), label = "pill")
     val fg = if (on) Color.White else MaterialTheme.colorScheme.onSurface
     Row(
-        modifier.clip(RoundedCornerShape(50)).background(bg).then(if (on) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))).clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier.bounceClick { Feel.tap(view); onClick() }.clip(RoundedCornerShape(50)).background(bg).then(if (on) Modifier else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(50))).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != Ic.NONE) { Icon(icon, fg, 15.dp); Spacer(Modifier.width(6.dp)) }

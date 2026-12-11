@@ -109,7 +109,7 @@ Requirements: Rust (stable), Node 20+, JDK 17, Android SDK 34, Gradle 8.9.
 ## Releasing
 
 ```
-git tag -f v2.2.0 && git push -f origin v2.2.0
+git tag -f v2.3.2 && git push -f origin v2.3.2
 ```
 
 The tag triggers CI to build the signed APK and the Windows installer and attach them to a GitHub Release. Installed apps compare the release tag with their own version.

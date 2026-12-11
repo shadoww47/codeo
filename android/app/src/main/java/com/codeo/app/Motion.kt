@@ -32,6 +32,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.unit.sp
 
 /** Motion helpers. Everything respects the phone's "Remove animations" setting. */
@@ -88,4 +91,23 @@ fun ShimmerText(text: String, base: Color, highlight: Color, size: TextUnit = 13
         text, fontSize = size,
         style = TextStyle(brush = Brush.linearGradient(listOf(base, highlight, base), start = Offset(x, 0f), end = Offset(x + 140f, 0f)), fontSize = size),
     )
+}
+
+/** Press feedback: the element springs down a little while pressed and back up on release. */
+fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val sc by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
+    this.graphicsLayer { scaleX = sc; scaleY = sc }
+        .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, onClick = onClick)
+}
+
+/** Fades and slides its content in the first time it is shown. */
+@Composable
+fun AppearIn(content: @Composable () -> Unit) {
+    val state = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+    androidx.compose.animation.AnimatedVisibility(
+        visibleState = state,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(220)) { it / 3 } + androidx.compose.animation.expandVertically(),
+    ) { content() }
 }

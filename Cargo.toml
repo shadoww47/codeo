@@ -1,6 +1,6 @@
 [package]
 name = "codeo"
-version = "2.2.0"
+version = "2.3.2"
 edition = "2021"
 description = "Codeo engine - command-line AI coding assistant with an embedded Python agent"
 license = "MIT"

@@ -166,7 +166,7 @@ class Speaker(private val ctx: Context) {
         tts = TextToSpeech(ctx.applicationContext) { st ->
             ready = st == TextToSpeech.SUCCESS
             if (ready) {
-                tts?.language = Settings(ctx).voiceLang.let { if (it.isBlank()) Locale.getDefault() else Locale.forLanguageTag(it) }
+                tts?.language = baseLocale()
                 tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) { speaking = true }
                     override fun onDone(utteranceId: String?) { finished(utteranceId) }
@@ -175,6 +175,71 @@ class Speaker(private val ctx: Context) {
                 })
             }
         }
+    }
+
+    private fun baseLocale(): Locale = Settings(ctx).voiceLang.let { if (it.isBlank()) Locale.getDefault() else Locale.forLanguageTag(it) }
+
+    /** Picks the language a piece of text is written in (by script), so a Hindi or Arabic reply is read in that language. */
+    private fun localeFor(text: String, base: Locale): Locale {
+        val c = IntArray(12)
+        for (ch in text) {
+            val x = ch.code
+            when {
+                x in 0x0900..0x097F -> c[0]++
+                x in 0x0980..0x09FF -> c[1]++
+                x in 0x0A00..0x0A7F -> c[2]++
+                x in 0x0A80..0x0AFF -> c[3]++
+                x in 0x0B80..0x0BFF -> c[4]++
+                x in 0x0C00..0x0C7F -> c[5]++
+                x in 0x0C80..0x0CFF -> c[6]++
+                x in 0x0D00..0x0D7F -> c[7]++
+                x in 0x0600..0x06FF -> c[8]++
+                x in 0x0400..0x04FF -> c[9]++
+                x in 0x3040..0x30FF -> c[10]++
+                x in 0x4E00..0x9FFF || x in 0xAC00..0xD7AF || x in 0x0E00..0x0E7F || x in 0x0590..0x05FF || x in 0x0370..0x03FF -> c[11]++
+                else -> {}
+            }
+        }
+        val latin = text.count { it in 'a'..'z' || it in 'A'..'Z' }
+        val best = c.indices.maxByOrNull { c[it] } ?: 0
+        if (c[best] > 0 && c[best] >= latin / 3) {
+            when (best) {
+                0 -> return Locale.forLanguageTag("hi-IN")
+                1 -> return Locale.forLanguageTag("bn-IN")
+                2 -> return Locale.forLanguageTag("pa-IN")
+                3 -> return Locale.forLanguageTag("gu-IN")
+                4 -> return Locale.forLanguageTag("ta-IN")
+                5 -> return Locale.forLanguageTag("te-IN")
+                6 -> return Locale.forLanguageTag("kn-IN")
+                7 -> return Locale.forLanguageTag("ml-IN")
+                8 -> return if (base.language in listOf("ur", "fa", "ar")) base else Locale.forLanguageTag("ar-SA")
+                9 -> return if (base.language in listOf("uk", "bg", "sr", "ru")) base else Locale.forLanguageTag("ru-RU")
+                10 -> return Locale.forLanguageTag("ja-JP")
+                else -> {
+                    val t = text.firstOrNull { it.code in 0x4E00..0x9FFF || it.code in 0xAC00..0xD7AF || it.code in 0x0E00..0x0E7F || it.code in 0x0590..0x05FF || it.code in 0x0370..0x03FF }?.code ?: 0
+                    return when {
+                        t in 0xAC00..0xD7AF -> Locale.forLanguageTag("ko-KR")
+                        t in 0x0E00..0x0E7F -> Locale.forLanguageTag("th-TH")
+                        t in 0x0590..0x05FF -> Locale.forLanguageTag("he-IL")
+                        t in 0x0370..0x03FF -> Locale.forLanguageTag("el-GR")
+                        base.language == "zh" -> base
+                        else -> Locale.forLanguageTag("zh-CN")
+                    }
+                }
+            }
+        }
+        // Latin letters: keep the chosen language when it is Latin-script, otherwise read it as English
+        val nonLatin = setOf("hi", "bn", "pa", "gu", "ta", "te", "kn", "ml", "mr", "ar", "ur", "fa", "he", "th", "ko", "ja", "zh", "ru", "uk", "el", "yue")
+        return if (base.language in nonLatin) Locale.forLanguageTag(if (base.country == "IN") "en-IN" else "en-US") else base
+    }
+
+    /** The best installed voice for the language (highest quality first, then the lowest delay). */
+    private fun bestVoice(loc: Locale): android.speech.tts.Voice? {
+        val t = tts ?: return null
+        val all = runCatching { t.voices }.getOrNull() ?: return null
+        return all.filter { it.locale.language == loc.language && !it.features.contains("notInstalled") }
+            .sortedWith(compareByDescending<android.speech.tts.Voice> { it.locale.country == loc.country }.thenByDescending { it.quality }.thenBy { it.latency })
+            .firstOrNull()
     }
 
     private fun finished(id: String?) {
@@ -190,6 +255,8 @@ class Speaker(private val ctx: Context) {
     private fun pieces(text: String): List<String> {
         val clean = text.replace(Regex("```[\\s\\S]*?```"), " code block. ")
             .replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1")
+            .replace(Regex("https?://\\S+"), " link ")
+            .replace(Regex("[\\u2190-\\u21FF\\u2300-\\u23FF\\u2600-\\u27BF\\x{1F000}-\\x{1FAFF}]"), "")
             .replace(Regex("^#{1,6}\\s*", RegexOption.MULTILINE), "")
             .replace(Regex("[`*_>|]"), "")
             .replace(Regex("\\s*\\n\\s*"), ". ")
@@ -217,9 +284,16 @@ class Speaker(private val ctx: Context) {
             var n = 0
             while (!ready && n++ < 40) Thread.sleep(150)
             if (!ready) { speaking = false; val cb = onDone; if (cb != null) main.post { cb() }; return@Thread }
+            val base = baseLocale()
+            tts?.setSpeechRate(Settings(ctx).voiceRate)
             parts.forEachIndexed { i, p ->
                 val uid = id + "_" + i
                 if (i == parts.lastIndex) lastId = uid
+                val loc = localeFor(p, base)
+                runCatching {
+                    val r = tts?.setLanguage(loc)
+                    if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) tts?.setLanguage(base) else bestVoice(loc)?.let { v -> tts?.voice = v }
+                }
                 tts?.speak(p, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, uid)
             }
         }.start()

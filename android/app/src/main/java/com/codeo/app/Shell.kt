@@ -124,9 +124,9 @@ fun dateText(ms: Long): String = SimpleDateFormat("d MMM yyyy", Locale.getDefaul
 fun NavRow(icon: Ic, label: String, selected: Boolean = false, onClick: () -> Unit) {
     val view = LocalView.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(9.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).bounceClick { Feel.tap(view); onClick() }.clip(RoundedCornerShape(14.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
-            .clickable { Feel.tap(view); onClick() }.padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(40.dp)) { Icon(icon, MaterialTheme.colorScheme.onBackground, 24.dp) }
@@ -245,7 +245,7 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             val view = LocalView.current
             Box {
                 Box(
-                    Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).semantics { contentDescription = "Settings and more"; role = androidx.compose.ui.semantics.Role.Button }.clickable { Feel.tap(view); profile = true },
+                    Modifier.size(56.dp).bounceClick { Feel.tap(view); profile = true }.clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).semantics { contentDescription = "Settings and more"; role = androidx.compose.ui.semantics.Role.Button },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Ic.GEAR, MaterialTheme.colorScheme.onBackground, 26.dp) }
                 DropdownMenu(expanded = profile, onDismissRequest = { profile = false }) {
@@ -253,18 +253,14 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
                         Triple(Screen.SETTINGS, Ic.PERSON, "Settings"),
                         Triple(Screen.PRIVACY, Ic.SHIELD, "Privacy and security"),
                         Triple(Screen.USAGE, Ic.FILTER, "Usage and context"),
-                        Triple(Screen.ENGINE, Ic.TERMINAL, "Engine status"),
                         Triple(Screen.PROMPTS, Ic.SPARK, "Prompt library"),
                         Triple(Screen.EXPORT, Ic.ARCHIVE, "Zip and export"),
-                        Triple(Screen.COMPARE, Ic.CUBES, "Compare models"),
-                        Triple(Screen.LOCAL, Ic.PHONE, "Local model"),
-                        Triple(Screen.PREVIEW, Ic.GLOBE, "Preview"),
                         Triple(Screen.TIPS, Ic.STAR_OUTLINE, "Tips and shortcuts"),
                         Triple(Screen.ABOUT, Ic.INFO, "About"),
                     ).forEach { (sc, ic, l) ->
                         DropdownMenuItem(
-                            text = { Text(l) },
-                            leadingIcon = { Icon(ic, MaterialTheme.colorScheme.onBackground, 20.dp) },
+                            text = { Text(l, fontSize = 15.sp) },
+                            leadingIcon = { Icon(ic, MaterialTheme.colorScheme.onSurfaceVariant, 20.dp) },
                             onClick = { profile = false; go(sc) },
                         )
                     }
@@ -272,7 +268,7 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             }
             Spacer(Modifier.weight(1f))
             Box(
-                Modifier.size(58.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onBackground).semantics { contentDescription = "New chat"; role = androidx.compose.ui.semantics.Role.Button }.clickable { Feel.tap(view); newChat() },
+                Modifier.size(58.dp).bounceClick { Feel.tap(view); newChat() }.clip(CircleShape).background(MaterialTheme.colorScheme.onBackground).semantics { contentDescription = "New chat"; role = androidx.compose.ui.semantics.Role.Button },
                 contentAlignment = Alignment.Center,
             ) { Icon(Ic.EDIT, MaterialTheme.colorScheme.background, 26.dp) }
         }
@@ -566,7 +562,7 @@ fun GalleryScreen(vm: MainViewModel, openEditor: () -> Unit, openSite: () -> Uni
 fun SettingRow(icon: Ic, title: String, value: String? = null, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) {
     val view = LocalView.current
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { Feel.tap(view); onClick() } else Modifier).padding(horizontal = 16.dp, vertical = 15.dp),
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.bounceClick { Feel.tap(view); onClick() } else Modifier).padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(40.dp)) { Icon(icon, MaterialTheme.colorScheme.onSurface, 24.dp) }
@@ -852,7 +848,7 @@ fun AddSheet(vm: MainViewModel, dismiss: () -> Unit, pickFile: () -> Unit, pickI
             Column(Modifier.padding(vertical = 8.dp)) {
                 @Composable
                 fun Item(ic: Ic, label: String, act: () -> Unit) {
-                    Row(Modifier.fillMaxWidth().clickable { Feel.tap(view); act() }.padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().bounceClick { Feel.tap(view); act() }.padding(horizontal = 20.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(ic, MaterialTheme.colorScheme.onBackground, 24.dp)
                         Text(label, fontSize = 17.sp, modifier = Modifier.padding(start = 16.dp))
                     }
@@ -947,6 +943,7 @@ private data class Slash(val name: String, val hint: String, val text: String)
 
 private val SLASH = listOf(
     Slash("skill", "Use one of your skills", ""),
+    Slash("find", "Find text in this chat", "/find "),
     Slash("clone", "Clone a GitHub repository", "Clone this GitHub repository into the project and tell me what is in it: "),
     Slash("commit", "Commit the changes", "Commit my changes with a clear message."),
     Slash("push", "Branch, commit and push", "Create a new branch, commit my changes and push it to GitHub."),
@@ -972,7 +969,7 @@ fun SlashMenu(text: String, pick: (String) -> Unit) {
         SLASH.filter { it.name.startsWith(word) }.take(8).map { s -> Triple("/" + s.name, s.hint, if (s.name == "skill") "/skill " else s.text) }
     }
     if (rows.isEmpty() || (q.contains(' ') && !skillMode)) return
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+    AppearIn { Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
         Column(Modifier.padding(vertical = 6.dp)) {
             rows.forEach { (name, hint, fill) ->
                 Row(Modifier.fillMaxWidth().clickable { pick(fill) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -982,5 +979,27 @@ fun SlashMenu(text: String, pick: (String) -> Unit) {
                 }
             }
         }
-    }
+    } }
+}
+
+/** Search bar for the open chat: type to count matches, the arrows jump between them. */
+@Composable
+fun FindBar(query: String, count: Int, index: Int, onQuery: (String) -> Unit, onPrev: () -> Unit, onNext: () -> Unit, onClose: () -> Unit) {
+    AppearIn { Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surface, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, 18.dp)
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 12.dp)) {
+                if (query.isEmpty()) Text("Find in this chat", color = Muted, fontSize = 15.sp)
+                androidx.compose.foundation.text.BasicTextField(
+                    value = query, onValueChange = onQuery, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, fontFamily = AppFont),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Accents.color),
+                )
+            }
+            if (query.isNotEmpty()) Text(if (count == 0) "0" else "${index + 1}/$count", color = Muted, fontSize = 13.sp)
+            RoundBtn("previous match", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 36, icon = Ic.CHEV_UP, enabled = count > 0) { onPrev() }
+            RoundBtn("next match", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 36, icon = Ic.CHEV_DOWN, enabled = count > 0) { onNext() }
+            RoundBtn("close search", Color.Transparent, MaterialTheme.colorScheme.onBackground, size = 36, icon = Ic.CLOSE) { onClose() }
+        }
+    } }
 }

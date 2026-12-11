@@ -47,13 +47,14 @@ fun VoiceMode(vm: MainViewModel, dictation: Dictation, close: () -> Unit) {
 
     LaunchedEffect(phase, round) {
         if (phase == 0) {
-            if (round > 0) kotlinx.coroutines.delay(350)
+            if (round > 0) kotlinx.coroutines.delay(700)
             heard = ""
             dictation.language = vm.settings.voiceLang
+            dictation.alsoLanguages = VoiceLangs.mixFor(vm.settings.voiceLang)
             dictation.start(
                 onPartialText = { p -> heard = p },
                 onFinalText = { f ->
-                    if (f.isBlank()) { fails++; if (fails > 8) { vm.notice = "Codeo could not hear you. Check the microphone and speech service."; close() } else round++ } else {
+                    if (f.isBlank()) { fails++; if (fails >= 3) { fails = 0; heard = "Paused. Tap the flower to talk."; phase = 3 } else round++ } else {
                         fails = 0
                         heard = f
                         reply = ""
@@ -66,7 +67,7 @@ fun VoiceMode(vm: MainViewModel, dictation: Dictation, close: () -> Unit) {
                 onFail = { m ->
                     if (m.startsWith("Did not catch")) {
                         fails++
-                        if (fails > 8) { vm.notice = "Codeo could not hear you. Check the microphone and speech service."; close() } else round++
+                        if (fails >= 3) { fails = 0; heard = "Paused. Tap the flower to talk."; phase = 3 } else round++
                     } else { vm.notice = m; close() }
                 },
             )
@@ -121,10 +122,25 @@ fun VoiceMode(vm: MainViewModel, dictation: Dictation, close: () -> Unit) {
 object VoiceLangs {
     val all = listOf(
         "" to "Auto (phone language)", "en-GB" to "English (United Kingdom)", "en-US" to "English (United States)", "en-IN" to "English (India)",
-        "hi-IN" to "Hindi", "es-ES" to "Spanish", "fr-FR" to "French", "de-DE" to "German", "pt-BR" to "Portuguese (Brazil)",
-        "ja-JP" to "Japanese", "ko-KR" to "Korean", "zh-CN" to "Chinese (Mandarin)", "ar-SA" to "Arabic", "ru-RU" to "Russian",
+        "en-AU" to "English (Australia)", "hi-IN" to "Hindi", "bn-IN" to "Bengali", "ta-IN" to "Tamil", "te-IN" to "Telugu", "mr-IN" to "Marathi",
+        "gu-IN" to "Gujarati", "kn-IN" to "Kannada", "ml-IN" to "Malayalam", "pa-IN" to "Punjabi", "ur-PK" to "Urdu",
+        "es-ES" to "Spanish (Spain)", "es-MX" to "Spanish (Mexico)", "fr-FR" to "French", "de-DE" to "German", "it-IT" to "Italian",
+        "pt-BR" to "Portuguese (Brazil)", "pt-PT" to "Portuguese (Portugal)", "nl-NL" to "Dutch", "sv-SE" to "Swedish", "pl-PL" to "Polish",
+        "tr-TR" to "Turkish", "ru-RU" to "Russian", "uk-UA" to "Ukrainian", "el-GR" to "Greek", "he-IL" to "Hebrew", "ar-SA" to "Arabic",
+        "fa-IR" to "Persian", "id-ID" to "Indonesian", "ms-MY" to "Malay", "vi-VN" to "Vietnamese", "th-TH" to "Thai", "fil-PH" to "Filipino",
+        "ja-JP" to "Japanese", "ko-KR" to "Korean", "zh-CN" to "Chinese (Mandarin)", "zh-TW" to "Chinese (Taiwan)", "yue-HK" to "Cantonese", "sw-KE" to "Swahili",
     )
     fun nameOf(tag: String) = all.firstOrNull { it.first == tag }?.second ?: tag
+
+    /** Extra languages offered to the recogniser so that mixed speech (Hindi + English and so on) is understood. */
+    fun mixFor(tag: String): List<String> {
+        val lang = tag.substringBefore('-').ifBlank { java.util.Locale.getDefault().language }
+        return when {
+            lang == "en" -> listOf("hi-IN")
+            lang in listOf("hi", "bn", "ta", "te", "mr", "gu", "kn", "ml", "pa", "ur") -> listOf("en-IN")
+            else -> listOf("en-US")
+        }
+    }
 }
 
 /** First-use sheet (also reachable from Settings): pick the languages for dictation and for voice mode. */
@@ -133,6 +149,7 @@ object VoiceLangs {
 fun VoiceSetupSheet(vm: MainViewModel) {
     var dict by remember { mutableStateOf(vm.settings.dictLang) }
     var voice by remember { mutableStateOf(vm.settings.voiceLang) }
+    var rate by remember { mutableStateOf(vm.settings.voiceRate) }
     val close = { vm.showVoiceSetup = false }
     androidx.compose.material3.ModalBottomSheet(onDismissRequest = { close() }, containerColor = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
@@ -164,11 +181,16 @@ fun VoiceSetupSheet(vm: MainViewModel) {
             }
             Picker("Dictation language", dict) { dict = it }
             Picker("Voice mode language", voice) { voice = it }
+            Text("Reply speed", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 10.dp)) {
+                listOf(0.85f to "Slow", 1.0f to "Normal", 1.2f to "Fast", 1.45f to "Faster").forEach { (v, n) -> Pill(n, on = rate == v) { rate = v } }
+            }
             Spacer(Modifier.height(8.dp))
             Box(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.onBackground).clickable {
                     vm.settings.dictLang = dict
                     vm.settings.voiceLang = voice
+                    vm.settings.voiceRate = rate
                     vm.settings.voiceSetupDone = true
                     close()
                 }.padding(vertical = 16.dp),

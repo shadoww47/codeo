@@ -40,6 +40,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +101,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,6 +126,12 @@ private fun lightScheme(accent: Color) = lightColorScheme(
     surfaceVariant = Color(0xFFEDE9DF), onSurfaceVariant = Color(0xFF6B685F),
     outline = Color(0xFFDDD8CA), outlineVariant = Color(0xFFE6E2D6),
     secondaryContainer = Color(0xFFEDE9DF), onSecondaryContainer = Color(0xFF1F1E1B),
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFFAF8F2), surfaceContainer = Color(0xFFFFFEFB),
+    surfaceContainerHigh = Color(0xFFF3F0E7), surfaceContainerHighest = Color(0xFFEDE9DF),
+    surfaceDim = Color(0xFFE8E4D8), surfaceBright = Color(0xFFFFFEFB),
+    inverseSurface = Color(0xFF2B2A26), inverseOnSurface = Color(0xFFF0EDE4), primaryContainer = accent.copy(alpha = 0.16f), onPrimaryContainer = Color(0xFF1F1E1B),
+    scrim = Color(0xFF000000),
 )
 private fun darkScheme(accent: Color) = darkColorScheme(
     primary = accent, onPrimary = Color.White,
@@ -131,6 +140,12 @@ private fun darkScheme(accent: Color) = darkColorScheme(
     surfaceVariant = Color(0xFF302E2A), onSurfaceVariant = Color(0xFFA19D92),
     outline = Color(0xFF45423B), outlineVariant = Color(0xFF38362F),
     secondaryContainer = Color(0xFF302E2A), onSecondaryContainer = Color(0xFFF0EDE4),
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = Color(0xFF171614), surfaceContainerLow = Color(0xFF211F1D), surfaceContainer = Color(0xFF2A2825),
+    surfaceContainerHigh = Color(0xFF312F2B), surfaceContainerHighest = Color(0xFF3A3834),
+    surfaceDim = Color(0xFF1C1B19), surfaceBright = Color(0xFF3A3834),
+    inverseSurface = Color(0xFFF0EDE4), inverseOnSurface = Color(0xFF1F1E1B), primaryContainer = accent.copy(alpha = 0.22f), onPrimaryContainer = Color(0xFFF0EDE4),
+    scrim = Color(0xFF000000),
 )
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
@@ -150,12 +165,18 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * vm.ui.fontScale)) {
             MaterialTheme(
                 typography = kxTypography(),
-                shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp)),
+                shapes = Shapes(extraSmall = RoundedCornerShape(16.dp), small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp)),
                 colorScheme = if (dark) darkScheme(Accents.color) else lightScheme(Accents.color),
             ) {
                 LaunchedEffect(vm.ui.secure) {
                     if (vm.ui.secure) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                     else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                // the system bars and window follow the app theme, not only the phone theme
+                val windowBg = MaterialTheme.colorScheme.background.toArgb()
+                androidx.compose.runtime.SideEffect {
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowBg))
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
                 }
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(), color = MaterialTheme.colorScheme.background) {
                     if (vm.locked) LockScreen(vm) else CodeoApp(vm)
@@ -378,7 +399,7 @@ fun CodeoApp(vm: MainViewModel) {
                     Screen.PROMPTS -> PromptsScreen(vm) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
                     Screen.COMPARE -> CompareScreen(vm)
                     Screen.LOCAL -> LocalScreen(vm)
-                    Screen.SETTINGS -> SettingsScreen(vm) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
+                    Screen.SETTINGS -> SettingsScreen(vm, { go(it) }) { go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT) }
                     Screen.SEARCH -> SearchScreen(vm) { id ->
                         vm.loadChat(id)
                         go(if (vm.mode == Mode.CODE) Screen.CODE else Screen.CHAT)
@@ -485,6 +506,16 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
     val listState = rememberLazyListState()
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
     val dictation = remember { Dictation(ctx) }
+    var showCodePanel by remember { mutableStateOf(false) }
+    var find by remember { mutableStateOf<String?>(null) }
+    var findAt by remember { mutableStateOf(0) }
+    val findHits = remember(find, vm.items.size) {
+        val q = find?.trim().orEmpty()
+        if (q.isEmpty()) emptyList() else vm.items.indices.filter { i -> vm.items[i].kind.let { it == Kind.USER || it == Kind.TEXT || it == Kind.RESULT } && vm.items[i].text.contains(q, ignoreCase = true) }
+    }
+    LaunchedEffect(find, findAt, findHits.size) {
+        if (findHits.isNotEmpty()) listState.animateScrollToItem(findHits[findAt.coerceIn(0, findHits.lastIndex)])
+    }
     var listening by remember { mutableStateOf(false) }
     DisposableEffect(Unit) { onDispose { dictation.stop() } }
     LaunchedEffect(vm.draft) { vm.draft?.let { text = it; vm.draft = null } }
@@ -513,6 +544,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
         listening = true
         val base = text
         dictation.language = vm.settings.dictLang
+        dictation.alsoLanguages = VoiceLangs.mixFor(vm.settings.dictLang)
         dictation.start(
             onPartialText = { p -> text = (base + " " + p).trim() },
             onFinalText = { f ->
@@ -548,7 +580,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
             else mic.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    androidx.compose.runtime.SideEffect { AskBus.send = { a -> vm.send(a) }; AskBus.edit = { a -> vm.editFrom(a) } }
+    androidx.compose.runtime.SideEffect { AskBus.send = { a -> vm.send(a) }; AskBus.edit = { a -> vm.editFrom(a) }; AskBus.speak = { a -> vm.readAloud(a) } }
     var camFile by remember { mutableStateOf<java.io.File?>(null) }
     val cam = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) camFile?.let { vm.files.add(it) } }
     if (showAdd) AddSheet(
@@ -560,7 +592,14 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
         },
         { sc -> openScreen(sc) },
     )
+    if (showCodePanel) CodePanel(vm) { showCodePanel = false }
     Column(Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 760.dp)) {
+        find?.let { q ->
+            FindBar(q, findHits.size, findAt.coerceIn(0, maxOf(0, findHits.size - 1)), { find = it; findAt = 0 },
+                { if (findHits.isNotEmpty()) findAt = (findAt - 1 + findHits.size) % findHits.size },
+                { if (findHits.isNotEmpty()) findAt = (findAt + 1) % findHits.size },
+                { find = null })
+        }
         LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 18.dp)) {
             if (vm.items.isEmpty()) {
                 item {
@@ -595,7 +634,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
                     }
                 }
             }
-            itemsIndexed(vm.items, key = { _, it -> it.id }) { idx, it -> FadeIn(animate = idx >= vm.items.size - 2 && vm.running, modifier = Modifier.animateItem()) { ItemView(it, dim, vm.undone, live = vm.running && idx == vm.items.size - 1) { id -> vm.undo(id) } } }
+            itemsIndexed(vm.items, key = { _, it -> it.id }) { idx, it -> FadeIn(animate = idx >= vm.items.size - 2 && vm.running, modifier = if (vm.running && idx >= vm.items.size - 3) Modifier.animateItem() else Modifier) { ItemView(it, dim, vm.undone, live = vm.running && idx == vm.items.size - 1) { id -> vm.undo(id) } } }
             if (!vm.running && vm.items.lastOrNull()?.kind.let { it == Kind.TEXT || it == Kind.ERROR }) item { AnswerActions(vm) }
             if (vm.ask != null) item { AskCard(vm) }
             if (vm.running && vm.ask == null) item {
@@ -616,6 +655,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
         if (vm.mode == Mode.CODE) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Pill(if (vm.project.isEmpty()) "Choose project" else vm.project.substringAfterLast('/'), modifier = Modifier.widthIn(max = 200.dp), icon = Ic.FOLDER) { vm.showProjects = true }
             Pill(vm.ui.perm.label, icon = Ic.SHIELD) { vm.setPerm(vm.ui.perm.next()) }
+            Pill("Files and output", icon = Ic.CODE) { showCodePanel = true }
         }
         if (vm.files.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).horizontalScroll(rememberScrollState())) {
@@ -666,6 +706,12 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
                                     showVoice = true
                                     return@RoundBtn
                                 }
+                                if (text.trimStart().startsWith("/find")) {
+                                    find = text.trimStart().removePrefix("/find").trim()
+                                    findAt = 0
+                                    text = ""
+                                    return@RoundBtn
+                                }
                                 scope.launch {
                                     val chk = withContext(kotlinx.coroutines.Dispatchers.IO) { vm.checkSend(text) }
                                     if (chk.secrets.isEmpty() && chk.files.isEmpty()) {
@@ -690,8 +736,20 @@ fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), live: Boo
         when (it.kind) {
             Kind.USER -> Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 8.dp), horizontalArrangement = Arrangement.End) {
                 Column(horizontalAlignment = Alignment.End) {
-                    Surface(color = surf, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), modifier = Modifier.widthIn(max = 330.dp)) {
-                        Text(it.text, fontSize = 16.sp, lineHeight = 23.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                    var menu by remember { mutableStateOf(false) }
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    Box {
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; clipboard.setText(androidx.compose.ui.text.AnnotatedString(it.text)) })
+                            DropdownMenuItem(text = { Text("Edit and resend") }, onClick = { menu = false; AskBus.edit(it.text) })
+                            DropdownMenuItem(text = { Text("Read aloud") }, onClick = { menu = false; AskBus.speak(it.text) })
+                        }
+                    }
+                    androidx.compose.foundation.text.selection.DisableSelection {
+                        Surface(color = surf, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp), modifier = Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(22.dp)).pointerInput(it.text) { detectTapGestures(onLongPress = { Feel.tap(view); menu = true }) }) {
+                            Text(it.text, fontSize = 16.sp, lineHeight = 23.sp, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+                        }
                     }
                     Text("Edit from here", fontSize = 12.sp, color = dim, modifier = Modifier.padding(top = 4.dp, end = 4.dp).clickable { AskBus.edit(it.text) })
                 }
@@ -869,6 +927,7 @@ fun NextChips(json: String) {
 object AskBus {
     var send: (String) -> Unit = {}
     var edit: (String) -> Unit = {}
+    var speak: (String) -> Unit = {}
 }
 
 /** The model asked a question with a fenced ask block: one question at a time, numbered options, or a typed answer. */

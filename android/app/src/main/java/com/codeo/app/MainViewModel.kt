@@ -349,9 +349,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ui = snapshot()
     }
 
+    /** Brings the visible list in line with the folder by changing only what differs, so the chat list does not rebuild on every update. */
     private fun show() {
-        items.clear()
-        items.addAll(folder.items)
+        val src = folder.items
+        while (items.size > src.size) items.removeAt(items.size - 1)
+        for (i in src.indices) {
+            if (i < items.size) { if (items[i] !== src[i]) items[i] = src[i] } else items.add(src[i])
+        }
     }
 
     // ------------------------------------------------------------------ modes and projects
@@ -516,7 +520,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------------ chat and code
 
-    private fun onChunk(chunk: String) = main.post {
+    // Streaming arrives token by token; it is gathered and applied at most about 25 times a second.
+    private val pending = StringBuilder()
+    private var flushQueued = false
+
+    private fun onChunk(chunk: String) {
+        synchronized(pending) {
+            pending.append(chunk)
+            if (flushQueued) return
+            flushQueued = true
+        }
+        main.postDelayed({ flushChunks() }, 40)
+    }
+
+    private fun flushChunks() {
+        val c = synchronized(pending) {
+            flushQueued = false
+            pending.toString().also { pending.setLength(0) }
+        }
+        if (c.isNotEmpty()) applyChunk(c)
+    }
+
+    private fun applyChunk(chunk: String) {
         val (done, rest) = takeLines(buf + chunk)
         buf = rest
         for (l in done) {
@@ -609,6 +634,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 e.message ?: e.toString()
             }
             main.post {
+                flushChunks()
                 if (buf.isNotBlank()) {
                     folder.push(buf)
                     lines.add(ChatLine(1, buf.trim()))

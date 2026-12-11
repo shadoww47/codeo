@@ -35,14 +35,53 @@ class ChatStore(context: Context) {
         }
     }
 
-    fun list(): List<ChatMeta> = (dir.listFiles { f -> f.extension == "json" } ?: emptyArray()).mapNotNull {
+    /**
+     * Chat list without opening every chat. A small encrypted index remembers each chat's title and time together with
+     * the file's last-modified stamp; only chats that changed since are read and decrypted again.
+     */
+    fun list(): List<ChatMeta> {
+        val idx = File(dir, "index.dat")
+        val known = HashMap<String, Pair<Long, ChatMeta>>()
         try {
-            val o = JSONObject(Crypto.dec(it.readText()))
-            ChatMeta(o.getString("id"), o.optString("title"), o.optLong("updated"), o.optString("project"))
+            if (idx.isFile) {
+                val arr = JSONArray(Crypto.dec(idx.readText()))
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    known[o.getString("id")] = o.getLong("mod") to ChatMeta(o.getString("id"), o.optString("title"), o.optLong("updated"), o.optString("project"))
+                }
+            }
         } catch (e: Exception) {
-            null
+            known.clear()
         }
-    }.sortedByDescending { it.updated }
+        var changed = false
+        val out = ArrayList<ChatMeta>()
+        val seen = HashSet<String>()
+        for (f in dir.listFiles { x -> x.extension == "json" } ?: emptyArray()) {
+            val id = f.nameWithoutExtension
+            val mod = f.lastModified()
+            val hit = known[id]
+            if (hit != null && hit.first == mod) { out.add(hit.second); seen.add(id); continue }
+            try {
+                val o = JSONObject(Crypto.dec(f.readText()))
+                val m = ChatMeta(o.getString("id"), o.optString("title"), o.optLong("updated"), o.optString("project"))
+                known[id] = mod to m
+                out.add(m)
+                seen.add(id)
+                changed = true
+            } catch (e: Exception) {
+            }
+        }
+        if (known.keys.any { it !in seen }) changed = true
+        if (changed) {
+            try {
+                val arr = JSONArray()
+                out.forEach { m -> arr.put(JSONObject().put("id", m.id).put("title", m.title).put("updated", m.updated).put("project", m.project).put("mod", known[m.id]?.first ?: 0L)) }
+                idx.writeText(Crypto.enc(arr.toString()))
+            } catch (e: Exception) {
+            }
+        }
+        return out.sortedByDescending { it.updated }
+    }
 
     fun rename(id: String, title: String) {
         val f = File(dir, "$id.json")
