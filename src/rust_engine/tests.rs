@@ -19,9 +19,14 @@ impl Net for Script {
         }
     }
 }
+/// One project folder per test thread, so tests running in parallel never touch each other's files.
+fn root_dir() -> std::path::PathBuf {
+    let id: String = format!("{:?}", std::thread::current().id()).chars().filter(|c| c.is_ascii_digit()).collect();
+    std::env::temp_dir().join(format!("codeo_rs_{}_{id}", std::process::id()))
+}
 struct Fake { log: Vec<String> }
 impl Backend for Fake {
-    fn root(&self) -> String { std::env::temp_dir().join("codeo_rs_test").to_string_lossy().into_owned() }
+    fn root(&self) -> String { root_dir().to_string_lossy().into_owned() }
     fn switched(&self) -> bool { false }
     fn act(&mut self, a: &J) -> (String, Vec<String>) {
         self.log.push(a.dump());
@@ -36,7 +41,7 @@ fn go(replies: &[&str], extra: &[&str]) -> (String, Script, Vec<String>) {
     let mut argv: Vec<String> = ["-p", "custom", "-e", "http://127.0.0.1:1/x", "-m", "m", "--agent", "--role", "code", "--confine", "--retries", "1", "--max-steps", "6"].iter().map(|s| s.to_string()).collect();
     argv.extend(extra.iter().map(|s| s.to_string()));
     argv.push("do the task".into());
-    let d = std::env::temp_dir().join("codeo_rs_test");
+    let d = root_dir();
     std::fs::create_dir_all(&d).unwrap();
     let _ = std::fs::remove_file(d.join("x.txt"));
     let parsed = args::parse(&argv);
@@ -75,7 +80,7 @@ fn final_answer_and_prose() {
 
 #[test]
 fn write_then_check_then_final() {
-    let undo = std::env::temp_dir().join("codeo_rs_undo");
+    let undo = root_dir().join("undo");
     let _ = std::fs::remove_dir_all(&undo);
     let (o, _, log) = go(&[
         "{\"action\":\"write_file\",\"name\":\"x.txt\",\"content\":\"abc\"}",
@@ -91,7 +96,7 @@ fn write_then_check_then_final() {
     assert!(o.trim_end().ends_with("all good"));
     // write and edit ran natively (only the shell command reached the tool process) and left two undo records
     assert_eq!(log.len(), 1, "{log:?}");
-    assert_eq!(std::fs::read_to_string(std::env::temp_dir().join("codeo_rs_test/x.txt")).unwrap(), "abd");
+    assert_eq!(std::fs::read_to_string(root_dir().join("x.txt")).unwrap(), "abd");
     let n = std::fs::read_dir(&undo).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".json")).count();
     assert_eq!(n, 2);
 }
@@ -127,13 +132,13 @@ fn helpers_and_plan_and_failures() {
 
 #[test]
 fn native_read_and_permission() {
-    let d = std::env::temp_dir().join("codeo_rs_test");
+    let d = root_dir();
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("r.txt"), "one\ntwo\nthree\n").unwrap();
     let (o, _, log) = go(&["{\"action\":\"read_file\",\"name\":\"r.txt\"}", "{\"action\":\"final\",\"answer\":\"ok\"}"], &[]);
     assert!(o.contains("two") && log.is_empty(), "{o}");
     // denied write: the user answers n
-    let ask = std::env::temp_dir().join("codeo_rs_ask");
+    let ask = root_dir().join("ask");
     let _ = std::fs::remove_dir_all(&ask);
     std::fs::create_dir_all(&ask).unwrap();
     let a2 = ask.clone();
