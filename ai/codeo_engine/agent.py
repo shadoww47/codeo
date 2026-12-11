@@ -25,6 +25,7 @@ except ImportError:
 # --- end header ---
 from codeo_engine.core import IMAGE_EXT, MAX_IMAGE, _cancelled, chat
 from codeo_engine.prompts import AGENT_SYSTEM, CODE_AGENT_SYSTEM, ROLE
+from codeo_engine.subagent import sub_action
 from codeo_engine.session import _ask, _audit, _brief, _load_session, _load_skills, _print_result, _read_notes, _save_session, _text_of, _wait_plan, extract_json, trim_context, is_failure
 
 
@@ -177,6 +178,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 sname = str(act.get("name", "")).strip()
                 sx = skmap.get(sname)
                 result = str(sx.get("body", ""))[:8000] if sx else "error: unknown skill %r. Available: %s" % (sname, ", ".join(sorted(skmap)) or "(none)")
+            elif act.get("action") in ("agent", "agents"):
+                result = sub_action(cfg, act, sandbox, log)
             elif act.get("action") == "note":
                 line = str(act.get("text", "")).strip().replace("\n", " ")[:400]
                 if notes and line:

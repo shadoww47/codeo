@@ -97,7 +97,7 @@ fun ShimmerText(text: String, base: Color, highlight: Color, size: TextUnit = 13
 fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
     val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.97f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
+    val sc by animateFloatAsState(if (pressed && !Look.calm) 0.97f else 1f, spring(dampingRatio = 0.5f, stiffness = 600f), label = "press")
     this.graphicsLayer { scaleX = sc; scaleY = sc }
         .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, enabled = enabled, onClick = onClick)
 }
@@ -105,6 +105,7 @@ fun Modifier.bounceClick(enabled: Boolean = true, onClick: () -> Unit): Modifier
 /** Fades and slides its content in the first time it is shown. */
 @Composable
 fun AppearIn(content: @Composable () -> Unit) {
+    if (Look.calm) { content(); return }
     val state = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.animation.AnimatedVisibility(
         visibleState = state,

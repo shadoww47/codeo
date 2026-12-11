@@ -37,21 +37,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -159,6 +153,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         Accents.set(vm.settings.accent)
         Feel.on = vm.settings.haptics
         Look.style = vm.settings.fontStyle
+        Look.calm = vm.settings.calmMotion
         setContent {
             val dark = when (vm.ui.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             val d = androidx.compose.ui.platform.LocalDensity.current

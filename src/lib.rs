@@ -9,6 +9,8 @@ pub mod chats;
 pub mod cli;
 pub mod config;
 pub mod engine_core;
+pub mod rust_engine;
+pub mod rust_engine_net;
 pub mod devsh;
 pub mod ext;
 pub mod diff;

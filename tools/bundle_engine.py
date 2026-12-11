@@ -15,7 +15,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "ai", "codeo_engine")
 OUT = os.path.join(ROOT, "ai", "ai_engine.py")
-ORDER = ["core", "web", "prompts", "talk", "gitops", "sandbox", "session", "ext", "agent", "cli"]
+ORDER = ["core", "web", "prompts", "talk", "gitops", "sandbox", "session", "subagent", "ext", "agent", "cli"]
 
 
 def read(name):
@@ -46,9 +46,33 @@ def build():
             + header.strip("\n") + "\n\n\n" + "\n\n\n".join(parts) + "\n")
 
 
+PROMPTS_OUT = os.path.join(ROOT, "ai", "prompts_export.json")
+
+
+def prompts_json():
+    """The agent prompts and helper roles as JSON, so the Rust engine uses exactly the same words (single source of truth)."""
+    import json
+    sys.path.insert(0, os.path.join(ROOT, "ai"))
+    from codeo_engine import prompts, subagent
+    data = {
+        "code_role": prompts.CODE_ROLE,
+        "code_system": prompts.CODE_AGENT_SYSTEM,
+        "sub_system": subagent.SUB_SYSTEM,
+        "sub_roles": {k: {"job": v[0], "tools": list(v[1])} for k, v in subagent.SUB_ROLES.items()},
+        "tool_doc": subagent.TOOL_DOC,
+    }
+    return json.dumps(data, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
+
+
 if __name__ == "__main__":
     text = build()
+    pj = prompts_json()
     if "--check" in sys.argv:
+        try:
+            if open(PROMPTS_OUT, encoding="utf-8").read() != pj:
+                sys.exit("ai/prompts_export.json is out of date: run python3 tools/bundle_engine.py")
+        except OSError:
+            sys.exit("ai/prompts_export.json is missing: run python3 tools/bundle_engine.py")
         try:
             cur = open(OUT, encoding="utf-8").read()
         except OSError:
@@ -57,6 +81,8 @@ if __name__ == "__main__":
             sys.exit("ai/ai_engine.py is out of date: run python3 tools/bundle_engine.py")
         print("engine bundle is up to date")
     else:
+        with open(PROMPTS_OUT, "w", encoding="utf-8", newline="\n") as f:
+            f.write(pj)
         with open(OUT, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         print("wrote", OUT, len(text.splitlines()), "lines")

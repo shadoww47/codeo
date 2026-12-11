@@ -108,6 +108,11 @@ class Settings(context: Context) {
         get() = p.getString("voiceLang", "") ?: ""
         set(v) = p.edit().putString("voiceLang", v).apply()
     /** Reply speech speed: 0.6 to 1.6. */
+    /** "python" (default) or "rust": which engine runs code mode. Rust hands unsupported runs to Python itself. */
+    var engineKind: String
+        get() = p.getString("engineKind", "python") ?: "python"
+        set(v) = p.edit().putString("engineKind", if (v == "rust") "rust" else "python").apply()
+
     var voiceRate: Float
         get() = p.getFloat("voiceRate", 1.0f)
         set(v) = p.edit().putFloat("voiceRate", v.coerceIn(0.6f, 1.6f)).apply()
@@ -149,6 +154,10 @@ class Settings(context: Context) {
     var fontStyle: String
         get() = p.getString("fontStyle", "default") ?: "default"
         set(v) = p.edit().putString("fontStyle", v).apply()
+    /** Battery saver: no press bounce, no spinning mark, no entrance animations. */
+    var calmMotion: Boolean
+        get() = p.getBoolean("calmMotion", false)
+        set(v) = p.edit().putBoolean("calmMotion", v).apply()
     var searxUrl: String
         get() = p.getString("searxUrl", "") ?: ""
         set(v) = p.edit().putString("searxUrl", v.trim()).apply()

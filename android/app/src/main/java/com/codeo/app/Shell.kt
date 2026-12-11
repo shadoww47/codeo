@@ -36,19 +36,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +84,7 @@ fun Modifier.dashedBorder(color: Color, radiusDp: Float = 14f): Modifier = this.
 
 object Look {
     var style by mutableStateOf("default")
+    var calm by mutableStateOf(false)
 }
 
 private val Muted: Color @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
@@ -203,6 +198,7 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
     val pins = vm.settings.pinnedChats
     val projects = remember(vm.version) { vm.projects(false).take(4) }
     var menuFor by remember { mutableStateOf<ChatMeta?>(null) }
+    var closedFolders by remember { mutableStateOf(setOf<String>()) }
     var profile by remember { mutableStateOf(false) }
     menuFor?.let { c -> ChatMenu(vm, c) { menuFor = null } }
     Box(Modifier.fillMaxSize()) {
@@ -226,12 +222,24 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
             }
             val foldered = recents.filter { it.id !in pins && vm.folderOf(it.id).isNotEmpty() }
             foldered.map { vm.folderOf(it.id) }.distinct().sorted().forEach { f ->
-                MenuHeader(f)
-                foldered.filter { vm.folderOf(it.id) == f }.forEach { c -> LongRow(Ic.FOLDER, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
+                val inside = foldered.filter { vm.folderOf(it.id) == f }
+                val shut = f in closedFolders
+                Row(
+                    Modifier.fillMaxWidth().clickable { closedFolders = if (shut) closedFolders - f else closedFolders + f }.padding(start = 26.dp, end = 24.dp, top = 18.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(f, color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                    Text("${inside.size}", color = Muted, fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(if (shut) Ic.CHEV_RIGHT else Ic.CHEV_DOWN, Muted, 16.dp)
+                }
+                androidx.compose.animation.AnimatedVisibility(visible = !shut) {
+                    Column { inside.forEach { c -> LongRow(Ic.FOLDER, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) } }
+                }
             }
             MenuHeader("Recents")
             val others = recents.filter { it.id !in pins && vm.folderOf(it.id).isEmpty() }
-            if (others.isEmpty()) Text("No chats yet", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
+            if (others.isEmpty() && recents.isEmpty()) PaperEmpty("No chats yet", "Your conversations will appear here.")
             others.take(8).forEach { c -> LongRow(Ic.CHAT, c.title.ifEmpty { "(untitled)" }, false, { loadChat(c.id) }, { menuFor = c }) }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(9.dp)).clickable { go(Screen.SEARCH) }.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -644,6 +652,10 @@ fun AppSettingsGroup(vm: MainViewModel) {
     SectionTitle("Appearance")
     SettingGroup {
         ColorModeTiles(vm.ui.theme) { vm.setTheme(it) }
+    }
+    var calm by remember { mutableStateOf(Look.calm) }
+    SettingGroup {
+        SettingRow(Ic.BOLT, "Battery saver", "Fewer animations: no press bounce, no spinning mark", trailing = { Switch(checked = calm, onCheckedChange = { calm = it; Look.calm = it; vm.settings.calmMotion = it }) }) { calm = !calm; Look.calm = calm; vm.settings.calmMotion = calm }
     }
     SettingGroup {
         Box {

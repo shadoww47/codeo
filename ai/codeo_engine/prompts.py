@@ -124,6 +124,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
 {"action":"export","name":"x.zip"}                       copy a result to the user's output folder. Files you create or change are also exported automatically at the end
 {"action":"skill","name":"..."}                          load a playbook listed under "Skills" and follow it; do this first when one matches the task
+{"action":"agent","role":"reviewer","task":"review the change in src/auth.py"}   hand a side job to a helper with its own context: researcher (web and project facts), reviewer (bugs in code), tester (run tests, report failures), planner (step plan). It returns a short report; it never edits files
+{"action":"agents","jobs":[{"role":"researcher","task":"..."},{"role":"reviewer","task":"..."}]}   run up to 4 helpers at the same time and get one merged report
 {"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
 {"action":"note","text":"one fact worth remembering"}      save a finding (decision, TODO) to the user's notes for this chat
 {"action":"final","answer":"short summary for the user, name any files you changed"}

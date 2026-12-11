@@ -138,8 +138,9 @@ jobs:
       - name: Engine bundle is up to date
         run: python3 tools/bundle_engine.py --check
       - name: Rust core unit tests
-        run: cargo test --lib engine_core
+        run: cargo test --lib engine_core && cargo test --lib rust_engine
       - name: Build the helper and run the engine checks against it
         run: |
           cargo build --release --bin codeo
           CODEO_BIN="$PWD/target/release/codeo" python3 tools/test_engine.py
+          CODEO_BIN="$PWD/target/release/codeo" python3 tools/test_rust_agent.py

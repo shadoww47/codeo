@@ -464,6 +464,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
 {"action":"export","name":"x.zip"}                       copy a result to the user's output folder. Files you create or change are also exported automatically at the end
 {"action":"skill","name":"..."}                          load a playbook listed under "Skills" and follow it; do this first when one matches the task
+{"action":"agent","role":"reviewer","task":"review the change in src/auth.py"}   hand a side job to a helper with its own context: researcher (web and project facts), reviewer (bugs in code), tester (run tests, report failures), planner (step plan). It returns a short report; it never edits files
+{"action":"agents","jobs":[{"role":"researcher","task":"..."},{"role":"reviewer","task":"..."}]}   run up to 4 helpers at the same time and get one merged report
 {"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
 {"action":"note","text":"one fact worth remembering"}      save a finding (decision, TODO) to the user's notes for this chat
 {"action":"final","answer":"short summary for the user, name any files you changed"}
@@ -1194,7 +1196,13 @@ def _load_skills(path):
         return []
 
 
-ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr")
+def _runs_commands(act):
+    """Only the tester helper runs commands; the others just read."""
+    jobs = act.get("jobs") if act.get("action") == "agents" else [act]
+    return any(isinstance(j, dict) and j.get("role") == "tester" for j in (jobs or []))
+
+
+ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents")
 
 
 def _describe(act):
@@ -1208,6 +1216,8 @@ def _describe(act):
         return "%s (replace %d chars with %d)" % (act.get("name"), len(str(act.get("old", ""))), len(str(act.get("new", ""))))
     if k in ("run_python", "unzip", "export"):
         return str(act.get("name") or act.get("names") or "")
+    if k in ("agent", "agents"):
+        return "start a helper that runs commands (tests)"
     if k == "git":
         return "git " + " ".join(str(x) for x in act.get("args", []))[:250]
     if k == "pr":
@@ -1236,7 +1246,7 @@ def _always(ask_dir):
 def _ask(ask_dir, act):
     """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
     k = act.get("action")
-    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)):
+    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)) or (k in ("agent", "agents") and not _runs_commands(act)):
         return True
     if k in _always(ask_dir) and k != "setup":
         return True
@@ -1345,6 +1355,109 @@ def is_failure(result):
     if r.startswith("exit "):
         return not r.startswith("exit 0")
     return r.startswith(("error", "denied", "timeout", "unknown action"))
+
+
+# ==================== subagent
+READ_TOOLS = ("read_file", "list_files", "search", "find", "grep", "project_map")
+
+# role -> (what it does, tools it may use besides final)
+SUB_ROLES = {
+    "researcher": ("Find facts on the web and in the project, then report them with sources (URLs or file paths). Do not change any file.", READ_TOOLS + ("web_search", "fetch_url")),
+    "reviewer": ("Review the code or the changes: bugs, risky logic, missing checks, unclear names. List concrete problems with file and line, most serious first. Do not change any file.", READ_TOOLS + ("git",)),
+    "tester": ("Run the project's tests or the program, read the failures and report exactly what fails and the most likely cause. Do not edit files.", READ_TOOLS + ("sh", "run_python")),
+    "planner": ("Study the project and the task, then give a short numbered plan (max 8 steps) naming the files to touch. Do not change any file.", READ_TOOLS),
+}
+
+SUB_SYSTEM = """You are a Codeo helper agent ({role}). {job}
+You work in the user's project folder. Each turn reply with EXACTLY ONE JSON object and nothing else. Tools you may use:
+{tools}
+When done, reply {{"action":"final","answer":"your report"}}. The report must be short, specific and in plain Markdown: findings first, then what you checked. You have at most {steps} steps."""
+
+TOOL_DOC = {
+    "read_file": '{"action":"read_file","name":"x","start":1,"end":80}  (start and end are optional)',
+    "list_files": '{"action":"list_files"}',
+    "search": '{"action":"search","pattern":"regex","glob":"*.py"}',
+    "find": '{"action":"find","pattern":"*.test.js"}',
+    "grep": '{"action":"grep","name":"x.py","pattern":"regex"}',
+    "project_map": '{"action":"project_map"}',
+    "web_search": '{"action":"web_search","query":"..."}',
+    "fetch_url": '{"action":"fetch_url","url":"https://..."}',
+    "git": '{"action":"git","args":["diff"]}  (read-only: status, diff, log, show)',
+    "sh": '{"action":"sh","cmd":"npm test","secs":60}',
+    "run_python": '{"action":"run_python","name":"x.py"}',
+}
+
+
+def run_sub(cfg, role, task, sandbox, steps=8, log=None):
+    """Runs one helper to completion and returns its report (always a string, never raises for model or tool trouble)."""
+    if role not in SUB_ROLES:
+        return "error: unknown helper %r. Available: %s" % (role, ", ".join(sorted(SUB_ROLES)))
+    job, allowed = SUB_ROLES[role]
+    system = SUB_SYSTEM.format(role=role, job=job, steps=steps, tools="\n".join(TOOL_DOC[t] for t in allowed if t in TOOL_DOC))
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": task}]
+    last = ""
+    for step in range(1, steps + 1):
+        if _cancelled():
+            return "(stopped)"
+        try:
+            reply, _r = chat(cfg, msgs, log or io.StringIO())
+        except RuntimeError as e:
+            return "error: the %s helper could not reach the model: %s" % (role, e)
+        msgs.append({"role": "assistant", "content": reply})
+        last = reply
+        try:
+            act = extract_json(reply)
+        except ValueError:
+            return reply.strip()  # plain prose counts as the report
+        kind = act.get("action")
+        if kind == "final":
+            return str(act.get("answer", "")).strip() or "(the helper gave an empty report)"
+        if kind not in allowed:
+            result = "not allowed for the %s helper. Allowed: %s" % (role, ", ".join(allowed))
+        elif kind == "git" and str((act.get("args") or [""])[0]) not in ("status", "diff", "log", "show"):
+            result = "not allowed: the %s helper may only read git state (status, diff, log, show)" % role
+        elif kind in ("sh", "run_python") and not sandbox.allow_shell and kind == "sh":
+            result = "shell commands are not enabled for this run"
+        else:
+            try:
+                result = str(sandbox.act(act))
+            except Exception as e:
+                result = "error: %s" % e
+        if log is not None:
+            log.write("~ [%s] %s\n" % (role, kind))
+        msgs.append({"role": "user", "content": "Result:\n" + result[:5000]})
+    return "(the %s helper ran out of steps)\n%s" % (role, last[:600])
+
+
+def run_subs(cfg, jobs, sandbox, steps=8, log=None):
+    """Runs several helpers at the same time (they mostly wait for the model) and returns one merged report."""
+    jobs = [j for j in jobs if isinstance(j, dict)][:4]
+    if not jobs:
+        return "error: give at least one job like {\"role\":\"reviewer\",\"task\":\"...\"}"
+    out = [None] * len(jobs)
+
+    def work(i):
+        j = jobs[i]
+        out[i] = run_sub(cfg, str(j.get("role", "")), str(j.get("task", "")), sandbox, steps, log)
+
+    try:
+        import threading
+        ts = [threading.Thread(target=work, args=(i,)) for i in range(len(jobs))]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    except (ImportError, RuntimeError):
+        for i in range(len(jobs)):
+            work(i)
+    return "\n\n".join("## %s helper\n%s" % (jobs[i].get("role", "?"), out[i]) for i in range(len(jobs)))
+
+
+def sub_action(cfg, act, sandbox, log=None):
+    """The `agent` and `agents` actions of the main loop."""
+    if act.get("action") == "agent":
+        return run_sub(cfg, str(act.get("role", "")), str(act.get("task", "")), sandbox, int(act.get("steps") or 8), log)
+    return run_subs(cfg, act.get("jobs") or [], sandbox, int(act.get("steps") or 8), log)
 
 
 # ==================== ext
@@ -1681,6 +1794,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 sname = str(act.get("name", "")).strip()
                 sx = skmap.get(sname)
                 result = str(sx.get("body", ""))[:8000] if sx else "error: unknown skill %r. Available: %s" % (sname, ", ".join(sorted(skmap)) or "(none)")
+            elif act.get("action") in ("agent", "agents"):
+                result = sub_action(cfg, act, sandbox, log)
             elif act.get("action") == "note":
                 line = str(act.get("text", "")).strip().replace("\n", " ")[:400]
                 if notes and line:
@@ -1790,19 +1905,61 @@ def main(argv=None):
     ap.add_argument("--ask", default="", help="terminal chat: ask the user before running commands, writing files or installing (folder for request/answer files)")
     ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
     ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
+    ap.add_argument("--sub", default="", help="run one helper agent (researcher, reviewer, tester, planner) on the prompt and print its report")
+    ap.add_argument("--tool-server", action="store_true", help="read one JSON action per stdin line, answer one JSON line each (used by the Rust engine)")
+    ap.add_argument("--undo-dir", default="", help="where file backups for Undo are kept")
+    ap.add_argument("--tool-json", default="", help="run one agent action given as JSON in the sandbox and print the result (used by the Rust engine)")
     ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
     cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
     cfg.fallback, cfg.thinking, cfg.yolo = a.fallback, a.thinking, a.yolo
-    if not cfg.api_key and a.provider not in ("custom", "ollama", "lmstudio", "llamacpp"):
+    if not cfg.api_key and not a.tool_server and not (a.tool_json and not a.tool_json.startswith('{"action":"agent')) and a.provider not in ("custom", "ollama", "lmstudio", "llamacpp"):
         sys.exit("No API key: pass -k, set %s, or save it in Codeo → AI tab." % PRESETS[a.provider][2])
     prompt = " ".join(a.prompt)
     ctx = file_context(a.file) if a.file else ""
     if a.role == "code":
         ROLE[0] = CODE_ROLE
     try:
-        if a.talk:
+        if a.tool_server:
+            sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            sb.undo_dir = a.undo_dir
+            sb.mark()
+            for line in sys.stdin:
+                try:
+                    req = json.loads(line)
+                except ValueError:
+                    continue
+                if req.get("finish"):
+                    try:
+                        ex = sb.auto_export()
+                    except Exception as e:  # never lose the answer over an export problem
+                        ex = ["! export failed: %s" % e]
+                    out = {"exported": ex, "target": sb._export_target() if ex else ""}
+                else:
+                    try:
+                        res = sb.act(req.get("act") or {})
+                    except Exception as e:
+                        res = "error: %s. Fix the cause (path, argument, missing tool) and try a different approach." % e
+                    out = {"result": str(res), "diff": sb.last_diff, "root": sb.root, "switched": bool(getattr(sb, "switched", False))}
+                    sb.last_diff = None
+                sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+        elif a.tool_json:
+            sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            act = json.loads(a.tool_json)
+            if act.get("action") in ("agent", "agents"):
+                print(sub_action(cfg, act, sb))
+            else:
+                print(sb.act(act))
+                for dl in (sb.last_diff or []):
+                    print(dl)
+        elif a.sub:
+            if not prompt:
+                sys.exit("--sub needs a task")
+            sb = Sandbox(a.sandbox, False, allow_shell=a.yolo or a.confine, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            print(run_sub(cfg, a.sub, prompt, sb, a.max_steps if a.max_steps != 12 else 8))
+        elif a.talk:
             if not prompt:
                 sys.exit("talk needs a message")
             run_talk(cfg, prompt, a.file, a.session or None)

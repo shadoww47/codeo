@@ -132,7 +132,17 @@ class Engine(private val ctx: Context) {
             append("export CODEO_BIN=\"\$HOME/.codeo/codeo\"\n")
             append("export PATH=\"\$HOME/.codeo/bin:\$PATH\"\n")
             append("if ! command -v python3 >/dev/null 2>&1; then echo 'python3 is not installed in Termux: open Info > Engine status in Codeo' > $r/log.err; echo 127 > $r/done; exit 0; fi\n")
-            append("python3 -u ${q(File(runDir, "ai_engine.py").path)} ${args.joinToString(" ") { q(it) }} > $r/log 2> $r/log.err\n")
+            val py = q(File(runDir, "ai_engine.py").path)
+            val a = args.joinToString(" ") { q(it) }
+            append("export CODEO_ENGINE_PY=$py\n")
+            if (Settings(ctx).engineKind == "rust") {
+                // Rust engine when the helper binary has it; otherwise (old binary) the Python engine runs as before
+                append("if [ -x \"\$CODEO_BIN\" ] && \"\$CODEO_BIN\" --help 2>/dev/null | grep -q ' agent '; then\n")
+                append("  \"\$CODEO_BIN\" agent $a > $r/log 2> $r/log.err\n")
+                append("else\n  python3 -u $py $a > $r/log 2> $r/log.err\nfi\n")
+            } else {
+                append("python3 -u $py $a > $r/log 2> $r/log.err\n")
+            }
             append("echo \$? > $r/done\n")
         }
     }

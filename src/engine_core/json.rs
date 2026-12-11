@@ -77,6 +77,14 @@ pub fn parse(src: &str) -> Result<J, String> {
     Ok(v)
 }
 
+/// Parses one JSON value at the start of `src`; returns it and how many chars it used.
+pub fn parse_prefix(src: &str) -> Result<(J, usize), String> {
+    let b: Vec<char> = src.chars().collect();
+    let mut p = 0;
+    let v = value(&b, &mut p)?;
+    Ok((v, p))
+}
+
 fn ws(b: &[char], p: &mut usize) { while *p < b.len() && b[*p].is_whitespace() { *p += 1; } }
 
 fn value(b: &[char], p: &mut usize) -> Result<J, String> {

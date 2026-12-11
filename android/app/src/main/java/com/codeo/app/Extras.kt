@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +41,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,7 +85,7 @@ object Accents {
 val Orange: Color get() = Accents.color
 
 /** False when the phone has animations switched off, so spinners and dots stay still. */
-fun motionOn(ctx: Context): Boolean =
+fun motionOn(ctx: Context): Boolean = !Look.calm &&
     try { AndroidSettings.Global.getFloat(ctx.contentResolver, AndroidSettings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f } catch (e: Exception) { true }
 
 /** The Codeo mark in the app: a rounded flower. While [spinning] it turns slowly; otherwise it is the accent colour. */
@@ -138,7 +138,7 @@ fun TypingDots() {
 /** New messages fade and slide in once; older ones just appear. */
 @Composable
 fun FadeIn(animate: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    if (!animate) {
+    if (!animate || Look.calm) {
         Box(modifier.animateContentSize(androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))) { content() }
         return
     }
@@ -392,46 +392,87 @@ object Export {
 
 // ---------------------------------------------------------------------------------------------- search chats
 
-private data class Hit(val id: String, val title: String, val snippet: String)
+private data class Hit(val id: String, val title: String, val snippet: String, val at: Int, val len: Int, val updated: Long)
+
+private fun ago(sec: Long): String {
+    val d = System.currentTimeMillis() / 1000 - sec
+    return when { d < 90 -> "now"; d < 3600 -> "${d / 60} min"; d < 86400 -> "${d / 3600} h"; d < 86400 * 14 -> "${d / 86400} d"; else -> "${d / 86400 / 7} wk" }
+}
 
 @Composable
 fun SearchScreen(vm: MainViewModel, open: (String) -> Unit) {
     val ctx = LocalContext.current
     var q by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("All") }
     var hits by remember { mutableStateOf<List<Hit>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
-    LaunchedEffect(q) {
+    val pins = vm.settings.pinnedChats
+    LaunchedEffect(q, filter) {
         val needle = q.trim()
         if (needle.length < 2) {
             hits = emptyList()
+            busy = false
             return@LaunchedEffect
         }
         busy = true
+        kotlinx.coroutines.delay(280) // wait for the typing to pause: every search decrypts the chats
         hits = withContext(Dispatchers.IO) {
             val store = ChatStore(ctx)
-            store.list().mapNotNull { m ->
+            store.list().filter { m ->
+                when (filter) {
+                    "All" -> true
+                    "Chat" -> m.project.isEmpty()
+                    "Code" -> m.project.isNotEmpty()
+                    "Pinned" -> m.id in pins
+                    else -> vm.folderOf(m.id) == filter
+                }
+            }.mapNotNull { m ->
                 val (title, lines) = store.load(m.id) ?: return@mapNotNull null
-                val line = lines.firstOrNull { it.t.contains(needle, ignoreCase = true) }
+                val line = lines.firstOrNull { it.k != 2 && it.k != 3 && it.t.contains(needle, ignoreCase = true) }
                 if (line == null && !title.contains(needle, ignoreCase = true)) null
                 else {
-                    val t = line?.t ?: title
+                    val t = (line?.t ?: title).replace('\n', ' ')
                     val at = t.indexOf(needle, ignoreCase = true).coerceAtLeast(0)
-                    Hit(m.id, title.ifEmpty { "(untitled)" }, t.substring((at - 30).coerceAtLeast(0), (at + 90).coerceAtMost(t.length)).replace('\n', ' '))
+                    val from = (at - 30).coerceAtLeast(0)
+                    Hit(m.id, title.ifEmpty { "(untitled)" }, t.substring(from, (at + 90).coerceAtMost(t.length)), at - from, needle.length, m.updated)
                 }
             }
         }
         busy = false
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, label = { Text("Search all chats") }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
-        if (q.trim().length >= 2 && hits.isEmpty() && !busy) Text("Nothing found.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp))
-        LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp)) {
+        OutlinedTextField(value = q, onValueChange = { q = it }, singleLine = true, label = { Text("Search all chats") }, leadingIcon = { Icon(Ic.SEARCH, MaterialTheme.colorScheme.onSurfaceVariant, 20.dp) }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+        Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (listOf("All", "Chat", "Code", "Pinned") + vm.allFolders()).forEach { f -> Pill(f, on = filter == f) { filter = f } }
+        }
+        if (q.trim().length < 2) PaperEmpty("Search your chats", "Type two letters or more. Titles and messages are searched on this phone only.")
+        else if (hits.isEmpty() && !busy) PaperEmpty("Nothing found", "Try another word, or change the filter above.")
+        else if (hits.isNotEmpty()) Text("${hits.size} chat${if (hits.size == 1) "" else "s"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+        LazyColumn(Modifier.fillMaxSize().padding(top = 4.dp)) {
             items(hits, key = { it.id }) { h ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(9.dp)).clickable { open(h.id) }.padding(horizontal = 10.dp, vertical = 10.dp)) {
-                    Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(h.snippet, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).clickable { open(h.id) }.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(h.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text(ago(h.updated), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val hi = Accents.color
+                    val shown = androidx.compose.ui.text.buildAnnotatedString {
+                        append(h.snippet)
+                        if (h.len > 0 && h.at in 0..h.snippet.length) addStyle(androidx.compose.ui.text.SpanStyle(color = hi, fontWeight = FontWeight.SemiBold), h.at, (h.at + h.len).coerceAtMost(h.snippet.length))
+                    }
+                    Text(shown, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+    }
+}
+
+/** Quiet empty state: the flower mark, a title and one line of help. */
+@Composable
+fun PaperEmpty(title: String, hint: String = "", modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Bloom(30.sp)
+        Text(title, fontFamily = SerifFont, fontSize = 18.sp, modifier = Modifier.padding(top = 10.dp))
+        if (hint.isNotEmpty()) Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 4.dp))
     }
 }

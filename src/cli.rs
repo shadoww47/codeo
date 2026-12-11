@@ -91,6 +91,11 @@ pub enum Cmd {
     },
     /// Fast engine tools (search, find, diff, command checks...). Reads a JSON request on stdin, prints a JSON answer.
     Core { op: String },
+    /// Rust AI engine (same flags as the Python engine; unsupported runs are handed to it)
+    Agent {
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        args: Vec<String>,
+    },
     /// Ask the AI agent one question and print the answer (no interactive terminal needed)
     Ai {
         prompt: Vec<String>,
@@ -113,6 +118,10 @@ fn write_out(file: &Path, suffix: &str, data: &[u8]) -> Result<PathBuf, String> 
 pub fn run(cli: Cli) -> Result<String, String> {
     config::set_out_override(cli.out.clone());
     match cli.cmd {
+        Cmd::Agent { args } => {
+            let code = crate::rust_engine_net::run(args);
+            std::process::exit(code);
+        }
         Cmd::Core { op } => {
             use std::io::Read;
             let mut input = String::new();

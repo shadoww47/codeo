@@ -107,6 +107,29 @@ t = E.trim_context(msgs, 30000)
 check("trim keeps length and ends", len(t) == len(msgs) and t[-1] == msgs[-1] and t[0] == msgs[0])
 check("trim shrinks old results", sum(len(m["content"]) for m in t) < 30000)
 
+# sub-agents with a scripted model
+import json as _json
+script = {"researcher": [], "reviewer": []}
+def fake_chat(cfg, msgs, log):
+    role = msgs[0]["content"].split("(")[1].split(")")[0]
+    n = sum(1 for m in msgs if m["role"] == "assistant")
+    if role == "reviewer" and n == 0:
+        return _json.dumps({"action": "write_file", "name": "x", "content": "no"}), ""   # not allowed for a reviewer
+    if n == 0 or (role == "reviewer" and n == 1):
+        return _json.dumps({"action": "read_file", "name": "a.py"}), ""
+    return _json.dumps({"action": "final", "answer": "%s found: def hello" % role}), ""
+real_chat = E.chat
+E.chat = fake_chat
+E.sub_action.__globals__["chat"] = fake_chat
+d2 = project()
+sb2 = E.Sandbox(d2, allow_shell=False)
+r = E.sub_action(None, {"action": "agents", "jobs": [{"role": "researcher", "task": "t"}, {"role": "reviewer", "task": "t"}]}, sb2)
+check("sub-agents run in parallel and merge", "## researcher helper" in r and "## reviewer helper" in r and "reviewer found" in r, r)
+check("helper cannot write", not os.path.exists(os.path.join(d2, "x")))
+check("unknown helper refused", E.sub_action(None, {"action": "agent", "role": "boss", "task": "t"}, sb2).startswith("error: unknown helper"))
+check("tester asks permission, reviewer does not", E._runs_commands({"action": "agent", "role": "tester"}) and not E._runs_commands({"action": "agent", "role": "reviewer"}))
+shutil.rmtree(d2, ignore_errors=True)
+
 for x in (d, g):
     shutil.rmtree(x, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

@@ -6,8 +6,8 @@ plugins {
 
 // CI passes these; local builds fall back to defaults.
 // versionCode must beat every APK ever published under this package (the old Rust app used a smaller number).
-val kxVersionName = System.getenv("CODEO_VERSION_NAME") ?: "2.3.2"
-val kxVersionCode = System.getenv("CODEO_VERSION_CODE")?.toIntOrNull() ?: 2_003_002
+val kxVersionName = System.getenv("CODEO_VERSION_NAME") ?: "2.4.1"
+val kxVersionCode = System.getenv("CODEO_VERSION_CODE")?.toIntOrNull() ?: 2_004_001
 val kxKeystore = System.getenv("CODEO_KEYSTORE")
 
 android {

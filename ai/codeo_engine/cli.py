@@ -28,6 +28,7 @@ from codeo_engine.core import Config, PRESETS, ask, ask_stream, file_context
 from codeo_engine.ext import Ext
 from codeo_engine.prompts import CODE_ROLE, ROLE
 from codeo_engine.sandbox import Sandbox
+from codeo_engine.subagent import run_sub, sub_action
 from codeo_engine.talk import run_talk
 
 
@@ -64,19 +65,61 @@ def main(argv=None):
     ap.add_argument("--ask", default="", help="terminal chat: ask the user before running commands, writing files or installing (folder for request/answer files)")
     ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
     ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
+    ap.add_argument("--sub", default="", help="run one helper agent (researcher, reviewer, tester, planner) on the prompt and print its report")
+    ap.add_argument("--tool-server", action="store_true", help="read one JSON action per stdin line, answer one JSON line each (used by the Rust engine)")
+    ap.add_argument("--undo-dir", default="", help="where file backups for Undo are kept")
+    ap.add_argument("--tool-json", default="", help="run one agent action given as JSON in the sandbox and print the result (used by the Rust engine)")
     ap.add_argument("--export", default="", help="copy files the agent creates into this folder when it finishes")
     a = ap.parse_args(argv)
     cfg = Config(a.provider, a.endpoint, a.model, a.key).resolve()
     cfg.timeout, cfg.max_tokens, cfg.retries = max(10, a.timeout), max(64, a.max_tokens), max(0, a.retries)
     cfg.fallback, cfg.thinking, cfg.yolo = a.fallback, a.thinking, a.yolo
-    if not cfg.api_key and a.provider not in ("custom", "ollama", "lmstudio", "llamacpp"):
+    if not cfg.api_key and not a.tool_server and not (a.tool_json and not a.tool_json.startswith('{"action":"agent')) and a.provider not in ("custom", "ollama", "lmstudio", "llamacpp"):
         sys.exit("No API key: pass -k, set %s, or save it in Codeo → AI tab." % PRESETS[a.provider][2])
     prompt = " ".join(a.prompt)
     ctx = file_context(a.file) if a.file else ""
     if a.role == "code":
         ROLE[0] = CODE_ROLE
     try:
-        if a.talk:
+        if a.tool_server:
+            sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            sb.undo_dir = a.undo_dir
+            sb.mark()
+            for line in sys.stdin:
+                try:
+                    req = json.loads(line)
+                except ValueError:
+                    continue
+                if req.get("finish"):
+                    try:
+                        ex = sb.auto_export()
+                    except Exception as e:  # never lose the answer over an export problem
+                        ex = ["! export failed: %s" % e]
+                    out = {"exported": ex, "target": sb._export_target() if ex else ""}
+                else:
+                    try:
+                        res = sb.act(req.get("act") or {})
+                    except Exception as e:
+                        res = "error: %s. Fix the cause (path, argument, missing tool) and try a different approach." % e
+                    out = {"result": str(res), "diff": sb.last_diff, "root": sb.root, "switched": bool(getattr(sb, "switched", False))}
+                    sb.last_diff = None
+                sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+        elif a.tool_json:
+            sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            act = json.loads(a.tool_json)
+            if act.get("action") in ("agent", "agents"):
+                print(sub_action(cfg, act, sb))
+            else:
+                print(sb.act(act))
+                for dl in (sb.last_diff or []):
+                    print(dl)
+        elif a.sub:
+            if not prompt:
+                sys.exit("--sub needs a task")
+            sb = Sandbox(a.sandbox, False, allow_shell=a.yolo or a.confine, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
+            print(run_sub(cfg, a.sub, prompt, sb, a.max_steps if a.max_steps != 12 else 8))
+        elif a.talk:
             if not prompt:
                 sys.exit("talk needs a message")
             run_talk(cfg, prompt, a.file, a.session or None)

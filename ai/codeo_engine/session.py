@@ -115,7 +115,13 @@ def _load_skills(path):
         return []
 
 
-ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr")
+def _runs_commands(act):
+    """Only the tester helper runs commands; the others just read."""
+    jobs = act.get("jobs") if act.get("action") == "agents" else [act]
+    return any(isinstance(j, dict) and j.get("role") == "tester" for j in (jobs or []))
+
+
+ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents")
 
 
 def _describe(act):
@@ -129,6 +135,8 @@ def _describe(act):
         return "%s (replace %d chars with %d)" % (act.get("name"), len(str(act.get("old", ""))), len(str(act.get("new", ""))))
     if k in ("run_python", "unzip", "export"):
         return str(act.get("name") or act.get("names") or "")
+    if k in ("agent", "agents"):
+        return "start a helper that runs commands (tests)"
     if k == "git":
         return "git " + " ".join(str(x) for x in act.get("args", []))[:250]
     if k == "pr":
@@ -157,7 +165,7 @@ def _always(ask_dir):
 def _ask(ask_dir, act):
     """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
     k = act.get("action")
-    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)):
+    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)) or (k in ("agent", "agents") and not _runs_commands(act)):
         return True
     if k in _always(ask_dir) and k != "setup":
         return True

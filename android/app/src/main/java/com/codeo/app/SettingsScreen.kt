@@ -37,19 +37,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -151,6 +145,17 @@ fun SettingsScreen(vm: MainViewModel, open: (Screen) -> Unit, back: () -> Unit) 
                 SettingRow(Ic.PHONE, "Local model", "Run a model on this phone") { open(Screen.LOCAL) }
                 SettingRow(Ic.GLOBE, "Preview", "Open and test web pages") { open(Screen.PREVIEW) }
             }
+            var engineKind by remember { mutableStateOf(vm.settings.engineKind) }
+            Text("Code engine", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Python", on = engineKind == "python") { engineKind = "python"; vm.settings.engineKind = "python" }
+                Pill("Rust", on = engineKind == "rust") { engineKind = "rust"; vm.settings.engineKind = "rust" }
+            }
+            Text(
+                if (engineKind == "rust") "Rust runs the agent loop and fast tools. Helper agents and anything it does not support run as Python scripts automatically."
+                else "Python runs everything. Switch to Rust for the faster native loop; you can switch back any time.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 6.dp),
+            )
             Text("AI", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp, top = 14.dp, bottom = 4.dp))
             SettingGroup {
                 SettingRow(Ic.SPARK, "Model", ui.provider + " - " + ui.model.substringAfterLast('/')) { page = "model" }
