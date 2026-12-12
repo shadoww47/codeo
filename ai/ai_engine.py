@@ -26,6 +26,8 @@ except ImportError:  # embedded RustPython has no subprocess
     subprocess = None
 import html as _html
 import shutil
+import platform
+import shlex
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -435,6 +437,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"sh","cmd":"ls -la; python3 x.py","secs":30}  run a shell command inside the sandbox folder (like Termux; needs YOLO mode). Tools you download into bin/ are on PATH
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL, monkey -p com.termux 1 (open an app)
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"run_binary","name":"tool/prog","args":["-h"]} run a native ARM64 program that cannot be run directly (shared storage is non-executable); needs YOLO mode
+{"action":"install_tool","name":"tool/prog","as":"prog"}  YOLO mode only: copy a program or script into ~/.codeo/bin (Termux home) and run it with sh ~/.codeo/bin/prog
 {"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/codeo_out). Files you create or change are also exported automatically at the end
 {"action":"skill","name":"lua-obfuscators"}               load an expert skill (a playbook) listed under "Skills" and follow it; do this first when a skill matches the task
 {"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
@@ -462,6 +466,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/)
 {"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"run_binary","name":"tool/prog","args":["-h"]} run a native ARM64 program that cannot be run directly (shared storage is non-executable); needs YOLO mode
+{"action":"install_tool","name":"tool/prog","as":"prog"}  YOLO mode only: copy a program or script into ~/.codeo/bin (Termux home) and run it with sh ~/.codeo/bin/prog
 {"action":"export","name":"x.zip"}                       copy a result to the user's output folder. Files you create or change are also exported automatically at the end
 {"action":"skill","name":"..."}                          load a playbook listed under "Skills" and follow it; do this first when one matches the task
 {"action":"agent","role":"reviewer","task":"review the change in src/auth.py"}   hand a side job to a helper with its own context: researcher (web and project facts), reviewer (bugs in code), tester (run tests, report failures), planner (step plan). It returns a short report; it never edits files
@@ -610,6 +616,33 @@ def open_pr(cwd, a, token):
 
 
 # ==================== sandbox
+def _exec_hint(res):
+    """Tell the model what exit 126 / 127 mean on a phone, so it stops repeating the command."""
+    r = str(res)
+    if r.startswith("exit 126"):
+        return r + "\n[hint: this program cannot run from here. The project folder is on shared storage, which Android mounts as non-executable, so chmod does not help; or the file is for another CPU. Do not retry the same command. Options: run it through its interpreter (python3 x.py, lua x.lua); for a native ARM64 program use {\"action\":\"run_binary\",\"name\":\"path\",\"args\":[]}; in YOLO mode {\"action\":\"install_tool\",\"name\":\"path\",\"as\":\"tool\"} copies it into the Termux home; otherwise give the final answer and tell the user what to run in Termux.]"
+    if r.startswith("exit 127"):
+        return r + "\n[hint: command not found. Check the spelling and the folder, or install the tool first; do not retry the same command.]"
+    return res
+
+
+def _elf_problem(path):
+    """Return an error text when the file is a program for a different CPU than this phone, else ''."""
+    try:
+        with open(path, "rb") as f:
+            h = f.read(20)
+    except OSError:
+        return ""
+    if h[:4] != b"\x7fELF" or len(h) < 20:
+        return ""
+    names = {183: "aarch64", 62: "x86_64", 40: "arm", 3: "x86"}
+    want = {"aarch64": 183, "arm64": 183, "armv8l": 40, "armv7l": 40, "x86_64": 62, "i686": 3}.get(platform.machine().lower())
+    have = int.from_bytes(h[18:20], "little")
+    if want and have != want and not (want == 183 and have == 40):
+        return "error: this program is built for %s but the phone is %s, so it can never run here. Get an ARM64 build or build it from source; do not retry." % (names.get(have, "machine %d" % have), platform.machine())
+    return ""
+
+
 class Sandbox:
     @staticmethod
     def _probe(d):
@@ -1043,9 +1076,41 @@ class Sandbox:
             old = self.timeout
             self.timeout = secs
             try:
-                return self._run(["sh", "-c", cmd])
+                return _exec_hint(self._run(["sh", "-c", cmd]))
             finally:
                 self.timeout = old
+        if k == "run_binary":
+            if not self.allow_shell:
+                return "denied: running programs needs YOLO mode (turn it on with /yolo)"
+            p = self.path(str(a.get("name", "")))
+            if not os.path.isfile(p):
+                return "error: %s is not a file in the project" % a.get("name")
+            bad = _elf_problem(p)
+            if bad:
+                return bad
+            loader = next((l for l in ("/system/bin/linker64", "/system/bin/linker") if os.path.exists(l)), "")
+            if not loader:
+                return "error: no system loader found; this only works on Android"
+            args = " ".join(shlex.quote(str(x)) for x in (a.get("args") or []))
+            return self._act({"action": "sh", "cmd": "%s %s %s" % (loader, shlex.quote(p), args), "secs": a.get("secs", 30)})
+        if k == "install_tool":
+            if not self.allow_shell or self.confine:
+                return "denied: copying a program into the Termux home needs YOLO mode"
+            p = self.path(str(a.get("name", "")))
+            if not os.path.isfile(p):
+                return "error: %s is not a file in the project" % a.get("name")
+            bad = _elf_problem(p)
+            if bad and not open(p, "rb").read(2) == b"#!":
+                return bad
+            as_ = re.sub(r"[^A-Za-z0-9._-]", "", str(a.get("as") or os.path.basename(p)))[:40]
+            if not as_:
+                return "error: give a simple name in 'as'"
+            dest_dir = os.path.join(os.path.expanduser("~"), ".codeo", "bin")
+            os.makedirs(dest_dir, exist_ok=True)
+            dest = os.path.join(dest_dir, as_)
+            shutil.copyfile(p, dest)
+            os.chmod(dest, 0o755)
+            return "installed %s. Run it with: sh ~/.codeo/bin/%s <args>" % (as_, as_)
         if k == "unzip":
             if codeo_native is None:
                 return self._run(["unzip", "-o", self.path(a["name"]), "-d", self.path(str(a.get("dest", "out")))])
@@ -1127,6 +1192,8 @@ def _brief(act):
     k = act.get("action")
     if k == "codeo":
         return " ".join(str(x) for x in act.get("args", []))
+    if k == "sh" and act.get("cmd"):
+        return " ⏎ ".join(str(act["cmd"]).strip().splitlines())[:400]  # the app shows the start and expands on tap
     for key in ("name", "query", "url", "package", "pattern"):
         if act.get(key):
             return str(act[key])[:80]
@@ -1202,7 +1269,7 @@ def _runs_commands(act):
     return any(isinstance(j, dict) and j.get("role") == "tester" for j in (jobs or []))
 
 
-ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents")
+ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents", "run_binary", "install_tool")
 
 
 def _describe(act):
@@ -1216,6 +1283,10 @@ def _describe(act):
         return "%s (replace %d chars with %d)" % (act.get("name"), len(str(act.get("old", ""))), len(str(act.get("new", ""))))
     if k in ("run_python", "unzip", "export"):
         return str(act.get("name") or act.get("names") or "")
+    if k == "run_binary":
+        return "run the program %s" % act.get("name")
+    if k == "install_tool":
+        return "copy %s into the Termux home (~/.codeo/bin/%s)" % (act.get("name"), act.get("as"))
     if k in ("agent", "agents"):
         return "start a helper that runs commands (tests)"
     if k == "git":
@@ -1243,10 +1314,35 @@ def _always(ask_dir):
         return set()
 
 
-def _ask(ask_dir, act):
+ASK_ONLY = []   # when not empty, only these tools ask permission (review mode: write_file, edit_file)
+
+
+def _preview(sandbox, act):
+    """What a file change would do, as +/- lines for the permission card."""
+    k = act.get("action")
+    try:
+        if k == "write_file":
+            new = str(act.get("content", ""))
+            p = sandbox.path(str(act.get("name", "")))
+            if os.path.isfile(p):
+                import difflib
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    old = f.read(400000)
+                d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+                return "\n".join(d[:60]) if d else "(no change)"
+            return "\n".join("+" + ln for ln in new.splitlines()[:40])
+        if k == "edit_file":
+            old, new = str(act.get("old", "")), str(act.get("new", ""))
+            return "\n".join(["-" + ln for ln in old.splitlines()[:25]] + ["+" + ln for ln in new.splitlines()[:25]])
+    except Exception:
+        return ""
+    return ""
+
+
+def _ask(ask_dir, act, preview=""):
     """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
     k = act.get("action")
-    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)) or (k in ("agent", "agents") and not _runs_commands(act)):
+    if k not in ASK_TOOLS or (ASK_ONLY and k not in ASK_ONLY) or (k == "git" and git_is_readonly(act)) or (k in ("agent", "agents") and not _runs_commands(act)):
         return True
     if k in _always(ask_dir) and k != "setup":
         return True
@@ -1258,7 +1354,7 @@ def _ask(ask_dir, act):
         except OSError:
             pass
     with open(req, "w", encoding="utf-8") as f:
-        json.dump({"tool": k, "what": _describe(act)}, f, ensure_ascii=False)
+        json.dump({"tool": k, "what": _describe(act), "preview": preview[:4000]}, f, ensure_ascii=False)
     t0 = time.time()
     verdict = "n"
     while time.time() - t0 < 900:
@@ -1645,6 +1741,11 @@ class Ext:
 
 
 # ==================== agent
+def _shared_storage(path):
+    p = os.path.abspath(path or "")
+    return p.startswith(("/storage/", "/sdcard", "/mnt/sdcard", "/mnt/user/", "/data/media"))
+
+
 def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, ext=None, ask_dir=None):
     log = log or sys.stdout
     if ask_dir and ROLE[0]:
@@ -1682,6 +1783,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
     if cfg.yolo:
         system += "\nYOLO mode: the user pre-approved downloads, package installs and running scripts you write. Never ask for confirmation; just do the work."
+    if _shared_storage(sandbox.root):
+        system += "\nEnvironment: the project folder is on shared phone storage, which Android mounts as non-executable. Programs placed here (downloaded or compiled) cannot be run directly and chmod does not help: use an interpreter (python3 x.py, lua x.lua), run_binary for ARM64 programs, or install_tool in YOLO mode. Do not retry a command that failed with exit 126."
     sk = _load_skills(skills) if skills else []
     skmap = dict((x.get("name"), x) for x in sk)
     if sk:
@@ -1707,6 +1810,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
     answer = None
     seen = {}
     bad_json = 0
+    dups = 0           # "already did this" replies in a row
+    MAX_FAILS = 8      # tool failures in a row before the run stops itself
     fails = 0          # tool failures in a row
     changed = False    # files were written or edited
     verified = False   # something was run after the last change
@@ -1808,11 +1913,17 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 result = "error: plugins and MCP are only available in the terminal chat"
             elif seen[key] > 1:
                 result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
+                dups += 1
+                if dups >= 3:
+                    answer = "(stopped: I kept repeating the same action, so I ended the run. Tell me what to change, or ask me to continue with a different approach.)"
+                    _print_result(log, result)
+                    break
             else:
+                dups = 0
                 blocked = None
                 if ext:
                     blocked, _x = ext.run_hooks("PreToolUse", str(act.get("action")), act)
-                if not blocked and ask_dir and not _ask(ask_dir, act):
+                if not blocked and ask_dir and not _ask(ask_dir, act, _preview(sandbox, act)):
                     blocked = "the user did not allow this action. Do not retry it; explain what you wanted to do or try a different approach."
                 if blocked:
                     result = blocked if blocked.startswith("the user") else "denied by hook: " + blocked
@@ -1841,6 +1952,12 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 result = str(result) + "\n[3 failures in a row. Stop repeating the same approach: re-read the error, check your assumptions (paths, versions, missing tools) and try something different.]"
             elif fails >= 6:
                 result = str(result) + "\n[6 failures in a row. If you cannot make progress, give the final answer explaining what blocks you.]"
+            if fails >= MAX_FAILS:
+                _print_result(log, result)
+                first = str(result).strip().splitlines()[0][:160] if str(result).strip() else "unknown error"
+                answer = "(stopped: %d failures in a row, so I ended the run instead of repeating it. Last problem: %s. Tell me what to change, or ask me to continue with a different approach.)" % (fails, first)
+                _audit(audit, act, result)
+                break
         else:
             fails = 0
         _audit(audit, act, result)
@@ -1906,6 +2023,7 @@ def main(argv=None):
     ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
     ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
     ap.add_argument("--sub", default="", help="run one helper agent (researcher, reviewer, tester, planner) on the prompt and print its report")
+    ap.add_argument("--ask-tools", default="", help="comma list: only these tools ask permission (review mode)")
     ap.add_argument("--tool-server", action="store_true", help="read one JSON action per stdin line, answer one JSON line each (used by the Rust engine)")
     ap.add_argument("--undo-dir", default="", help="where file backups for Undo are kept")
     ap.add_argument("--tool-json", default="", help="run one agent action given as JSON in the sandbox and print the result (used by the Rust engine)")
@@ -1968,6 +2086,8 @@ def main(argv=None):
                 sys.exit("agent needs a task")
             sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
             ext = Ext(os.path.abspath(a.home), sb.root, a.trust, (lambda args: codeo_native.codeo(args)[:12000]) if subprocess is None else sb._kx) if a.home else None
+            if a.ask_tools:
+                ASK_ONLY[:] = [x.strip() for x in a.ask_tools.split(",") if x.strip()]
             run_agent(cfg, prompt, sb, a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, ext=ext, ask_dir=a.ask or None)
         elif a.chat:
             print("Codeo AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))

@@ -18,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
 
-data class Ask(val tool: String, val what: String)
+data class Ask(val tool: String, val what: String, val preview: String = "")
 
 /** What the settings screens show; replaced as a whole when something changes so Compose redraws. */
 data class UiSettings(val provider: String, val endpoint: String, val model: String, val apiKeySet: Boolean, val perm: Perm, val thinking: Boolean, val needsKey: Boolean, val welcomed: Boolean, val theme: String, val accent: String, val fontScale: Float, val speak: Boolean, val notify: Boolean, val lockMode: String, val lockAfter: Int, val secure: Boolean, val privacy: Boolean, val confirmFiles: Boolean, val scanSecrets: Boolean, val useMemory: Boolean = true, val userName: String = "", val fontStyle: String = "default", val haptics: Boolean = true, val defaultTab: String = "chat")
@@ -299,6 +299,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val currentChatId: String get() = chatId
     private var chatId = store.newId()
+
+    /** The model pinned to this chat, or empty when it uses the default one. */
+    var chatModelName by mutableStateOf("")
+        private set
+    val activeModel: String get() = chatModelName.ifEmpty { settings.model }
+    private fun syncChatModel() { chatModelName = settings.chatModel(chatId) }
+    fun setChatModel(m: String) { settings.setChatModel(chatId, m); syncChatModel() }
     private var title = ""
     private val lines = ArrayList<ChatLine>()
     private val folder = Folder()
@@ -370,6 +377,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             clearChat()
             if (back != null) {
                 chatId = back
+                syncChatModel()
                 store.load(back)?.let { (t, ls) ->
                     title = t
                     lines.addAll(ls)
@@ -550,7 +558,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (m != null) {
                     usageIn += m.groupValues[1].toInt()
                     usageOut += m.groupValues[2].toInt()
-                    settings.addUsage(settings.model, m.groupValues[1].toInt(), m.groupValues[2].toInt())
+                    settings.addUsage(activeModel, m.groupValues[1].toInt(), m.groupValues[2].toInt())
                 }
                 continue
             }
@@ -595,7 +603,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (web && research) {
                         onChunk("\u25CF Planning the research\n")
                         val plan = StringBuilder()
-                        DirectChat.stream(settings.endpoint, settings.apiKey, settings.model, "Reply with only 3 short, different web search queries for researching the user's question, one per line, no numbering.", listOf("user" to t), emptyList(), { }, { d -> plan.append(d) })
+                        DirectChat.stream(settings.endpoint, settings.apiKey, activeModel, "Reply with only 3 short, different web search queries for researching the user's question, one per line, no numbering.", listOf("user" to t), emptyList(), { }, { d -> plan.append(d) })
                         val qs = plan.lines().map { it.trim().trim('-', '*', '"').trim() }.filter { it.length > 3 }.take(3).ifEmpty { listOf(t) }
                         val seen = HashSet<String>()
                         val all = ArrayList<WebSearch.Hit>()
@@ -624,12 +632,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (th.isNotBlank() && showThink) onChunk("~ " + th.toString().replace(Regex("\\s+"), " ").trim() + "\n")
                         th.setLength(0)
                     }
-                    val e = DirectChat.stream(settings.endpoint, settings.apiKey, settings.model, sys, hist, attached, { p -> th.append(p) }, { d -> flush(); onChunk(d) })
+                    val e = DirectChat.stream(settings.endpoint, settings.apiKey, activeModel, sys, hist, attached, { p -> th.append(p) }, { d -> flush(); onChunk(d) })
                     flush()
                     if (e == null && hits.isNotEmpty()) onChunk("\n\n### Sources\n" + hits.mapIndexed { i, h -> "${i + 1}. [${h.title.take(70)}](${h.url})" }.joinToString("\n") + "\n")
                     e
                 }
-                else ensureReady() ?: engine.run(settings, if (m == Mode.TERMINAL || m == Mode.BUILD) t else preamble(proj) + t, attached, id, { c -> onChunk(c) }, { tool, what -> main.post { ask = Ask(tool, what) } }, m, proj)
+                else ensureReady() ?: engine.run(settings, if (m == Mode.TERMINAL || m == Mode.BUILD) t else preamble(proj) + t, attached, id, { c -> onChunk(c) }, { tool, what, preview -> main.post { ask = Ask(tool, what, preview) } }, m, proj, modelOverride = chatModelName.ifEmpty { null })
             } catch (e: Exception) {
                 e.message ?: e.toString()
             }
@@ -652,7 +660,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val tout = (lines.lastOrNull { it.k == 1 }?.t?.length ?: 0) / 4
                     usageIn += tin
                     usageOut += tout
-                    settings.addUsage(settings.model, tin, tout)
+                    settings.addUsage(activeModel, tin, tout)
                 }
                 show()
                 running = false
@@ -769,6 +777,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun clearChat() {
         chatProject = ""
         chatId = store.newId()
+        syncChatModel()
         title = ""
         lines.clear()
         folder.items.clear()
@@ -796,6 +805,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val (t, ls) = store.load(id) ?: return
         persist()
         chatId = id
+        syncChatModel()
         title = t
         lines.clear()
         lines.addAll(ls)

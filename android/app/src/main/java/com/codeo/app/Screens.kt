@@ -172,6 +172,12 @@ fun ModelDialog(vm: MainViewModel) {
     SheetDialog(onDismiss = { vm.showModels = false }) {
         Text("Switch model", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 22.sp)
         Text("Now: ${vm.ui.provider} - ${vm.ui.model}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        var thisChat by remember { mutableStateOf(vm.chatModelName.isNotEmpty()) }
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Pill("Only for this chat", on = thisChat) { thisChat = !thisChat }
+            if (vm.chatModelName.isNotEmpty()) Pill("Use default model") { vm.setChatModel(""); vm.showModels = false }
+        }
+        if (thisChat) Text("Pinned to this chat: ${vm.chatModelName.ifEmpty { "pick a model below" }} (same provider as now). Other chats keep ${vm.ui.model}.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         val mine = remember(vm.version) { s.profiles() }
         if (mine.isNotEmpty()) {
             Text("My models", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
@@ -189,12 +195,12 @@ fun ModelDialog(vm: MainViewModel) {
         )
         LazyColumn(Modifier.weight(1f, fill = false).padding(top = 6.dp)) {
             items(list, key = { it }) { m ->
-                val current = provider == s.provider && m == s.model
+                val current = provider == s.provider && m == (if (thisChat) vm.chatModelName.ifEmpty { s.model } else s.model)
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (current) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)) {
                     Text(
                         m, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
                         modifier = Modifier.weight(1f).clickable {
-                            vm.setModel(provider, m)
+                            if (thisChat && provider == s.provider) vm.setChatModel(m) else vm.setModel(provider, m)
                             vm.showModels = false
                         }.padding(horizontal = 12.dp, vertical = 11.dp),
                     )

@@ -114,6 +114,7 @@ class Engine(private val ctx: Context) {
             Perm.YOLO -> a += "--yolo"
             Perm.AUTO -> a += "--confine"
             Perm.ASK -> a += listOf("--confine", "--ask", askDir.path)
+            Perm.REVIEW -> a += listOf("--confine", "--ask", askDir.path, "--ask-tools", "write_file,edit_file")
         }
         a += listOf("--notes", File(runDir, "notes_$chatId.json").path, "--skills", File(runDir, "skills.json").path)
         a += prompt
@@ -233,7 +234,7 @@ class Engine(private val ctx: Context) {
         files: List<File>,
         chatId: String,
         onChunk: (String) -> Unit,
-        onAsk: (tool: String, what: String) -> Unit,
+        onAsk: (tool: String, what: String, preview: String) -> Unit,
         mode: Mode = Mode.CODE,
         project: String = "",
         shell: String? = null,
@@ -297,7 +298,7 @@ class Engine(private val ctx: Context) {
                     lastAsk = raw
                     try {
                         val o = JSONObject(raw)
-                        onAsk(o.optString("tool"), o.optString("what"))
+                        onAsk(o.optString("tool"), o.optString("what"), o.optString("preview"))
                     } catch (e: Exception) {
                         // half-written file: read it again next round
                         lastAsk = ""

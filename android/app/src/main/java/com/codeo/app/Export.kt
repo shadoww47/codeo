@@ -158,6 +158,59 @@ object Exporter {
         return out
     }
 
+    /** Writes the chat as a simple A4 PDF (plain text, wrapped, monospace for code lines) and returns the file. */
+    fun chatPdf(ctx: Context, title: String, markdown: String): File {
+        val doc = android.graphics.pdf.PdfDocument()
+        val w = 595
+        val h = 842
+        val margin = 48f
+        val body = android.graphics.Paint().apply { textSize = 11f; color = android.graphics.Color.rgb(30, 28, 24); isAntiAlias = true }
+        val mono = android.graphics.Paint(body).apply { typeface = android.graphics.Typeface.MONOSPACE; textSize = 9.5f }
+        val head = android.graphics.Paint(body).apply { textSize = 15f; typeface = android.graphics.Typeface.create(android.graphics.Typeface.SERIF, android.graphics.Typeface.BOLD) }
+        var page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, 1).create())
+        var canvas = page.canvas
+        var y = margin
+        var n = 1
+        fun newPage() {
+            doc.finishPage(page)
+            n++
+            page = doc.startPage(android.graphics.pdf.PdfDocument.PageInfo.Builder(w, h, n).create())
+            canvas = page.canvas
+            y = margin
+        }
+        fun line(text: String, paint: android.graphics.Paint) {
+            val lh = paint.textSize * 1.4f
+            // wrap to the page width
+            var rest = text
+            do {
+                var cut = paint.breakText(rest, true, w - 2 * margin, null).coerceAtLeast(1)
+                if (cut < rest.length) rest.lastIndexOf(' ', cut).takeIf { it > cut / 2 }?.let { cut = it + 1 }
+                if (y + lh > h - margin) newPage()
+                canvas.drawText(rest.substring(0, cut).trimEnd(), margin, y + paint.textSize, paint)
+                y += lh
+                rest = rest.substring(cut)
+            } while (rest.isNotEmpty())
+        }
+        line(title.ifEmpty { "Codeo chat" }, head)
+        y += 8f
+        var code = false
+        for (raw in markdown.lines()) {
+            if (raw.trim().startsWith("```")) { code = !code; continue }
+            val t = raw.replace("\t", "    ")
+            when {
+                code -> line(t.ifEmpty { " " }, mono)
+                t.startsWith("#") -> { y += 4f; line(t.trimStart('#', ' '), head.also { it.textSize = 13f }) }
+                t.isBlank() -> y += 6f
+                else -> line(t, body)
+            }
+        }
+        doc.finishPage(page)
+        val f = File(dir(ctx), safe(title.ifEmpty { "chat" }) + ".pdf")
+        f.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        return f
+    }
+
     fun shareText(ctx: Context, text: String) {
         val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         ctx.startActivity(Intent.createChooser(i, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -185,6 +238,11 @@ fun ExportScreen(vm: MainViewModel) {
                         Exporter.share(ctx, f, "text/markdown")
                         status = "Saved ${f.name}"
                     }) { Icon(Ic.SHARE, MaterialTheme.colorScheme.onPrimary, 18.dp); Spacer(Modifier.width(8.dp)); Text("Share file") }
+                    OutlinedButton(enabled = vm.hasChat && !busy, onClick = {
+                        val r = runCatching { Exporter.chatPdf(ctx, vm.chatTitle, vm.chatMarkdown()) }
+                        r.onSuccess { Exporter.share(ctx, it, "application/pdf"); status = "Saved ${it.name}" }
+                        r.onFailure { status = "Could not make the PDF: ${it.message}" }
+                    }) { Text("PDF") }
                     OutlinedButton(enabled = vm.hasChat, onClick = { Exporter.shareText(ctx, vm.chatMarkdown()) }) { Icon(Ic.COPY, MaterialTheme.colorScheme.onSurface, 18.dp); Spacer(Modifier.width(8.dp)); Text("Share text") }
                 }
             }

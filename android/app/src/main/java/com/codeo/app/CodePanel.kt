@@ -65,6 +65,10 @@ fun CodePanel(vm: MainViewModel, dismiss: () -> Unit) {
                 Pill("Files", on = tab == 0, icon = Ic.FOLDER) { tab = 0 }
                 Pill(if (changes > 0) "Changes ($changes)" else "Changes", on = tab == 1, icon = Ic.EDIT) { tab = 1 }
                 Pill("Output", on = tab == 2, icon = Ic.TERMINAL) { tab = 2 }
+                if (!vm.running && vm.project.isNotEmpty()) Pill("Run tests", on = false, icon = Ic.PLAY) {
+                    dismiss()
+                    vm.send("Run this project's tests (find the right command: look for pytest, npm test, cargo test, go test, make test, gradle test). Report how many passed and failed, show the first failure with its file and line, and fix it only if I ask.")
+                }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (tab) {

@@ -832,7 +832,7 @@ fun AddSheet(vm: MainViewModel, dismiss: () -> Unit, pickFile: () -> Unit, pickI
             SheetRow(Ic.PUZZLE, "Skills", "Playbooks Codeo can use") { dismiss(); SettingsNav.page = "skills"; openScreen(Screen.SETTINGS) }
             SheetRow(Ic.SPARK, "Prompt library", "Ready-made prompts") { dismiss(); openScreen(Screen.PROMPTS) }
             SheetRow(Ic.ARCHIVE, "Zip and export", "Zip a project or save this chat") { dismiss(); openScreen(Screen.EXPORT) }
-            SheetRow(Ic.CUBES, "Model", vm.ui.model.substringAfterLast('/')) { dismiss(); vm.showModels = true }
+            SheetRow(Ic.CUBES, "Model", vm.activeModel.substringAfterLast('/')) { dismiss(); vm.showModels = true }
         }
         return
     }

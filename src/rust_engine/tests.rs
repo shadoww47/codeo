@@ -30,7 +30,7 @@ impl Backend for Fake {
     fn switched(&self) -> bool { false }
     fn act(&mut self, a: &J) -> (String, Vec<String>) {
         self.log.push(a.dump());
-        if a.str("action") == "write_file" { ("wrote x.txt (3 chars)".into(), vec!["Δ x.txt (+1 -0) new #1".into(), "│+abc".into()]) } else { ("exit 0\nok".into(), vec![]) }
+        if a.str("cmd").contains("fail") { ("exit 1\nboom".into(), vec![]) } else if a.str("action") == "write_file" { ("wrote x.txt (3 chars)".into(), vec!["Δ x.txt (+1 -0) new #1".into(), "│+abc".into()]) } else { ("exit 0\nok".into(), vec![]) }
     }
     fn finish(&mut self) -> (Vec<String>, String) { (vec![], String::new()) }
 }
@@ -159,4 +159,76 @@ fn reply_parsing_and_trim() {
     assert_eq!(transport::parse_reply(sse).unwrap(), ("hello".into(), "r".into()));
     assert!(transport::parse_reply("<html>").is_err());
     assert!(transport::retryable("HTTP 503: x") && !transport::retryable("HTTP 401: x") && transport::retryable("network error: dns"));
+}
+
+#[test]
+fn stops_after_eight_failures() {
+    let r: Vec<String> = (0..12).map(|i| format!("{{\"action\":\"sh\",\"cmd\":\"fail{i}\"}}")).collect();
+    let r: Vec<&str> = r.iter().map(|s| s.as_str()).collect();
+    let (o, net, log) = go(&r, &["--max-steps", "20"]);
+    assert!(o.contains("[3 failures in a row") && o.contains("[6 failures in a row"), "{o}");
+    assert!(o.contains("(stopped: 8 failures in a row") && o.contains("Last problem: exit 1"), "{o}");
+    assert_eq!((log.len(), net.bodies.borrow().len()), (8, 8));
+    assert!(o.contains("● sh(fail0)"));
+}
+
+#[test]
+fn stops_when_repeating() {
+    let r: Vec<&str> = (0..10).map(|_| "{\"action\":\"sh\",\"cmd\":\"echo same\"}").collect();
+    let (o, net, log) = go(&r, &["--max-steps", "20"]);
+    assert!(o.contains("kept repeating the same action"), "{o}");
+    assert_eq!((log.len(), net.bodies.borrow().len()), (1, 4));
+}
+
+#[test]
+fn native_shell_and_git() {
+    use super::shell;
+    let d = root_dir();
+    std::fs::create_dir_all(&d).unwrap();
+    let root = d.to_string_lossy().to_string();
+    assert_eq!(shell::sh(&root, "echo hi", 10), "exit 0\nhi\n");
+    assert!(shell::sh(&root, "exit 126", 10).contains("Do not retry the same command"));
+    assert!(shell::sh(&root, "nopenotacommand_xyz", 10).contains("command not found"));
+    assert!(shell::sh(&root, "rm -rf /", 10).starts_with("denied: blocked command pattern"));
+    assert_eq!(shell::sh(&root, "sleep 5", 1), "timeout after 1s");
+    assert!(shell::sh(&root, "pwd", 10).contains(&root));
+    assert!(shell::git(&root, &["push".into(), "--force".into()], "").starts_with("denied: --force is blocked"));
+    assert!(shell::git(&root, &["config".into(), "core.x".into(), "y".into()], "").starts_with("denied: git config"));
+    assert!(shell::git(&root, &["bisect".into()], "").starts_with("error: git bisect is not allowed"));
+    if std::process::Command::new("git").arg("--version").output().is_ok() {
+        assert!(shell::git(&root, &["init".into()], "").to_lowercase().contains("initialized"));
+        assert!(shell::git(&root, &["status".into()], "").len() > 3);
+    }
+    assert_eq!(shell::redact("push https://x-access-token:abc123@github.com/a/b failed abc123", "abc123"), "push https://***@github.com/a/b failed ***");
+}
+
+#[test]
+fn yolo_runs_shell_natively() {
+    let (o, _, log) = go(&["{\"action\":\"sh\",\"cmd\":\"echo native\"}", "{\"action\":\"final\",\"answer\":\"ok\"}"], &["--yolo"]);
+    assert!(o.contains("● sh(echo native)") && o.contains("  └ exit 0") && o.contains("native"), "{o}");
+    assert!(log.is_empty(), "the tool process should not be used: {log:?}");
+}
+
+#[test]
+fn review_mode_asks_only_for_file_changes_with_a_preview() {
+    let ask = root_dir().join("ask2");
+    let _ = std::fs::remove_dir_all(&ask);
+    std::fs::create_dir_all(&ask).unwrap();
+    let a2 = ask.clone();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let s2 = seen.clone();
+    let h = std::thread::spawn(move || {
+        for _ in 0..400 {
+            if let Ok(t) = std::fs::read_to_string(a2.join("request.json")) {
+                if !t.is_empty() && !a2.join("answer").exists() { s2.lock().unwrap().push(t); std::fs::write(a2.join("answer"), "y").unwrap(); }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let (o, _, log) = go(&["{\"action\":\"sh\",\"cmd\":\"echo a\"}", "{\"action\":\"write_file\",\"name\":\"x.txt\",\"content\":\"abc\"}", "{\"action\":\"final\",\"answer\":\"ok\"}"], &["--ask", ask.to_str().unwrap(), "--ask-tools", "write_file,edit_file"]);
+    drop(h);
+    let reqs = seen.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 1, "{reqs:?}\n{o}");
+    assert!(reqs[0].contains("\"tool\":\"write_file\"") && reqs[0].contains("+abc"), "{}", reqs[0]);
+    assert_eq!(log.len(), 1); // the shell command ran without asking
 }

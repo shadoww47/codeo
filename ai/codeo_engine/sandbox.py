@@ -29,6 +29,33 @@ from codeo_engine.prompts import CODEO_SUBCMDS
 from codeo_engine.web import _http, _strip, web_search
 
 
+def _exec_hint(res):
+    """Tell the model what exit 126 / 127 mean on a phone, so it stops repeating the command."""
+    r = str(res)
+    if r.startswith("exit 126"):
+        return r + "\n[hint: this program cannot run from here. The project folder is on shared storage, which Android mounts as non-executable, so chmod does not help; or the file is for another CPU. Do not retry the same command. Options: run it through its interpreter (python3 x.py, lua x.lua); for a native ARM64 program use {\"action\":\"run_binary\",\"name\":\"path\",\"args\":[]}; in YOLO mode {\"action\":\"install_tool\",\"name\":\"path\",\"as\":\"tool\"} copies it into the Termux home; otherwise give the final answer and tell the user what to run in Termux.]"
+    if r.startswith("exit 127"):
+        return r + "\n[hint: command not found. Check the spelling and the folder, or install the tool first; do not retry the same command.]"
+    return res
+
+
+def _elf_problem(path):
+    """Return an error text when the file is a program for a different CPU than this phone, else ''."""
+    try:
+        with open(path, "rb") as f:
+            h = f.read(20)
+    except OSError:
+        return ""
+    if h[:4] != b"\x7fELF" or len(h) < 20:
+        return ""
+    names = {183: "aarch64", 62: "x86_64", 40: "arm", 3: "x86"}
+    want = {"aarch64": 183, "arm64": 183, "armv8l": 40, "armv7l": 40, "x86_64": 62, "i686": 3}.get(platform.machine().lower())
+    have = int.from_bytes(h[18:20], "little")
+    if want and have != want and not (want == 183 and have == 40):
+        return "error: this program is built for %s but the phone is %s, so it can never run here. Get an ARM64 build or build it from source; do not retry." % (names.get(have, "machine %d" % have), platform.machine())
+    return ""
+
+
 class Sandbox:
     @staticmethod
     def _probe(d):
@@ -462,9 +489,41 @@ class Sandbox:
             old = self.timeout
             self.timeout = secs
             try:
-                return self._run(["sh", "-c", cmd])
+                return _exec_hint(self._run(["sh", "-c", cmd]))
             finally:
                 self.timeout = old
+        if k == "run_binary":
+            if not self.allow_shell:
+                return "denied: running programs needs YOLO mode (turn it on with /yolo)"
+            p = self.path(str(a.get("name", "")))
+            if not os.path.isfile(p):
+                return "error: %s is not a file in the project" % a.get("name")
+            bad = _elf_problem(p)
+            if bad:
+                return bad
+            loader = next((l for l in ("/system/bin/linker64", "/system/bin/linker") if os.path.exists(l)), "")
+            if not loader:
+                return "error: no system loader found; this only works on Android"
+            args = " ".join(shlex.quote(str(x)) for x in (a.get("args") or []))
+            return self._act({"action": "sh", "cmd": "%s %s %s" % (loader, shlex.quote(p), args), "secs": a.get("secs", 30)})
+        if k == "install_tool":
+            if not self.allow_shell or self.confine:
+                return "denied: copying a program into the Termux home needs YOLO mode"
+            p = self.path(str(a.get("name", "")))
+            if not os.path.isfile(p):
+                return "error: %s is not a file in the project" % a.get("name")
+            bad = _elf_problem(p)
+            if bad and not open(p, "rb").read(2) == b"#!":
+                return bad
+            as_ = re.sub(r"[^A-Za-z0-9._-]", "", str(a.get("as") or os.path.basename(p)))[:40]
+            if not as_:
+                return "error: give a simple name in 'as'"
+            dest_dir = os.path.join(os.path.expanduser("~"), ".codeo", "bin")
+            os.makedirs(dest_dir, exist_ok=True)
+            dest = os.path.join(dest_dir, as_)
+            shutil.copyfile(p, dest)
+            os.chmod(dest, 0o755)
+            return "installed %s. Run it with: sh ~/.codeo/bin/%s <args>" % (as_, as_)
         if k == "unzip":
             if codeo_native is None:
                 return self._run(["unzip", "-o", self.path(a["name"]), "-d", self.path(str(a.get("dest", "out")))])

@@ -109,7 +109,7 @@ Requirements: Rust (stable), Node 20+, JDK 17, Android SDK 34, Gradle 8.9.
 ## Releasing
 
 ```
-git tag -f v2.4.1 && git push -f origin v2.4.1
+git tag -f v2.5.0 && git push -f origin v2.5.0
 ```
 
 The tag triggers CI to build the signed APK and the Windows installer and attach them to a GitHub Release. Installed apps compare the release tag with their own version.
@@ -139,4 +139,7 @@ MIT. Inter typeface under the SIL Open Font License; DejaVu Sans Mono under its 
 - Test it: `cargo test --lib engine_core`, then `CODEO_BIN=target/release/codeo python3 tools/test_engine.py` (CI runs both in the `engine-tests` job).
 - Git tools for the agent: `git` (clone, status, diff, add, commit, branch, checkout, pull, push, ...; no force pushes or hard resets) and `pr` (opens a GitHub pull request). The token is set in Settings > Connectors > GitHub, is encrypted on the phone, is passed to the engine only as `CODEO_GIT_TOKEN` and is only ever offered to github.com.
 - Rust engine (opt-in, Settings > Code engine): `codeo agent <same flags as the Python engine>` runs the agent loop in Rust (model calls with retries, context trimming, permissions, sessions, read/search tools). Writing and editing files (with undo and diffs), listing, reading and searching run natively; shell, network and git go through a persistent Python tool server (`ai_engine.py --tool-server`), so undo, diffs and export behave identically. Helper agents (`agent` / `agents` actions: researcher, reviewer, tester, planner) are Python scripts (`ai_engine.py --sub ROLE`) run in parallel. Plan mode, extensions/MCP, chat mode, non-code roles and attached files are handed to the Python engine automatically. Tests: `cargo test --lib rust_engine` and `tools/test_rust_agent.py`.
+- Safety nets: a run stops itself after 8 failures in a row or when the model repeats the same action; `exit 126` explains Android's non-executable storage; `run_binary` runs ARM64 programs through the system loader and `install_tool` (YOLO only, asks first) copies one into the Termux home.
+- Review mode (Settings > Agent > permissions): file changes are shown as a diff before they are written, everything else runs automatically. The Rust engine runs `sh` (YOLO) and `git` natively.
+- Per-chat model (model picker > Only for this chat) and PDF export (Export screen).
 - Type `/` in the message box for slash commands (`/skill name`, `/clone`, `/commit`, `/push`, `/pr`, `/zip`, `/unzip`, `/plan`).

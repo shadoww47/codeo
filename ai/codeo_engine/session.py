@@ -46,6 +46,8 @@ def _brief(act):
     k = act.get("action")
     if k == "codeo":
         return " ".join(str(x) for x in act.get("args", []))
+    if k == "sh" and act.get("cmd"):
+        return " ⏎ ".join(str(act["cmd"]).strip().splitlines())[:400]  # the app shows the start and expands on tap
     for key in ("name", "query", "url", "package", "pattern"):
         if act.get(key):
             return str(act[key])[:80]
@@ -121,7 +123,7 @@ def _runs_commands(act):
     return any(isinstance(j, dict) and j.get("role") == "tester" for j in (jobs or []))
 
 
-ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents")
+ASK_TOOLS = ("sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents", "run_binary", "install_tool")
 
 
 def _describe(act):
@@ -135,6 +137,10 @@ def _describe(act):
         return "%s (replace %d chars with %d)" % (act.get("name"), len(str(act.get("old", ""))), len(str(act.get("new", ""))))
     if k in ("run_python", "unzip", "export"):
         return str(act.get("name") or act.get("names") or "")
+    if k == "run_binary":
+        return "run the program %s" % act.get("name")
+    if k == "install_tool":
+        return "copy %s into the Termux home (~/.codeo/bin/%s)" % (act.get("name"), act.get("as"))
     if k in ("agent", "agents"):
         return "start a helper that runs commands (tests)"
     if k == "git":
@@ -162,10 +168,35 @@ def _always(ask_dir):
         return set()
 
 
-def _ask(ask_dir, act):
+ASK_ONLY = []   # when not empty, only these tools ask permission (review mode: write_file, edit_file)
+
+
+def _preview(sandbox, act):
+    """What a file change would do, as +/- lines for the permission card."""
+    k = act.get("action")
+    try:
+        if k == "write_file":
+            new = str(act.get("content", ""))
+            p = sandbox.path(str(act.get("name", "")))
+            if os.path.isfile(p):
+                import difflib
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    old = f.read(400000)
+                d = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=2))[2:]
+                return "\n".join(d[:60]) if d else "(no change)"
+            return "\n".join("+" + ln for ln in new.splitlines()[:40])
+        if k == "edit_file":
+            old, new = str(act.get("old", "")), str(act.get("new", ""))
+            return "\n".join(["-" + ln for ln in old.splitlines()[:25]] + ["+" + ln for ln in new.splitlines()[:25]])
+    except Exception:
+        return ""
+    return ""
+
+
+def _ask(ask_dir, act, preview=""):
     """Terminal chat permission prompt: publish request.json, wait for the answer file (y / a / n)."""
     k = act.get("action")
-    if k not in ASK_TOOLS or (k == "git" and git_is_readonly(act)) or (k in ("agent", "agents") and not _runs_commands(act)):
+    if k not in ASK_TOOLS or (ASK_ONLY and k not in ASK_ONLY) or (k == "git" and git_is_readonly(act)) or (k in ("agent", "agents") and not _runs_commands(act)):
         return True
     if k in _always(ask_dir) and k != "setup":
         return True
@@ -177,7 +208,7 @@ def _ask(ask_dir, act):
         except OSError:
             pass
     with open(req, "w", encoding="utf-8") as f:
-        json.dump({"tool": k, "what": _describe(act)}, f, ensure_ascii=False)
+        json.dump({"tool": k, "what": _describe(act), "preview": preview[:4000]}, f, ensure_ascii=False)
     t0 = time.time()
     verdict = "n"
     while time.time() - t0 < 900:

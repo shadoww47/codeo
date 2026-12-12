@@ -485,6 +485,11 @@ fun markdownLite(text: String, code: Color): AnnotatedString = buildAnnotatedStr
 private fun toolTitle(tool: String) = when (tool) {
     "sh" -> "run this command"
     "write_file" -> "write this file"
+    "edit_file" -> "edit this file"
+    "run_binary" -> "run this program"
+    "install_tool" -> "copy this program into the Termux home"
+    "git" -> "run this git command"
+    "pr" -> "open this pull request"
     "run_python" -> "run this Python script"
     "install" -> "install this package"
     "download" -> "download this"
@@ -680,7 +685,7 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RoundBtn("", Color.Transparent, MaterialTheme.colorScheme.onSurface, bordered = true, icon = Ic.PLUS) { showAdd = true }
                     Spacer(Modifier.width(8.dp))
-                    Pill(vm.ui.model.substringAfterLast('/'), modifier = Modifier.widthIn(max = 150.dp), icon = Ic.SPARK) { vm.showModels = true }
+                    Pill(vm.activeModel.substringAfterLast('/'), modifier = Modifier.widthIn(max = 150.dp), icon = Ic.SPARK) { vm.showModels = true }
                     Spacer(Modifier.weight(1f, fill = true))
                     RoundBtn("", Color.Transparent, if (listening) Red else dim, icon = if (listening) Ic.STOP else Ic.MIC) {
                         if (listening) {
@@ -749,10 +754,22 @@ fun ItemView(it: Item, dim: Color, undone: List<String> = emptyList(), live: Boo
                     Text("Edit from here", fontSize = 12.sp, color = dim, modifier = Modifier.padding(top = 4.dp, end = 4.dp).clickable { AskBus.edit(it.text) })
                 }
             }
-            Kind.STEP -> Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Ic.DOT, MaterialTheme.colorScheme.onBackground, 12.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(it.text, fontFamily = mono, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+            Kind.STEP -> {
+                // a long command shows its start; tap to see all of it
+                var openStep by remember(it.id) { mutableStateOf(false) }
+                val longStep = it.text.length > 90
+                Row(
+                    Modifier.padding(top = 10.dp).animateContentSize().then(if (longStep) Modifier.clickable { openStep = !openStep } else Modifier),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(Modifier.padding(top = 4.dp)) { Icon(Ic.DOT, MaterialTheme.colorScheme.onBackground, 12.dp) }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (longStep && !openStep) it.text.take(88).trimEnd() + "...)" else it.text.replace(" \u23CE ", "\n"),
+                        fontFamily = mono, fontWeight = FontWeight.Medium, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (longStep) Text(if (openStep) "less" else "more", color = Orange, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, top = 2.dp))
+                }
             }
             Kind.RESULT -> {
                 val all = it.text.lines()
@@ -797,6 +814,21 @@ fun AskCard(vm: MainViewModel) {
             Text("Allow Codeo to ${toolTitle(a.tool)}?", fontFamily = SerifFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
             Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Text(a.what, fontFamily = MonoFont, fontSize = 12.sp, modifier = Modifier.padding(10.dp))
+            }
+            if (a.preview.isNotBlank()) {
+                // the change itself: green for added lines, red for removed ones
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()).padding(10.dp)) {
+                        a.preview.lines().take(80).forEach { ln ->
+                            val c = when {
+                                ln.startsWith("+") -> Color(0xFF3F7D5A)
+                                ln.startsWith("-") -> Red
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Text(ln.ifEmpty { " " }, fontFamily = MonoFont, fontSize = 12.sp, color = c)
+                        }
+                    }
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.answer("y") }) { Text("Allow") }

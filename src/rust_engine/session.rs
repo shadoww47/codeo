@@ -41,6 +41,9 @@ pub fn load_skills(path: &str) -> Vec<J> {
 
 pub fn brief(act: &J) -> String {
     if act.str("action") == "codeo" { return act.arr("args").iter().map(|x| match x { J::Str(s) => s.clone(), o => o.dump() }).collect::<Vec<_>>().join(" "); }
+    if act.str("action") == "sh" && !act.str("cmd").is_empty() {
+        return act.str("cmd").trim().lines().collect::<Vec<_>>().join(" \u{23CE} ").chars().take(400).collect();
+    }
     for k in ["name", "query", "url", "package", "pattern"] {
         let v = act.str(k);
         if !v.is_empty() { return v.chars().take(80).collect(); }
@@ -86,7 +89,7 @@ pub fn cancelled() -> bool {
     std::env::var("CODEO_CANCEL_FILE").map(|f| !f.is_empty() && Path::new(&f).exists()).unwrap_or(false)
 }
 
-pub const ASK_TOOLS: [&str; 15] = ["sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents"];
+pub const ASK_TOOLS: [&str; 17] = ["sh", "write_file", "edit_file", "run_python", "install", "download", "unzip", "export", "setup", "mcp", "plugin_tool", "git", "pr", "agent", "agents", "run_binary", "install_tool"];
 const GIT_READONLY: [&str; 5] = ["status", "diff", "log", "show", "rev-parse"];
 
 pub fn runs_commands(act: &J) -> bool {
@@ -102,6 +105,8 @@ pub fn describe(act: &J) -> String {
         "write_file" => format!("{} ({} lines)", act.str("name"), act.str("content").matches('\n').count() + 1),
         "edit_file" => format!("{} (replace {} chars with {})", act.str("name"), act.str("old").chars().count(), act.str("new").chars().count()),
         "run_python" | "unzip" | "export" => { let n = act.str("name"); if n.is_empty() { act.get("names").map(|x| x.dump()).unwrap_or_default() } else { n } }
+        "run_binary" => format!("run the program {}", act.str("name")),
+        "install_tool" => format!("copy {} into the Termux home (~/.codeo/bin/{})", act.str("name"), act.str("as")),
         "agent" | "agents" => "start a helper that runs commands (tests)".into(),
         "git" => c(format!("git {}", act.arr("args").iter().map(|x| match x { J::Str(s) => s.clone(), o => o.dump() }).collect::<Vec<_>>().join(" ")), 250),
         "pr" => format!("open a pull request: {}", c(act.str("title"), 120)),
@@ -112,16 +117,16 @@ pub fn describe(act: &J) -> String {
 }
 
 /// Ask the app before a risky action: request.json out, `answer` file in (y / a / n), always.txt remembers "always".
-pub fn ask(dir: &str, act: &J, wait_secs: u64) -> bool {
+pub fn ask(dir: &str, act: &J, wait_secs: u64, only: &[String], preview: &str) -> bool {
     let k = act.str("action");
     let readonly_git = k == "git" && act.arr("args").first().map(|a| GIT_READONLY.contains(&a.dump().trim_matches('"'))).unwrap_or(false);
-    if !ASK_TOOLS.contains(&k.as_str()) || readonly_git || ((k == "agent" || k == "agents") && !runs_commands(act)) { return true; }
+    if !ASK_TOOLS.contains(&k.as_str()) || (!only.is_empty() && !only.contains(&k)) || readonly_git || ((k == "agent" || k == "agents") && !runs_commands(act)) { return true; }
     let always = std::fs::read_to_string(Path::new(dir).join("always.txt")).unwrap_or_default();
     if k != "setup" && always.lines().any(|l| l.trim() == k) { return true; }
     let _ = std::fs::create_dir_all(dir);
     let (req, ans) = (Path::new(dir).join("request.json"), Path::new(dir).join("answer"));
     let _ = std::fs::remove_file(&ans);
-    let _ = std::fs::write(&req, J::obj(vec![("tool", J::s(k.clone())), ("what", J::s(describe(act)))]).dump());
+    let _ = std::fs::write(&req, J::obj(vec![("tool", J::s(k.clone())), ("what", J::s(describe(act))), ("preview", J::s(preview.chars().take(4000).collect::<String>()))]).dump());
     let t0 = std::time::Instant::now();
     let mut verdict = "n".to_string();
     while t0.elapsed().as_secs() < wait_secs {

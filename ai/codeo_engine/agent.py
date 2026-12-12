@@ -26,7 +26,12 @@ except ImportError:
 from codeo_engine.core import IMAGE_EXT, MAX_IMAGE, _cancelled, chat
 from codeo_engine.prompts import AGENT_SYSTEM, CODE_AGENT_SYSTEM, ROLE
 from codeo_engine.subagent import sub_action
-from codeo_engine.session import _ask, _audit, _brief, _load_session, _load_skills, _print_result, _read_notes, _save_session, _text_of, _wait_plan, extract_json, trim_context, is_failure
+from codeo_engine.session import _ask, _preview, _audit, _brief, _load_session, _load_skills, _print_result, _read_notes, _save_session, _text_of, _wait_plan, extract_json, trim_context, is_failure
+
+
+def _shared_storage(path):
+    p = os.path.abspath(path or "")
+    return p.startswith(("/storage/", "/sdcard", "/mnt/sdcard", "/mnt/user/", "/data/media"))
 
 
 def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None, notes=None, audit=None, skills=None, plan_dir=None, ext=None, ask_dir=None):
@@ -66,6 +71,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
         system += "\nThinking mode: add a short \"thought\" field (one sentence: what you will do and why) to every JSON action."
     if cfg.yolo:
         system += "\nYOLO mode: the user pre-approved downloads, package installs and running scripts you write. Never ask for confirmation; just do the work."
+    if _shared_storage(sandbox.root):
+        system += "\nEnvironment: the project folder is on shared phone storage, which Android mounts as non-executable. Programs placed here (downloaded or compiled) cannot be run directly and chmod does not help: use an interpreter (python3 x.py, lua x.lua), run_binary for ARM64 programs, or install_tool in YOLO mode. Do not retry a command that failed with exit 126."
     sk = _load_skills(skills) if skills else []
     skmap = dict((x.get("name"), x) for x in sk)
     if sk:
@@ -91,6 +98,8 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
     answer = None
     seen = {}
     bad_json = 0
+    dups = 0           # "already did this" replies in a row
+    MAX_FAILS = 8      # tool failures in a row before the run stops itself
     fails = 0          # tool failures in a row
     changed = False    # files were written or edited
     verified = False   # something was run after the last change
@@ -192,11 +201,17 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 result = "error: plugins and MCP are only available in the terminal chat"
             elif seen[key] > 1:
                 result = "you already did exactly this; the result will not change. Try a different approach or give the final answer."
+                dups += 1
+                if dups >= 3:
+                    answer = "(stopped: I kept repeating the same action, so I ended the run. Tell me what to change, or ask me to continue with a different approach.)"
+                    _print_result(log, result)
+                    break
             else:
+                dups = 0
                 blocked = None
                 if ext:
                     blocked, _x = ext.run_hooks("PreToolUse", str(act.get("action")), act)
-                if not blocked and ask_dir and not _ask(ask_dir, act):
+                if not blocked and ask_dir and not _ask(ask_dir, act, _preview(sandbox, act)):
                     blocked = "the user did not allow this action. Do not retry it; explain what you wanted to do or try a different approach."
                 if blocked:
                     result = blocked if blocked.startswith("the user") else "denied by hook: " + blocked
@@ -225,6 +240,12 @@ def run_agent(cfg, task, sandbox, files=(), max_steps=12, log=None, session=None
                 result = str(result) + "\n[3 failures in a row. Stop repeating the same approach: re-read the error, check your assumptions (paths, versions, missing tools) and try something different.]"
             elif fails >= 6:
                 result = str(result) + "\n[6 failures in a row. If you cannot make progress, give the final answer explaining what blocks you.]"
+            if fails >= MAX_FAILS:
+                _print_result(log, result)
+                first = str(result).strip().splitlines()[0][:160] if str(result).strip() else "unknown error"
+                answer = "(stopped: %d failures in a row, so I ended the run instead of repeating it. Last problem: %s. Tell me what to change, or ask me to continue with a different approach.)" % (fails, first)
+                _audit(audit, act, result)
+                break
         else:
             fails = 0
         _audit(audit, act, result)

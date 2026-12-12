@@ -8,6 +8,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+const MAX_FAILS: u32 = 8;
+const SHARED_NOTE: &str = "\nEnvironment: the project folder is on shared phone storage, which Android mounts as non-executable. Programs placed here (downloaded or compiled) cannot be run directly and chmod does not help: use an interpreter (python3 x.py, lua x.lua), run_binary for ARM64 programs, or install_tool in YOLO mode. Do not retry a command that failed with exit 126.";
 const PROMPTS: &str = include_str!("../../ai/prompts_export.json");
 
 /// Runs the actions that change things (write, shell, network, git...).
@@ -63,6 +65,13 @@ impl<'a> Engine<'a> {
                 v.sort();
                 Some((if v.is_empty() { "(empty)".into() } else { v.join("\n") }, vec![]))
             }
+            "sh" if self.parsed.yolo => Some((super::shell::sh(&root, &act.str("cmd"), act.int("secs", 30).max(1) as u64), vec![])),
+            "git" => {
+                let dir = act.str("dir");
+                let cwd = if dir.is_empty() { root.clone() } else { sandbox::safe_path(&root, &dir).ok()? };
+                let args: Vec<String> = act.arr("args").iter().map(|x| match x { J::Str(s) => s.clone(), o => o.dump() }).collect();
+                Some((super::shell::git(&cwd, &args, &std::env::var("CODEO_GIT_TOKEN").unwrap_or_default()), vec![]))
+            }
             "write_file" => {
                 let name = act.str("name");
                 let target = sandbox::safe_path(&root, &name).ok()?;
@@ -107,13 +116,17 @@ impl<'a> Engine<'a> {
             return;
         }
         if self.tools.switched() { let _ = writeln!(log, "! sandbox is not accessible - using {} instead", self.tools.root()); }
+        let shared = ["/storage/", "/sdcard", "/mnt/sdcard", "/mnt/user/", "/data/media"].iter().any(|x| self.tools.root().starts_with(x));
         let skills = if p.skills.is_empty() { vec![] } else { ss::load_skills(&p.skills) };
         let notes = if p.notes.is_empty() { String::new() } else { ss::read_notes(&p.notes) };
-        let mut msgs = vec![msg("system", &system_prompt(cfg, p, &skills, &notes))];
+        let mut sys = system_prompt(cfg, p, &skills, &notes);
+        if shared { sys += SHARED_NOTE; }
+        let mut msgs = vec![msg("system", &sys)];
         if !p.session.is_empty() { msgs.extend(ss::load(&p.session)); }
         msgs.push(msg("user", &p.prompt));
         let mut max_tokens = p.max_tokens;
         let (mut seen, mut bad_json, mut fails): (HashMap<String, u32>, u32, u32) = (HashMap::new(), 0, 0);
+        let mut dups = 0u32;
         let (mut changed, mut verified, mut nudged) = (false, false, false);
         let mut answer: Option<String> = None;
         let mut finished = false;
@@ -192,7 +205,7 @@ impl<'a> Engine<'a> {
                     }
                 }
                 "agent" | "agents" => {
-                    if !p.ask.is_empty() && !ss::ask(&p.ask, &act, 900) { "the user did not allow this action. Do not retry it; explain what you wanted to do or try a different approach.".into() }
+                    if !p.ask.is_empty() && !ss::ask(&p.ask, &act, 900, &p.ask_tools, &preview(&self.tools.root(), &act)) { "the user did not allow this action. Do not retry it; explain what you wanted to do or try a different approach.".into() }
                     else { let root = self.tools.root(); self.subs.run(&act, &root, cfg, log) }
                 }
                 "note" => {
@@ -203,9 +216,19 @@ impl<'a> Engine<'a> {
                     } else { "error: notes are not enabled or the text was empty".into() }
                 }
                 "plugin_tool" | "mcp" | "setup" => "error: plugins and MCP are only available in the terminal chat".into(),
-                _ if n > 1 => "you already did exactly this; the result will not change. Try a different approach or give the final answer.".into(),
+                _ if n > 1 => {
+                    dups += 1;
+                    if dups >= 3 {
+                        ss::print_result(log, "you already did exactly this; the result will not change.");
+                        answer = Some("(stopped: I kept repeating the same action, so I ended the run. Tell me what to change, or ask me to continue with a different approach.)".into());
+                        finished = true;
+                        break;
+                    }
+                    "you already did exactly this; the result will not change. Try a different approach or give the final answer.".into()
+                }
                 _ => {
-                    if !p.ask.is_empty() && !ss::ask(&p.ask, &act, 900) {
+                    dups = 0;
+                    if !p.ask.is_empty() && !ss::ask(&p.ask, &act, 900, &p.ask_tools, &preview(&self.tools.root(), &act)) {
                         "the user did not allow this action. Do not retry it; explain what you wanted to do or try a different approach.".into()
                     } else if let Some((r, d)) = self.native(&act) { diff = d; r } else {
                         let (r, d) = self.tools.act(&act);
@@ -220,6 +243,14 @@ impl<'a> Engine<'a> {
                 fails += 1;
                 if fails == 3 { result += "\n[3 failures in a row. Stop repeating the same approach: re-read the error, check your assumptions (paths, versions, missing tools) and try something different.]"; }
                 else if fails >= 6 { result += "\n[6 failures in a row. If you cannot make progress, give the final answer explaining what blocks you.]"; }
+                if fails >= MAX_FAILS {
+                    ss::print_result(log, &result);
+                    let first: String = result.trim().lines().next().unwrap_or("unknown error").chars().take(160).collect();
+                    answer = Some(format!("(stopped: {fails} failures in a row, so I ended the run instead of repeating it. Last problem: {first}. Tell me what to change, or ask me to continue with a different approach.)"));
+                    finished = true;
+                    ss::audit(&p.audit, &act, &result);
+                    break;
+                }
             } else { fails = 0; }
             ss::audit(&p.audit, &act, &result);
             for d in diff { let _ = writeln!(log, "{d}"); }
@@ -269,6 +300,25 @@ fn diff_lines(name: &str, old: Option<&str>, new: &str, id: &str) -> Vec<String>
     let mut out = vec![format!("\u{0394} {} (+{} -{}){}{}", name, adds, dels, if old.is_none() { " new" } else { "" }, if id.is_empty() { String::new() } else { format!(" #{id}") })];
     out.extend(lines.into_iter().map(|l| format!("\u{2502}{l}")));
     out
+}
+
+/// What a file change would do, as +/- lines for the permission card.
+fn preview(root: &str, act: &J) -> String {
+    match act.str("action").as_str() {
+        "write_file" => {
+            let new = act.str("content");
+            let old = sandbox::safe_path(root, &act.str("name")).ok().and_then(|p| std::fs::read_to_string(p).ok());
+            match old {
+                Some(o) => {
+                    let d: Vec<String> = fs_tools::diff(&o, &new, &act.str("name"), 2).lines().skip(2).take(60).map(|s| s.to_string()).collect();
+                    if d.is_empty() { "(no change)".into() } else { d.join("\n") }
+                }
+                None => new.lines().take(40).map(|l| format!("+{l}")).collect::<Vec<_>>().join("\n"),
+            }
+        }
+        "edit_file" => act.str("old").lines().take(25).map(|l| format!("-{l}")).chain(act.str("new").lines().take(25).map(|l| format!("+{l}"))).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
 }
 
 // ---------------------------------------------------------------- Python tool server

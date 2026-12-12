@@ -25,6 +25,7 @@ object Providers {
 /** Permission modes: ask before every action, auto-run inside the work folder, or no limits. */
 enum class Perm(val id: String, val label: String) {
     ASK("ask", "Ask before every action"),
+    REVIEW("review", "Review file changes (shows the diff), auto-run the rest"),
     AUTO("auto", "Auto-run inside the work folder"),
     YOLO("yolo", "YOLO: no questions, commands anywhere");
 
@@ -154,6 +155,10 @@ class Settings(context: Context) {
     var fontStyle: String
         get() = p.getString("fontStyle", "default") ?: "default"
         set(v) = p.edit().putString("fontStyle", v).apply()
+    /** A model chosen for one chat only (same provider); empty = use the default. */
+    fun chatModel(id: String): String = p.getString("cm_$id", "") ?: ""
+    fun setChatModel(id: String, m: String) = p.edit().apply { if (m.isEmpty()) remove("cm_$id") else putString("cm_$id", m) }.apply()
+
     /** Battery saver: no press bounce, no spinning mark, no entrance animations. */
     var calmMotion: Boolean
         get() = p.getBoolean("calmMotion", false)

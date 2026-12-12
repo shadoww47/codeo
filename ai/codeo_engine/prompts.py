@@ -95,6 +95,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"sh","cmd":"ls -la; python3 x.py","secs":30}  run a shell command inside the sandbox folder (like Termux; needs YOLO mode). Tools you download into bin/ are on PATH
    On Android the shell also has: getprop ro.product.model, wm size, pm list packages, am start -a android.intent.action.VIEW -d URL, monkey -p com.termux 1 (open an app)
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"run_binary","name":"tool/prog","args":["-h"]} run a native ARM64 program that cannot be run directly (shared storage is non-executable); needs YOLO mode
+{"action":"install_tool","name":"tool/prog","as":"prog"}  YOLO mode only: copy a program or script into ~/.codeo/bin (Termux home) and run it with sh ~/.codeo/bin/prog
 {"action":"export","name":"x.dec.lua"}                   copy a result to the user's output folder (Download/codeo_out). Files you create or change are also exported automatically at the end
 {"action":"skill","name":"lua-obfuscators"}               load an expert skill (a playbook) listed under "Skills" and follow it; do this first when a skill matches the task
 {"action":"plugin_tool"/"mcp": see the lists below when plugins or MCP servers exist
@@ -122,6 +124,8 @@ Each turn reply with EXACTLY ONE JSON object and nothing else:
 {"action":"install","package":"name"}                    install a pure-Python package from PyPI into the sandbox (pkgs/)
 {"action":"web_search","query":"..."}  {"action":"fetch_url","url":"https://..."}  {"action":"download","url":"https://...","name":"t.py"}
 {"action":"unzip","name":"a.zip","dest":"out"}           extract an archive inside the sandbox
+{"action":"run_binary","name":"tool/prog","args":["-h"]} run a native ARM64 program that cannot be run directly (shared storage is non-executable); needs YOLO mode
+{"action":"install_tool","name":"tool/prog","as":"prog"}  YOLO mode only: copy a program or script into ~/.codeo/bin (Termux home) and run it with sh ~/.codeo/bin/prog
 {"action":"export","name":"x.zip"}                       copy a result to the user's output folder. Files you create or change are also exported automatically at the end
 {"action":"skill","name":"..."}                          load a playbook listed under "Skills" and follow it; do this first when one matches the task
 {"action":"agent","role":"reviewer","task":"review the change in src/auth.py"}   hand a side job to a helper with its own context: researcher (web and project facts), reviewer (bugs in code), tester (run tests, report failures), planner (step plan). It returns a short report; it never edits files

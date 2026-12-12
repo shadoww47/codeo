@@ -13,6 +13,8 @@ except ImportError:  # embedded RustPython has no subprocess
     subprocess = None
 import html as _html
 import shutil
+import platform
+import shlex
 import urllib.error
 import urllib.parse
 import urllib.request

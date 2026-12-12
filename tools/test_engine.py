@@ -130,6 +130,54 @@ check("unknown helper refused", E.sub_action(None, {"action": "agent", "role": "
 check("tester asks permission, reviewer does not", E._runs_commands({"action": "agent", "role": "tester"}) and not E._runs_commands({"action": "agent", "role": "reviewer"}))
 shutil.rmtree(d2, ignore_errors=True)
 
+# exit 126 hint, wrong-CPU programs, install_tool rules, stop after 8 failures
+import platform as _pl, stat as _st
+d3 = project()
+open(os.path.join(d3, "prog"), "w").write("#!/bin/sh\necho hi\n")
+os.chmod(os.path.join(d3, "prog"), 0o644)
+sb3 = E.Sandbox(d3, allow_shell=True)
+r = sb3.act({"action": "sh", "cmd": "./prog"})
+check("exit 126 gets a hint", r.startswith("exit 126") and "Do not retry" in r, r)
+want = {"aarch64": 183, "arm64": 183, "x86_64": 62}.get(_pl.machine().lower())
+if want:
+    wrong = 62 if want != 62 else 183
+    open(os.path.join(d3, "elf"), "wb").write(b"\x7fELF" + b"\x02\x01\x01" + b"\x00" * 11 + wrong.to_bytes(2, "little") + b"\x00" * 10)
+    r = sb3.act({"action": "run_binary", "name": "elf"})
+    check("wrong-CPU program refused", "can never run here" in r, r)
+sb4 = E.Sandbox(d3, allow_shell=True, confine=True)
+check("install_tool needs YOLO", sb4.act({"action": "install_tool", "name": "prog"}).startswith("denied"))
+check("run_binary needs shell", E.Sandbox(d3, allow_shell=False).act({"action": "run_binary", "name": "prog"}).startswith("denied"))
+check("sh step shows the command", E._brief({"action": "sh", "cmd": "ls\npwd"}) == "ls \u23ce pwd")
+n = [0]
+def failing_chat(cfg, msgs, log):
+    n[0] += 1
+    return _json.dumps({"action": "sh", "cmd": "exit 3; #%d" % n[0]}), ""
+E.chat = failing_chat
+E.run_agent.__globals__["chat"] = failing_chat
+import io as _io
+buf = _io.StringIO()
+sb5 = E.Sandbox(d3, allow_shell=True)
+ans = E.run_agent(E.Config(api_key="k"), "go", sb5, max_steps=20, log=buf)
+check("run stops itself after 8 failures", n[0] == 8 and "stopped: 8 failures in a row" in (ans or ""), "%s %s" % (n[0], ans))
+m = [0]
+def same_chat(cfg, msgs, log):
+    m[0] += 1
+    return _json.dumps({"action": "list_files"}), ""
+E.chat = same_chat
+E.run_agent.__globals__["chat"] = same_chat
+ans = E.run_agent(E.Config(api_key="k"), "go", E.Sandbox(d3, allow_shell=True), max_steps=20, log=_io.StringIO())
+check("run stops when it repeats itself", m[0] == 4 and "kept repeating" in (ans or ""), "%s %s" % (m[0], ans))
+check("shared storage is detected", E._shared_storage("/storage/emulated/0/Codeo") and not E._shared_storage("/data/data/com.termux/files/home/p"))
+pv = E._preview(E.Sandbox(d3, allow_shell=True), {"action": "write_file", "name": "newfile.txt", "content": "a\nb"})
+check("preview of a new file", pv == "+a\n+b", pv)
+pv = E._preview(E.Sandbox(d3, allow_shell=True), {"action": "edit_file", "name": "prog", "old": "echo hi", "new": "echo bye"})
+check("preview of an edit", pv == "-echo hi\n+echo bye", pv)
+E.ASK_ONLY[:] = ["write_file"]
+check("review mode skips shell questions", E._ask(os.path.join(d3, "askx"), {"action": "sh", "cmd": "ls"}) is True)
+E.ASK_ONLY[:] = []
+shutil.rmtree(d3, ignore_errors=True)
+E.chat = fake_chat
+
 for x in (d, g):
     shutil.rmtree(x, ignore_errors=True)
 print("\n%d failed" % len(fails) if fails else "\nall passed")

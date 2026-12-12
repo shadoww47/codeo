@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod args;
 pub mod session;
+pub mod shell;
 pub mod transport;
 
 use std::io::Write;

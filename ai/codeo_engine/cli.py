@@ -28,6 +28,7 @@ from codeo_engine.core import Config, PRESETS, ask, ask_stream, file_context
 from codeo_engine.ext import Ext
 from codeo_engine.prompts import CODE_ROLE, ROLE
 from codeo_engine.sandbox import Sandbox
+from codeo_engine.session import ASK_ONLY
 from codeo_engine.subagent import run_sub, sub_action
 from codeo_engine.talk import run_talk
 
@@ -66,6 +67,7 @@ def main(argv=None):
     ap.add_argument("--home", default="", help="extension home (memory, hooks, plugin tools, MCP servers); terminal chat only")
     ap.add_argument("--trust", action="store_true", help="also load this project's hooks and MCP servers")
     ap.add_argument("--sub", default="", help="run one helper agent (researcher, reviewer, tester, planner) on the prompt and print its report")
+    ap.add_argument("--ask-tools", default="", help="comma list: only these tools ask permission (review mode)")
     ap.add_argument("--tool-server", action="store_true", help="read one JSON action per stdin line, answer one JSON line each (used by the Rust engine)")
     ap.add_argument("--undo-dir", default="", help="where file backups for Undo are kept")
     ap.add_argument("--tool-json", default="", help="run one agent action given as JSON in the sandbox and print the result (used by the Rust engine)")
@@ -128,6 +130,8 @@ def main(argv=None):
                 sys.exit("agent needs a task")
             sb = Sandbox(a.sandbox, a.allow_install or a.yolo, allow_shell=a.yolo or a.confine, export_dir=a.export, fallback_dir=a.fallback_dir, confine=a.confine and not a.yolo)
             ext = Ext(os.path.abspath(a.home), sb.root, a.trust, (lambda args: codeo_native.codeo(args)[:12000]) if subprocess is None else sb._kx) if a.home else None
+            if a.ask_tools:
+                ASK_ONLY[:] = [x.strip() for x in a.ask_tools.split(",") if x.strip()]
             run_agent(cfg, prompt, sb, a.file, a.max_steps, session=a.session or None, notes=a.notes or None, audit=a.audit or None, skills=a.skills or None, plan_dir=a.plan or None, ext=ext, ask_dir=a.ask or None)
         elif a.chat:
             print("Codeo AI chat (%s / %s). /exit to quit." % (cfg.provider, cfg.model))
