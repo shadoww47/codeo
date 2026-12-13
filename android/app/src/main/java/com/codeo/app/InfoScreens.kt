@@ -255,6 +255,10 @@ fun AboutScreen(ctx: Context) {
         Text("An AI coding assistant for your phone: chat, a coding agent, a terminal and build tools. You bring your own model and API key.", modifier = Modifier.padding(vertical = 10.dp))
         SectionTitle("What's new")
         Card {
+            Text("2.5 - latest", fontWeight = FontWeight.SemiBold)
+            Text("Paper look everywhere, Battery saver, optional Rust code engine with native shell and git, Review mode with diff preview, Run tests button, per-chat model, PDF export, chat folders and search, smarter stop-on-failure and setup checks for the agent.", fontSize = 14.sp)
+        }
+        Card {
             Text("2.0 - first Codeo release", fontWeight = FontWeight.SemiBold)
             Text("New name and icon, Claude-style design with animations, four modes (Chat, Code, Terminal, Build), project folders, model switcher, skills, search, share and export, accent colour and text size, read aloud, notifications, app lock, encrypted key and chats, privacy mode, secret scanner, wipe all data and a Privacy page. Lua deobfuscation and APK reverse engineering were removed.", fontSize = 14.sp)
         }

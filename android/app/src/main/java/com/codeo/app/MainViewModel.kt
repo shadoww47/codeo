@@ -915,7 +915,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         pending.append(parts.last())
                         parts.dropLast(1).forEach { termAdd(it, 1) }
                     }
-                }, { _, _ -> }, Mode.TERMINAL, "", shell = c, shellCwd = cwd)
+                }, { _, _, _ -> }, Mode.TERMINAL, "", shell = c, shellCwd = cwd)
             } catch (x: Exception) {
                 x.message ?: x.toString()
             }

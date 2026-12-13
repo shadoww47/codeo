@@ -92,7 +92,7 @@ private val Bad2 = Color(0xFFD1453B)
 
 fun greeting(name: String): String {
     val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val g = when { h < 5 -> "Good evening"; h < 12 -> "Good morning"; h < 18 -> "Good afternoon"; else -> "Good evening" }
+    val g = when { h < 5 -> "Good night"; h < 12 -> "Good morning"; h < 17 -> "Good afternoon"; h < 21 -> "Good evening"; else -> "Good night" }
     return if (name.isBlank()) g else "$g, $name"
 }
 

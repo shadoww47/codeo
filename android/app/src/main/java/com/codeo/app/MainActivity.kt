@@ -131,8 +131,8 @@ private fun darkScheme(accent: Color) = darkColorScheme(
     primary = accent, onPrimary = Color.White,
     background = Color(0xFF1C1B19), onBackground = Color(0xFFF0EDE4),
     surface = Color(0xFF262522), onSurface = Color(0xFFF0EDE4),
-    surfaceVariant = Color(0xFF302E2A), onSurfaceVariant = Color(0xFFA19D92),
-    outline = Color(0xFF45423B), outlineVariant = Color(0xFF38362F),
+    surfaceVariant = Color(0xFF302E2A), onSurfaceVariant = Color(0xFFB6B2A7),
+    outline = Color(0xFF56534B), outlineVariant = Color(0xFF433F38),
     secondaryContainer = Color(0xFF302E2A), onSecondaryContainer = Color(0xFFF0EDE4),
     surfaceTint = Color.Transparent,
     surfaceContainerLowest = Color(0xFF171614), surfaceContainerLow = Color(0xFF211F1D), surfaceContainer = Color(0xFF2A2825),
@@ -171,6 +171,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 val windowBg = MaterialTheme.colorScheme.background.toArgb()
                 androidx.compose.runtime.SideEffect {
                     window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(windowBg))
+                    // enableEdgeToEdge decided its bar icons from the phone theme; redo it with the app theme so the bars match the screen.
+                    val clear = android.graphics.Color.TRANSPARENT
+                    val barStyle = if (dark) androidx.activity.SystemBarStyle.dark(clear) else androidx.activity.SystemBarStyle.light(clear, clear)
+                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                     androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
                 }
                 Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding(), color = MaterialTheme.colorScheme.background) {
@@ -1015,4 +1019,4 @@ fun QuestionCard(json: String) {
 }
 
 /** Shown once after an update. Edit this for each release. */
-const val WHATS_NEW = "Codeo 2.1\n\nThe app is now simply Codeo, with a new package id, command and folder names.\n\nUpdates install from inside the app (Settings, Updates).\n\nSettings are grouped into sections.\n\nBackup and restore moves your chats to another phone.\n\nFull-screen voice mode, research mode, project knowledge, folders, launcher shortcuts and share as image."
+const val WHATS_NEW = "Codeo 2.5\n\nA new paper look on every button, dialog, switch and text box, with a Battery saver option that calms animations.\n\nRust code engine (optional, Settings, Code engine) with native file tools, shell and git; helper agents run in parallel.\n\nReview mode shows a diff before any file change. Run tests button, per-chat model, chat export to PDF.\n\nSmarter agent: stops after repeated failures, explains exit 126/127, checks shared storage, can run downloaded binaries and install tools you approve.\n\nChat folders and search with filters. Fixes: greeting now says Good night after 9 pm."
