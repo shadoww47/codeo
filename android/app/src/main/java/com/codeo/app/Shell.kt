@@ -258,6 +258,7 @@ fun DrawerContent(vm: MainViewModel, screen: Screen, go: (Screen) -> Unit, newCh
                 ) { Icon(Ic.GEAR, MaterialTheme.colorScheme.onBackground, 26.dp) }
                 DropdownMenu(expanded = profile, onDismissRequest = { profile = false }) {
                     listOf(
+                        Triple(Screen.HOME, Ic.TIMER, "Home and focus"),
                         Triple(Screen.SETTINGS, Ic.PERSON, "Settings"),
                         Triple(Screen.PRIVACY, Ic.SHIELD, "Privacy and security"),
                         Triple(Screen.USAGE, Ic.FILTER, "Usage and context"),

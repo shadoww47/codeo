@@ -214,7 +214,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
 enum class Screen(val label: String) {
     CHAT("Chat"), CODE("Code"), TERMINAL("Terminal"), BUILD("Build"), PREVIEW("Preview"), FILES("Files"), PROJECTS("Projects"), GALLERY("Artifacts"), SITE("Web preview"), PROMPTS("Prompt library"), COMPARE("Compare models"), LOCAL("Local model"), SETTINGS("Settings"), EXPORT("Zip and export"),
-    SEARCH("Search chats"), PRIVACY("Privacy and security"), USAGE("Usage and context"), ENGINE("Engine status"), TIPS("Tips and shortcuts"), ABOUT("About")
+    HOME("Home"), SEARCH("Search chats"), PRIVACY("Privacy and security"), USAGE("Usage and context"), ENGINE("Engine status"), TIPS("Tips and shortcuts"), ABOUT("About")
 }
 
 /** Round icon-style button drawn from a glyph, so no icon library is needed. */
@@ -406,6 +406,7 @@ fun CodeoApp(vm: MainViewModel) {
                     Screen.PRIVACY -> PrivacyScreen(vm)
                     Screen.USAGE -> UsageScreen(vm)
                     Screen.ENGINE -> EngineScreen(vm)
+                    Screen.HOME -> HomeScreen(vm)
                     Screen.TIPS -> TipsScreen()
                     Screen.EXPORT -> ExportScreen(vm)
                     Screen.ABOUT -> AboutScreen(ctx)
@@ -613,6 +614,8 @@ fun ChatScreen(vm: MainViewModel, openScreen: (Screen) -> Unit) {
                         if (!vm.incognito) Text(greeting(vm.ui.userName), fontFamily = SerifFont, fontSize = 34.sp, lineHeight = 40.sp, textAlign = TextAlign.Center)
                         else Text("Incognito", fontWeight = FontWeight.SemiBold, fontSize = 20.sp)
                         if (!vm.incognito) Text(tagline(), color = dim, fontSize = 15.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+                        if (!vm.incognito) ClockLine(dim)
+                        if (!vm.incognito) RotatingQuote(dim)
                         Spacer(Modifier.height(10.dp))
                         Text(
                             if (vm.incognito) "Incognito chats stay out of your history and search, and are wiped when you close them."
@@ -1019,4 +1022,4 @@ fun QuestionCard(json: String) {
 }
 
 /** Shown once after an update. Edit this for each release. */
-const val WHATS_NEW = "Codeo 2.5\n\nA new paper look on every button, dialog, switch and text box, with a Battery saver option that calms animations.\n\nRust code engine (optional, Settings, Code engine) with native file tools, shell and git; helper agents run in parallel.\n\nReview mode shows a diff before any file change. Run tests button, per-chat model, chat export to PDF.\n\nSmarter agent: stops after repeated failures, explains exit 126/127, checks shared storage, can run downloaded binaries and install tools you approve.\n\nChat folders and search with filters. Fixes: greeting now says Good night after 9 pm."
+const val WHATS_NEW = "Codeo 2.6\n\nNew Home page (side menu profile button, Home and focus): daily goals, a focus timer that keeps running when you leave, and a streak with weekly bars. The empty chat now shows the date, time and rotating quotes. Battery saver turns these animations off.\n\nCodeo 2.5\n\nA new paper look on every button, dialog, switch and text box, with a Battery saver option that calms animations.\n\nRust code engine (optional, Settings, Code engine) with native file tools, shell and git; helper agents run in parallel.\n\nReview mode shows a diff before any file change. Run tests button, per-chat model, chat export to PDF.\n\nSmarter agent: stops after repeated failures, explains exit 126/127, checks shared storage, can run downloaded binaries and install tools you approve.\n\nChat folders and search with filters. Fixes: greeting now says Good night after 9 pm."
